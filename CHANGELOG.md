@@ -8,6 +8,17 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+### Security
+
+- Updated transitive dependencies to resolve 14 Dependabot alerts: `hono` to 4.13.23,
+  `@hono/node-server` to 2.1.11, `fast-uri` to 3.1.9, `ip-address` to 10.7.7,
+  and `body-parser` to 2.4.0.
+
+### Changed
+
+- Updated `@modelcontextprotocol/sdk` to 1.32.2, `@types/node` to 26.6.11, and
+  `vitest` to 5.1.2.
+
 ## [0.2.1] - 2026-09-30
 
 ### Security
