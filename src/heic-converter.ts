@@ -15,31 +15,25 @@ interface Waiter {
   reject: (error: unknown) => void;
 }
 
-export class HeicConverter {
-  private active = 0;
+export class TaskLimiter {
+  private activeCount = 0;
   private readonly waiters: Waiter[] = [];
   private readonly concurrency: number;
   private readonly queueLimit: number;
 
-  constructor(concurrency = 1, private readonly timeoutMs = 30_000) {
+  constructor(concurrency = 1) {
     this.concurrency = Math.max(1, Math.min(4, concurrency));
     this.queueLimit = Math.max(4, this.concurrency * 4);
   }
 
-  async convert(buffer: Buffer, signal?: AbortSignal): Promise<Buffer> {
-    if (signal?.aborted) throw new HomeboxMcpError("network", "HEIC conversion was cancelled");
-    await this.acquire(signal);
-    try {
-      if (signal?.aborted) throw new HomeboxMcpError("network", "HEIC conversion was cancelled");
-      return await this.runWorker(buffer, signal);
-    } finally {
-      this.release();
-    }
+  get active(): number {
+    return this.activeCount;
   }
 
-  private async acquire(signal?: AbortSignal): Promise<void> {
-    if (this.active < this.concurrency) {
-      this.active += 1;
+  async acquire(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) throw new HomeboxMcpError("network", "HEIC conversion was cancelled");
+    if (this.activeCount < this.concurrency) {
+      this.activeCount += 1;
       return;
     }
     if (this.waiters.length >= this.queueLimit) {
@@ -65,12 +59,30 @@ export class HeicConverter {
       signal?.addEventListener("abort", onAbort, { once: true });
       this.waiters.push(waiter);
     });
-    this.active += 1;
   }
 
-  private release(): void {
-    this.active -= 1;
-    this.waiters.shift()?.resolve();
+  release(): void {
+    const waiter = this.waiters.shift();
+    if (waiter) waiter.resolve();
+    else this.activeCount -= 1;
+  }
+}
+
+export class HeicConverter {
+  private readonly limiter: TaskLimiter;
+
+  constructor(concurrency = 1, private readonly timeoutMs = 30_000) {
+    this.limiter = new TaskLimiter(concurrency);
+  }
+
+  async convert(buffer: Buffer, signal?: AbortSignal): Promise<Buffer> {
+    await this.limiter.acquire(signal);
+    try {
+      if (signal?.aborted) throw new HomeboxMcpError("network", "HEIC conversion was cancelled");
+      return await this.runWorker(buffer, signal);
+    } finally {
+      this.limiter.release();
+    }
   }
 
   private runWorker(buffer: Buffer, signal?: AbortSignal): Promise<Buffer> {

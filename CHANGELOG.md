@@ -93,6 +93,15 @@ contain breaking changes to configuration or tool contracts.
 - Redirect and error HTTP responses are destroyed instead of drained, and download
   responses are closed when save setup fails.
 - Hardlink diagnostics distinguish permission errors from unsupported filesystems.
+- Internal snapshots and download `.part` files live in a per-instance directory under
+  `.homebox-mcp-tmp`; startup cleanup removes only stale instance directories and never user
+  files.
+- HEIC limiter passes a released slot directly to the next waiter, so active workers never
+  exceed the configured concurrency.
+- Saved downloads check cancellation again before publication, and snapshots compare
+  `mtimeNs`/`ctimeNs` as well as size.
+- `HOMEBOX_MCP_RESULT_MODE=compatible` renders fallback text lazily and replaces binary
+  `base64`/`text` payloads with length metadata.
 
 ## [0.3.0] - 2026-12-23
 

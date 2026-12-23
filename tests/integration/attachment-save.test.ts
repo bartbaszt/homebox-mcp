@@ -3,9 +3,11 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppConfig } from "../../src/config.js";
+import { HomeboxClient } from "../../src/homebox-client.js";
+import { runWithRequestSignal } from "../../src/request-context.js";
 import { startServer, type StartedServer } from "../../src/server.js";
 import { json, startMockHomebox, type MockHomeboxServer } from "../support/mock-homebox.js";
 
@@ -78,6 +80,28 @@ describe("attachment download to disk", () => {
     const saved = result.structuredContent as Record<string, unknown>;
     expect(saved.contentLength).toBe(large.byteLength);
     expect(await readFile(String(saved.savedPath))).toEqual(large);
+
+    await client.close();
+  });
+
+  it("does not publish a file cancelled right before publication", async () => {
+    const { client } = await connectClient();
+    const controller = new AbortController();
+    const original = (HomeboxClient.prototype as unknown as { publishDownloadFile: (temp: string, target: unknown) => Promise<string> }).publishDownloadFile;
+    const spy = vi.spyOn(HomeboxClient.prototype as unknown as { publishDownloadFile: (temp: string, target: unknown) => Promise<string> }, "publishDownloadFile")
+      .mockImplementation(function (this: HomeboxClient, temp: string, target: unknown) {
+        controller.abort();
+        return original.call(this, temp, target);
+      });
+
+    try {
+      await expect(runWithRequestSignal(controller.signal, () =>
+        started!.state.homebox.downloadEntityAttachmentToFile("Bearer test-token", "entity-1", "att-1", { saveTo: "cancel.bin" }),
+      )).rejects.toThrow(/cancelled/);
+      await expect(readFile(join(localRoot, "cancel.bin"))).rejects.toBeDefined();
+    } finally {
+      spy.mockRestore();
+    }
 
     await client.close();
   });

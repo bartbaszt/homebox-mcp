@@ -34,7 +34,9 @@ export async function startStdioServer(config: AppConfig = loadConfig(process.en
 
   let closePromise: Promise<void> | undefined;
   const close = (): Promise<void> => {
-    closePromise ??= server.close().then(() => undefined);
+    closePromise ??= server.close().finally(async () => {
+      await state.homebox.close();
+    }).then(() => undefined);
     return closePromise;
   };
 

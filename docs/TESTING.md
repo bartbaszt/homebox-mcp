@@ -48,6 +48,9 @@ Coverage:
 - Tool-contract discovery checks for strict v0.27 create/patch schemas and destructive annotations.
 - Confirmation gate: destructive tools reject calls without `confirm=true` before any Homebox request, and `homebox_api_request` gates only mutating methods.
 - Tool surface: every registered tool is listed once with a description, object input schema and annotations; `core`/`attachments` stay subsets of `full`; streamed attachment uploads are tested across multiple chunks, and a mid-stream file shrink fails cleanly.
+- Temporary files: cleanup only touches stale per-instance directories, user files survive with local writes disabled, concurrent instances stay isolated, and a same-size source modification fails the snapshot.
+- Concurrency and publication: the HEIC limiter never exceeds its limit, and a download cancelled just before publication leaves no target file.
+- Result modes: `compatible` duplicates structured data as text but omits binary `base64`/`text` payloads.
 - Runtime rejection of unsupported create fields, unsupported PATCH fields and empty PATCH mutations before any Homebox request.
 - Safe filesystem/internal error mapping without absolute-path or arbitrary error-message leakage.
 - Local photo root containment, size bounds, and JPEG/PNG/WebP/HEIC magic-byte validation for file/base64 sources; HEIC/HEIF input is normalized to JPEG in a worker, with pixel-limit, missing-dimensions and timeout cases, photo `filePath` uploads stream, and streamed download saves remove partial files on failure.

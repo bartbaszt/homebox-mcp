@@ -2206,11 +2206,13 @@ async function toolResult<T>(action: () => T | Promise<T>, message: string): Pro
   try {
     const data = await action();
     const content = downloadImageContent(data) ?? savedDownloadContent(data);
-    const fallback = currentResultMode() === "compatible" && data !== undefined
-      ? [{ type: "text" as const, text: JSON.stringify(data) }]
-      : [{ type: "text" as const, text: `${message}.` }];
+    const fallback = content
+      ? undefined
+      : currentResultMode() === "compatible" && data !== undefined
+        ? [{ type: "text" as const, text: compatibleText(data) }]
+        : [{ type: "text" as const, text: `${message}.` }];
     return {
-      content: content ?? fallback,
+      content: content ?? fallback as CallToolResult["content"],
       structuredContent: toStructuredContent(data),
     };
   } catch (error) {
@@ -2221,6 +2223,22 @@ async function toolResult<T>(action: () => T | Promise<T>, message: string): Pro
       structuredContent: safe,
     };
   }
+}
+
+function compatibleText(data: unknown): string {
+  if (data && typeof data === "object" && !Array.isArray(data)) {
+    const record = data as Record<string, unknown>;
+    if (typeof record.base64 === "string") {
+      const { base64, text, ...rest } = record;
+      return JSON.stringify({
+        ...rest,
+        base64Omitted: true,
+        base64Length: base64.length,
+        ...(typeof text === "string" ? { textOmitted: true, textLength: text.length } : {}),
+      });
+    }
+  }
+  return JSON.stringify(data);
 }
 
 function savedDownloadContent(data: unknown): CallToolResult["content"] | undefined {

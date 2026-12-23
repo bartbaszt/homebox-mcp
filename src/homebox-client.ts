@@ -9,7 +9,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { constants as fsConstants } from "node:fs";
-import { link, lstat, open, readdir, realpath, stat, unlink, type FileHandle } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir, realpath, rm, stat, unlink, type FileHandle } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
@@ -125,6 +125,7 @@ class StreamedMultipartBody {
 
 export class HomeboxClient {
   private readonly heic: HeicConverter;
+  private tempDirectory?: Promise<string>;
 
   constructor(
     private readonly baseUrl: string,
@@ -721,8 +722,9 @@ export class HomeboxClient {
 
   async createLocalFileSnapshot(filePath: string): Promise<{ filePath: string; fileName: string; contentLength: number; cleanup: () => Promise<void> }> {
     const { resolvedPath, handle: source, size } = await this.openLocalFile(filePath);
-    const root = resolve(this.localFileRoot as string);
-    const snapshotPath = join(root, `.homebox-mcp-snapshot-${randomUUID()}`);
+    const snapshotPath = join(await this.instanceTempDir(), `snapshot-${randomUUID()}`);
+    const before = await source.stat({ bigint: true });
+    if (before.size !== BigInt(size)) throw new HomeboxMcpError("validation", "Local file changed while it was being snapshotted");
     const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
     let target: FileHandle | undefined;
     let created = false;
@@ -743,8 +745,10 @@ export class HomeboxClient {
         }
         position += bytesRead;
       }
-      const info = await source.stat();
-      if (info.size !== size) throw new HomeboxMcpError("validation", "Local file changed while it was being snapshotted");
+      const after = await source.stat({ bigint: true });
+      if (after.size !== before.size || after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs) {
+        throw new HomeboxMcpError("validation", "Local file changed while it was being snapshotted");
+      }
       await target.close();
       target = undefined;
 
@@ -770,38 +774,51 @@ export class HomeboxClient {
 
   async cleanupStaleTemporaryFiles(maxAgeMs = 24 * 60 * 60 * 1000): Promise<number> {
     if (!this.localFileRoot) return 0;
-    const root = resolve(this.localFileRoot);
+    const base = join(resolve(this.localFileRoot), ".homebox-mcp-tmp");
+    let entries;
+    try {
+      entries = await readdir(base, { withFileTypes: true });
+    } catch {
+      return 0;
+    }
     const cutoff = Date.now() - maxAgeMs;
-    const stack = [root];
     let removed = 0;
 
-    while (stack.length > 0) {
-      const directory = stack.pop() as string;
-      let entries;
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !entry.name.startsWith("instance-")) continue;
+      const candidate = join(base, entry.name);
       try {
-        entries = await readdir(directory, { withFileTypes: true });
+        const info = await lstat(candidate);
+        if (!info.isDirectory() || info.mtimeMs >= cutoff) continue;
+        await rm(candidate, { recursive: true, force: true });
+        removed += 1;
       } catch {
-        continue;
-      }
-      for (const entry of entries) {
-        const candidate = join(directory, entry.name);
-        if (entry.isDirectory()) {
-          stack.push(candidate);
-          continue;
-        }
-        const isTemporary = entry.name.startsWith(".homebox-mcp-snapshot-") || (entry.name.startsWith(".homebox-mcp-") && entry.name.endsWith(".part"));
-        if (!entry.isFile() || !isTemporary) continue;
-        try {
-          const info = await lstat(candidate);
-          if (!info.isFile() || info.mtimeMs >= cutoff) continue;
-          await unlink(candidate);
-          removed += 1;
-        } catch {
-          // A concurrent process may have removed or replaced it.
-        }
+        // A concurrent process may have removed it.
       }
     }
     return removed;
+  }
+
+  async close(): Promise<void> {
+    const pending = this.tempDirectory;
+    this.tempDirectory = undefined;
+    if (!pending) return;
+    const directory = await pending.catch(() => undefined);
+    if (directory) await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+  }
+
+  private async instanceTempDir(): Promise<string> {
+    this.tempDirectory ??= (async () => {
+      const directory = join(resolve(this.localFileRoot as string), ".homebox-mcp-tmp", `instance-${process.pid}-${randomUUID()}`);
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      return directory;
+    })();
+    try {
+      return await this.tempDirectory;
+    } catch (error) {
+      this.tempDirectory = undefined;
+      throw error;
+    }
   }
 
   async hashLocalFile(filePath: string): Promise<string> {
@@ -1089,7 +1106,7 @@ export class HomeboxClient {
 
   private async writeChunksToTarget(target: { directory: string; fileName: string; unique: boolean }, chunks: AsyncIterable<Uint8Array>, limit: number): Promise<{ savedPath: string; contentLength: number }> {
     const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
-    const tempPath = join(target.directory, `.homebox-mcp-${randomUUID()}.part`);
+    const tempPath = join(await this.instanceTempDir(), `download-${randomUUID()}.part`);
     let handle: FileHandle;
     try {
       handle = await open(tempPath, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
@@ -1119,19 +1136,18 @@ export class HomeboxClient {
       throw new HomeboxMcpError("validation", "Could not write the download file");
     }
 
+    let closed = false;
     try {
+      throwIfAborted();
       await handle.close();
-    } catch {
-      await unlink(tempPath).catch(() => undefined);
-      throw new HomeboxMcpError("validation", "Could not write the download file");
-    }
-
-    try {
+      closed = true;
       const savedPath = await this.publishDownloadFile(tempPath, target);
       return { savedPath, contentLength: written };
     } catch (error) {
+      if (!closed) await handle.close().catch(() => undefined);
       await unlink(tempPath).catch(() => undefined);
-      throw error;
+      if (error instanceof HomeboxMcpError) throw error;
+      throw new HomeboxMcpError("validation", "Could not write the download file");
     }
   }
 
@@ -1141,6 +1157,7 @@ export class HomeboxClient {
     const attempts = target.unique ? 100 : 1;
 
     for (let index = 0; index < attempts; index += 1) {
+      throwIfAborted();
       const candidate = join(target.directory, index === 0 ? target.fileName : `${stem}-${index}${extension}`);
       try {
         await link(tempPath, candidate);

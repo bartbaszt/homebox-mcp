@@ -49,35 +49,25 @@ describe("photo workflow streaming", () => {
     await client.close();
   });
 
-  it("removes stale snapshots at startup and keeps fresh ones", async () => {
-    const stale = join(localRoot, ".homebox-mcp-snapshot-stale");
-    const fresh = join(localRoot, ".homebox-mcp-snapshot-fresh");
-    const stalePart = join(localRoot, ".homebox-mcp-stale.part");
-    const freshPart = join(localRoot, ".homebox-mcp-fresh.part");
-    const nestedDir = join(localRoot, "downloads");
-    const nestedPart = join(nestedDir, ".homebox-mcp-nested.part");
-    const unrelated = join(localRoot, "keep.txt");
-    await mkdir(nestedDir);
-    await writeFile(stale, "old");
-    await writeFile(fresh, "new");
-    await writeFile(stalePart, "old");
-    await writeFile(freshPart, "new");
-    await writeFile(nestedPart, "old");
-    await writeFile(unrelated, "keep");
+  it("removes stale instance directories at startup and keeps fresh ones", async () => {
+    const base = join(localRoot, ".homebox-mcp-tmp");
+    const staleDir = join(base, "instance-stale");
+    const freshDir = join(base, "instance-fresh");
+    await mkdir(staleDir, { recursive: true });
+    await mkdir(freshDir, { recursive: true });
+    await writeFile(join(staleDir, "download.part"), "old");
+    await writeFile(join(freshDir, "download.part"), "new");
+    await writeFile(join(localRoot, "keep.txt"), "keep");
     const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
-    await utimes(stale, old, old);
-    await utimes(stalePart, old, old);
-    await utimes(nestedPart, old, old);
+    await utimes(staleDir, old, old);
 
     const { client } = await connectClient((req, res) => json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` }));
 
-    const names = await readdir(localRoot);
-    expect(names).not.toContain(".homebox-mcp-snapshot-stale");
-    expect(names).toContain(".homebox-mcp-snapshot-fresh");
-    expect(names).not.toContain(".homebox-mcp-stale.part");
-    expect(names).toContain(".homebox-mcp-fresh.part");
-    expect(names).toContain("keep.txt");
-    expect(await readdir(nestedDir)).not.toContain(".homebox-mcp-nested.part");
+    const names = await readdir(base);
+    expect(names).not.toContain("instance-stale");
+    expect(names).toContain("instance-fresh");
+    expect(await readdir(freshDir)).toContain("download.part");
+    expect(await readdir(localRoot)).toContain("keep.txt");
 
     await client.close();
   });

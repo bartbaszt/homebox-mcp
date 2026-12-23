@@ -956,6 +956,7 @@ async function closeStartedServer(state: RuntimeState, server: HttpServer | Http
     [...sessions.entries()].map(([sessionId, entry]) => closeSseSession(sessions, sessionId, entry)),
   );
   await closeHttpServer(server);
+  await state.homebox.close();
   const failed = closeResults.find((result): result is PromiseRejectedResult => result.status === "rejected");
   if (failed) throw failed.reason;
 }
