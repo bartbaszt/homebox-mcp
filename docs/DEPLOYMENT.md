@@ -295,15 +295,23 @@ GitHub Actions (`.github/workflows/docker.yml`) builds and pushes public images 
 | `edge` | every push to `master` | unreleased, may break |
 | `sha-<commit>` | every build | pin for debugging |
 
-Versioning is SemVer. Pre-1.0 a minor bump (`0.1.x` to `0.2.0`) may change configuration or tool contracts, so `X.Y` is the safest floating tag. Release tags must match `package.json`; CI fails the build otherwise.
+Versioning is SemVer. Pre-1.0 a minor bump (`0.1.x` to `0.2.0`) may change configuration or tool contracts, so `X.Y` is the safest floating tag. Release tags must match `package.json` and `server.json`; CI fails the build otherwise.
 
 The deployed build is reported as `version` by `GET /health`, baked into the image through the `APP_VERSION` build argument and the `org.opencontainers.image.version` label.
 
-Release flow:
+Release flow. `master` accepts changes only through pull requests, so the version bump needs one too, and the tag goes on the merged commit:
 
 ```bash
-npm version minor        # or patch; creates the commit and the vX.Y.Z tag
-git push --follow-tags
+git switch -c release/vX.Y.Z
+npm version minor --no-git-tag-version   # or patch; updates package.json and package-lock.json
+# set both "version" fields in server.json and move the CHANGELOG.md entries to [X.Y.Z]
+git commit -am "chore(release): X.Y.Z"
+git push -u origin release/vX.Y.Z
+gh pr create --fill                      # merge after "Build and test" passes
+
+git switch master && git pull
+git tag vX.Y.Z
+git push origin vX.Y.Z
 gh release create vX.Y.Z --title vX.Y.Z --notes-file <(sed -n '/## \[X.Y.Z\]/,/## \[/p' CHANGELOG.md)
 ```
 

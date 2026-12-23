@@ -41,6 +41,7 @@ describe.skipIf(!shouldRun)("real Homebox write E2E with cleanup", () => {
     });
     await client.connect(transport);
     const login = await call(client, "homebox_login", { username: access.login, password: access.password });
+    if (!isRecord(login)) throw new Error("homebox_login returned no structured content");
     sessionKey = String(login.sessionKey);
     expect(sessionKey.length).toBeGreaterThan(10);
   });
@@ -127,7 +128,7 @@ function parseTestAccess(path: string): TestAccess {
 }
 
 async function call(client: Client, name: string, args: Record<string, unknown>): Promise<unknown> {
-  const result: CallToolResult = await client.callTool({ name, arguments: args });
+  const result = (await client.callTool({ name, arguments: args })) as CallToolResult;
   if (result.isError) throw new Error(`${name} failed: ${textContent(result)}`);
   return result.structuredContent;
 }

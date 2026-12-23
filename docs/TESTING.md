@@ -11,6 +11,26 @@ Use the smallest existing test that exercises a change, while preserving the fin
 
 Capture actual commands and results. A targeted PASS only covers its tested behavior and exact revision; subsequent relevant changes invalidate earlier verification evidence. Never automatically enable real Homebox E2E or destructive operations.
 
+## Pull Request Gate
+
+`master` accepts changes only through pull requests. The `Build and test` check (`.github/workflows/ci.yml`) must pass before a merge. It runs the same command as a local verification:
+
+```powershell
+npm run check
+```
+
+The command stops at the first failing step:
+
+| Step | Script | Catches |
+|---|---|---|
+| Build | `npm run build` | Type errors, unused code and implicit returns in `src/` |
+| Test types | `npm run typecheck` | Type errors in `src/` and `tests/`, including E2E files that CI does not run |
+| Lint | `npm run lint` | Unhandled promises, non-exhaustive `switch`, explicit `any` (oxlint, `.oxlintrc.json`) |
+| Unused code | `npm run unused` | Unused files, exports and dependencies (knip, `knip.json`) |
+| Tests | `npm run test` | Behavior covered by the mocked integration tests |
+
+The gate does not run real Homebox E2E.
+
 ## Mocked Integration Tests
 
 Run:

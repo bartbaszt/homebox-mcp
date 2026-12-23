@@ -618,7 +618,7 @@ async function uploadBulkPhoto(
 }
 
 function buildItemPayload(input: ItemWorkflowInput, tagIds: string[]): JsonObject {
-  const body: JsonObject = { ...(input.body ?? {}) };
+  const body: JsonObject = { ...input.body };
   setDefined(body, "name", input.name);
   setDefined(body, "description", input.description);
   setDefined(body, "quantity", input.quantity);

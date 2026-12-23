@@ -8,6 +8,12 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+### Added
+
+- CI workflow that builds, lints and tests every pull request (`Build and test`).
+- `npm run check` also type-checks the tests, runs oxlint with type-aware rules, and reports
+  unused files, exports and dependencies with knip.
+
 ## [0.4.0] - 2026-12-23
 
 ### Added
