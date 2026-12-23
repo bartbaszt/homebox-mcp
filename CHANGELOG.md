@@ -8,6 +8,8 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-24
+
 ### Fixed
 
 - `HOMEBOX_BASE_URL` with a path, such as `https://example.com/homebox` behind a reverse proxy, now
@@ -334,7 +336,8 @@ releases, `edge` follows `master`.
 - SSRF-safe public URL fetching with per-redirect address validation and hard byte limits.
 - Open SSE streams follow refresh-token rotation and close when the OAuth grant is revoked.
 
-[Unreleased]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/bartbaszt/homebox-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/bartbaszt/homebox-mcp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/bartbaszt/homebox-mcp/compare/v0.2.1...v0.3.0
