@@ -75,6 +75,8 @@ Full entity updates need a full payload:
 - Use `purchaseTime` or `purchaseDate`. Homebox persists `purchaseDate`, so workflows emit it.
 - Custom fields need `type` plus the matching value key (`textValue`/`numberValue`/`booleanValue`). Workflows emit `type:"text"` and serialize non-string values as text because Homebox PUT returns 500 for number and boolean types.
 - `homebox_create_item` uses the strict Homebox POST schema. Use `homebox_create_item_full` when purchase, serial, notes or custom fields are needed.
+- `homebox_create_item_full` is not idempotent. When its result contains `errors`, the item exists: finish it by `itemId` with `homebox_update_item` or `homebox_ensure_primary_photo`, never create it again.
+- Homebox ignores `isLocation` on create. Only the `entityTypeId` of a location type makes a location; `homebox_create_location` sets it.
 - Homebox `assetId` may be auto-generated. Store external order IDs in `notes` or custom fields unless overwriting `assetId` is explicitly intended.
 
 ## Recommended Item Workflow
@@ -86,7 +88,7 @@ Full entity updates need a full payload:
 5. Upload the primary photo.
 6. Verify with `homebox_get_entity`.
 
-For bulk imports prefer `homebox_import_items_bulk` or `homebox_upsert_items_bulk` over manual orchestration.
+For bulk imports prefer `homebox_import_items_bulk` or `homebox_upsert_items_bulk` over manual orchestration. Pass `externalAssetId` for every product when the source has one: products that share only an order ID are told apart by name.
 
 ## Further Reading
 

@@ -48,11 +48,12 @@ Coverage:
 - Currency endpoint direct client/tool coverage.
 - v0.27 `/entities` (including `matchAllTags`, `entityTypeIds`, `orderDirection` and the distinct `locationId`), entity attachments, maintenance, entity types and templates direct endpoint mapping.
 - v0.27 group CRUD, invitations, members, statistics, group ZIP export/import, bill of materials, actions, API keys, user self/settings/password, user registration, password reset request/completion, logout-all, labelmaker, asset by asset ID, barcode lookup and QR code endpoints.
-- Location listing via `/entities?isLocation=true` and `createLocation` injecting `isLocation:true`.
+- Location listing via `/entities?isLocation=true` and `createLocation` sending the location `entityTypeId`.
 - Tag CRUD (`/tags/{id}`).
 - Full entity update via GET-merge-PUT preserving custom fields and tags, converting `parent` to `parentId`.
 - `setPrimaryAttachment` routes to `PUT /entities/{id}/attachments/{att}` with `{primary:true}`.
 - Workflow helpers for tag resolution, location creation, full entity creation, bulk upsert, primary photo replacement and public URL validation.
+- Workflow data-loss regressions against a stateful fake Homebox (`tests/support/fake-homebox.ts`): item matching, half-failed creation and location creation. The fake rejects request keys and query parameters that Homebox v0.27.1 would silently drop.
 - Workflow payload mapping accepts `purchaseTime` as an alias and emits Homebox `purchaseDate`; direct `purchaseDate` is also accepted.
 - MCP endpoint API-token enforcement.
 - Browser CORS allowlist: preflight answered before authentication for listed origins, no headers for other origins or when unset, and rejection of `*`, non-origin entries and allowlists without MCP auth.

@@ -144,13 +144,13 @@ Purchase, serial, notes and custom-field updates require `homebox_update_item`, 
 
 - `homebox_resolve_tags`: resolves tag names from `labels` or `names`; exact match first, then case-insensitive match; optional creation via `POST /api/v1/tags`.
 - `homebox_resolve_location`: lookup-focused location name/path resolver. Defaults to `createMissing=false`.
-- `homebox_find_or_create_location`: location name/path resolver that creates missing path segments by default. Locations are entities with `isLocation=true`.
-- `homebox_create_item_full`: resolves tags/location, stores external refs as custom fields, creates entity, optionally uploads a primary photo from public URL/base64. Photo upload uses the idempotent ensure path (reuses existing attachment by title or content hash) so retries do not create duplicate photos.
+- `homebox_find_or_create_location`: location name/path resolver that creates missing path segments by default, with the default location entity type of the collection.
+- `homebox_create_item_full`: resolves tags/location, stores external refs as custom fields, creates entity, optionally uploads a primary photo from public URL/base64. Photo upload uses the idempotent ensure path (reuses existing attachment by title or content hash) so retries do not create duplicate photos. If a step fails after the entity exists, the result contains `itemId` and `errors[]` with the failed `stage` (`details` or `photo`); finish that entity instead of calling the tool again.
 - `homebox_upload_primary_photo_from_file`: uploads a new attachment and sets it as the primary entity photo. Always adds a new attachment — does NOT replace existing primary. Accepts `imageUrl`/`photoUrl` (direct image URL), opt-in `filePath`, or `base64` with `fileName`. Use `homebox_ensure_primary_photo` for idempotent set-primary, `homebox_replace_primary_photo` to delete previous primary.
 - `homebox_replace_primary_photo`: uploads a new primary entity photo and deletes previous primary attachments by default (`deletePreviousPrimary` defaults to `true`).
 - `homebox_ensure_primary_photo`: idempotent primary photo setter. `dedupeMode` is `name-and-hash` (default: title narrows, SHA-256 confirms), `name` (title only), `hash` (all photos) or `none`; it only updates the primary flag on a match and uploads otherwise. `cleanupDuplicates=true` deletes other duplicate photo attachments, so the tool is advertised with `destructiveHint:true` and requires `confirm=true` for that option.
 - `homebox_cleanup_duplicate_photos`: removes duplicate photo attachments for an entity, grouping by title+mimeType and always keeping one per group. `keepPrimary=true` prefers the current primary as keeper; `false` only disables that preference and still keeps one.
-- `homebox_upsert_items_bulk`: creates or updates many entities; dedupe defaults to `externalAssetId`, `orderId`, then `name`. Photo uploads use the idempotent ensure path.
+- `homebox_upsert_items_bulk`: creates or updates many entities; matches by `externalAssetId`, then `orderId` together with `name`, then `name` alone. An entity that carries a different external asset ID or order ID is never matched by a weaker key. An entry that repeats an earlier entry of the same call is reported in `errors` and not written. Photo uploads use the idempotent ensure path.
 - `homebox_import_items_bulk`: import-oriented alias for bulk upsert, useful for sources such as AliExpress orders.
 
 Workflow entity fields include `name`, `description`, `quantity`, `purchaseTime`, `purchaseFrom`, `purchasePrice`, `manufacturer`, `modelNumber`, `serialNumber`, `notes`, `labels`, `externalAssetId`, `orderId`, `sourceUrls`, `photoUrl`, `parentId` (via `locationId`/`locationName`) and the separate v0.27 override `locationOverrideId` (sent as Homebox `locationId`).
@@ -162,7 +162,7 @@ Workflow `filePath` photo input, attachment upload `filePath` (streamed from dis
 Locations are entities queried via `/api/v1/entities?isLocation=true`.
 
 - `homebox_list_locations`: `GET /api/v1/entities?isLocation=true`.
-- `homebox_create_location`: `POST /api/v1/entities` with `isLocation=true`.
+- `homebox_create_location`: `POST /api/v1/entities` with the default location `entityTypeId` unless the body sets one. Homebox ignores `isLocation` on create.
 - `homebox_update_location`: safe GET-merge-`PUT /api/v1/entities/{id}` preserving parent, tags and custom fields.
 - `homebox_delete_location`: `DELETE /api/v1/entities/{id}`.
 - `homebox_list_tags`: `GET /api/v1/tags`.

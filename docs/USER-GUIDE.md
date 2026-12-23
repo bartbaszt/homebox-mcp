@@ -109,6 +109,8 @@ Manual workflow when needed:
 
 `homebox_create_item_full` resolves tags and location, stores external references as custom fields, creates the item, and can upload a primary photo from a public URL.
 
+Homebox needs several requests for this. When a later request fails, the item already exists: the result then contains `itemId` and `errors` with the failed `stage`. Do not call the tool again for that item, because that creates a second one. Finish it with `homebox_update_item` (stage `details`) or `homebox_ensure_primary_photo` (stage `photo`).
+
 Example:
 
 ```json
@@ -140,7 +142,15 @@ Set `dryRun=true` to inspect the payload before writing.
 
 ## Bulk Import Or Upsert Items
 
-`homebox_import_items_bulk` and `homebox_upsert_items_bulk` create or update many items in one call. They dedupe by `externalAssetId`, then `orderId`, then `name` unless `dedupeBy` is provided.
+`homebox_import_items_bulk` and `homebox_upsert_items_bulk` create or update many items in one call. An entry updates an existing item when one of these keys matches, checked in this order:
+
+1. `externalAssetId`.
+2. `orderId` together with the same `name`.
+3. `name`.
+
+`dedupeBy` limits which keys are used. An item that already carries a different external asset ID or order ID is never matched by a weaker key, so products of one order and repeated purchases of the same product stay separate. Give every product its own `externalAssetId` when the source has one.
+
+An entry that repeats an earlier entry of the same call is reported in `errors` and not written. An `errors` entry with an `itemId` means that the item exists but the named `stage` failed. Repeating the same import with the default `dedupeBy` completes it. With `dedupeBy` limited to `externalAssetId` or `orderId`, finish an item that failed in stage `details` by its `itemId` instead: its identifiers were not saved, so a repeated import would create a second item.
 
 Example:
 
@@ -215,7 +225,7 @@ Photo tools:
 - `homebox_upload_primary_photo_from_file`: always adds a new attachment. Does NOT replace or dedupe. Repeated calls produce duplicates — prefer `ensure_primary_photo` for set-primary operations.
 - `homebox_cleanup_duplicate_photos`: removes duplicate photo attachments only after SHA-256 confirmation. Title+mimeType narrows candidates; photos with different content are kept. `keepPrimary=true` prefers the current primary as keeper.
 
-`homebox_create_item_full` and `homebox_upsert_items_bulk` use the idempotent ensure path internally, so retries and duplicate workflow calls will not create duplicate photo attachments.
+`homebox_create_item_full` and `homebox_upsert_items_bulk` use the idempotent ensure path internally, so retries and duplicate workflow calls will not create duplicate photo attachments. This covers photos only: calling `homebox_create_item_full` twice creates two items.
 
 ## Labels
 
