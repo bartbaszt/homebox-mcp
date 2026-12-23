@@ -125,6 +125,26 @@ export class HomeboxClient {
     return this.request("POST", "/api/v1/users/logout", { token });
   }
 
+  async logoutAll(token: string): Promise<unknown> {
+    return this.request("POST", "/api/v1/users/logout/all", { token });
+  }
+
+  async registerUser(body: JsonObject): Promise<unknown> {
+    return this.request("POST", "/api/v1/users/register", { body });
+  }
+
+  async forgotPassword(body: JsonObject): Promise<unknown> {
+    return this.request("POST", "/api/v1/users/forgot-password", { body });
+  }
+
+  async resetPassword(body: JsonObject): Promise<unknown> {
+    return this.request("POST", "/api/v1/users/reset-password", { body });
+  }
+
+  async labelmaker(token: string, kind: "entity" | "item" | "location" | "asset", id: string, print = false): Promise<DownloadedFile> {
+    return this.downloadFile(`/api/v1/labelmaker/${kind}/${encodeURIComponent(id)}`, token, print ? { print: true } : undefined);
+  }
+
   async listCollections(token: string): Promise<unknown> {
     return this.request("GET", "/api/v1/groups/all", { token });
   }
@@ -293,7 +313,7 @@ export class HomeboxClient {
     return this.request("GET", "/api/v1/currencies", token ? { token } : {});
   }
 
-  async listEntities(token: string, input: { q?: string; page?: number; pageSize?: number; tags?: string[]; parentIds?: string[]; isLocation?: boolean; filterChildren?: boolean; negateTags?: boolean; orderBy?: string; includeArchived?: boolean; fields?: string[]; query?: Record<string, QueryValue> }): Promise<unknown> {
+  async listEntities(token: string, input: { q?: string; page?: number; pageSize?: number; tags?: string[]; parentIds?: string[]; isLocation?: boolean; filterChildren?: boolean; negateTags?: boolean; matchAllTags?: boolean; entityTypeIds?: string[]; orderBy?: string; orderDirection?: string; includeArchived?: boolean; fields?: string[]; query?: Record<string, QueryValue> }): Promise<unknown> {
     const query: Record<string, QueryValue> = { ...input.query };
     if (input.q !== undefined) query.q = input.q;
     if (input.page !== undefined) query.page = input.page;
@@ -303,7 +323,10 @@ export class HomeboxClient {
     if (input.isLocation !== undefined) query.isLocation = input.isLocation;
     if (input.filterChildren !== undefined) query.filterChildren = input.filterChildren;
     if (input.negateTags !== undefined) query.negateTags = input.negateTags;
+    if (input.matchAllTags !== undefined) query.matchAllTags = input.matchAllTags;
+    if (input.entityTypeIds) query.entityTypeIds = input.entityTypeIds;
     if (input.orderBy !== undefined) query.orderBy = input.orderBy;
+    if (input.orderDirection !== undefined) query.orderDirection = input.orderDirection;
     if (input.includeArchived !== undefined) query.includeArchived = input.includeArchived;
     if (input.fields) query.fields = input.fields;
     return this.request("GET", "/api/v1/entities", { token, query });
@@ -1005,7 +1028,7 @@ export function mergeEntityForPut(current: JsonObject, patch: JsonObject): JsonO
       merged.purchaseDate = value;
     } else if (key === "syncChildItemsLocations") {
       merged.syncChildEntityLocations = value;
-    } else if (key !== "tags" && key !== "location" && key !== "locationId") {
+    } else if (key !== "tags" && key !== "location") {
       merged[key] = value;
     }
   }
@@ -1014,10 +1037,11 @@ export function mergeEntityForPut(current: JsonObject, patch: JsonObject): JsonO
     merged.purchaseDate = current.purchaseDate;
   }
 
+  if (patch.parentId !== undefined && patch.locationId === undefined) delete merged.locationId;
+
   const parent = current.parent as JsonObject | undefined;
   if (merged.parentId === undefined) {
     if (typeof patch.parentId === "string") merged.parentId = patch.parentId;
-    else if (patch.locationId !== undefined) merged.parentId = patch.locationId;
     else if (typeof parent?.id === "string") merged.parentId = parent.id;
   }
 
@@ -1038,8 +1062,6 @@ export function normalizeEntityPayload(body: JsonObject): JsonObject {
   for (const [key, value] of Object.entries(body)) {
     if (key === "purchaseTime") {
       if (out.purchaseDate === undefined) out.purchaseDate = value;
-    } else if (key === "locationId") {
-      if (out.parentId === undefined) out.parentId = value;
     } else if (key === "syncChildItemsLocations") {
       if (out.syncChildEntityLocations === undefined) out.syncChildEntityLocations = value;
     } else if (key === "fields" && Array.isArray(value)) {
@@ -1065,9 +1087,7 @@ function normalizeField(field: unknown): JsonObject | undefined {
 function normalizeEntityPatch(body: JsonObject): JsonObject {
   const out: JsonObject = {};
   for (const [key, value] of Object.entries(body)) {
-    if (key === "locationId") {
-      if (out.parentId === undefined) out.parentId = value;
-    } else if (key === "syncChildItemsLocations") {
+    if (key === "syncChildItemsLocations") {
       if (out.syncChildEntityLocations === undefined) out.syncChildEntityLocations = value;
     } else if (key === "purchaseTime" || key === "purchaseDate" || key === "purchaseFrom" || key === "purchasePrice" || key === "manufacturer" || key === "modelNumber" || key === "serialNumber" || key === "notes" || key === "fields") {
       continue;

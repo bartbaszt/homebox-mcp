@@ -90,6 +90,10 @@ describe("Homebox client", () => {
           expect(req.query.get("page")).toBe("2");
           expect(req.query.get("tags")).toBe("tag-1");
           expect(req.query.get("isLocation")).toBe("true");
+          expect(req.query.get("matchAllTags")).toBe("true");
+          expect(req.query.getAll("entityTypeIds")).toEqual(["type-1", "type-2"]);
+          expect(req.query.get("orderBy")).toBe("name");
+          expect(req.query.get("orderDirection")).toBe("desc");
         }
         json(res, 200, { total: 1, items: [{ id: "entity-1", name: "Drill" }] });
         return;
@@ -186,7 +190,7 @@ describe("Homebox client", () => {
     const csvBase64 = Buffer.from("id,name\nentity-1,Drill\n", "utf8").toString("base64");
     const fileBase64 = Buffer.from("file-bytes", "utf8").toString("base64");
 
-    await expect(client.listEntities("token", { q: "drill", page: 2, tags: ["tag-1"], isLocation: true })).resolves.toMatchObject({ total: 1 });
+    await expect(client.listEntities("token", { q: "drill", page: 2, tags: ["tag-1"], isLocation: true, matchAllTags: true, entityTypeIds: ["type-1", "type-2"], orderBy: "name", orderDirection: "desc" })).resolves.toMatchObject({ total: 1 });
     await expect(client.createEntity("token", { name: "Drill", entityTypeId: "type-1" })).resolves.toMatchObject({ id: "entity-1" });
     await expect(client.exportEntities("token")).resolves.toMatchObject({ contentType: "text/csv", text: "id,name\nentity-1,Drill\n" });
     await expect(client.importEntities({ token: "token", fileName: "entities.csv", base64: csvBase64, contentType: "text/csv" })).resolves.toEqual(undefined);
@@ -240,22 +244,24 @@ describe("Homebox client", () => {
     await expect(client.createLocation("token", { name: "Shelf", parentId: "loc-1" })).resolves.toMatchObject({ id: "loc-shelf" });
   });
 
-  it("normalizes supported aliases for direct item creation", async () => {
+  it("keeps locationId distinct from parentId and normalizes supported aliases", async () => {
     mock = await startMockHomebox((req, res) => {
       if (req.method === "POST" && req.path === "/api/v1/entities") {
-        expect(req.body).toEqual({ name: "Drill", parentId: "loc-1", syncChildEntityLocations: true, quantity: 0 });
+        expect(req.body).toEqual({ name: "Drill", parentId: "item-1", locationId: "loc-1", syncChildEntityLocations: true, quantity: 0 });
         return json(res, 201, { id: "entity-1", ...req.body as object });
       }
       json(res, 404, { error: `${req.method} ${req.path}` });
     });
     const client = new HomeboxClient(mock.url, 5_000, 1024, 1024);
 
-    await expect(client.createItem("token", { name: "Drill", locationId: "loc-1", syncChildItemsLocations: true, quantity: 0 })).resolves.toMatchObject({ parentId: "loc-1", syncChildEntityLocations: true, quantity: 0 });
+    await expect(client.createItem("token", { name: "Drill", parentId: "item-1", locationId: "loc-1", syncChildItemsLocations: true, quantity: 0 })).resolves.toMatchObject({ parentId: "item-1", locationId: "loc-1", syncChildEntityLocations: true, quantity: 0 });
   });
 
-  it("calls v0.26 group, statistics, actions, reporting, barcode and user endpoints", async () => {
+  it("calls v0.27 group, statistics, actions, reporting, labelmaker, barcode and user endpoints", async () => {
     mock = await startMockHomebox((req, res) => {
-      expect(req.headers.authorization).toBe("Bearer token");
+      const publicUserPath = ["/api/v1/users/register", "/api/v1/users/forgot-password", "/api/v1/users/reset-password"].includes(req.path);
+      if (publicUserPath) expect(req.headers.authorization).toBeUndefined();
+      else expect(req.headers.authorization).toBe("Bearer token");
       if (req.method === "GET" && req.path === "/api/v1/groups") return json(res, 200, { id: "group-1", name: "Home" });
       if (req.method === "PUT" && req.path === "/api/v1/groups") return json(res, 200, req.body);
       if (req.method === "POST" && req.path === "/api/v1/groups") return json(res, 201, { id: "group-2" });
@@ -303,6 +309,32 @@ describe("Homebox client", () => {
         expect(req.query.get("data")).toBe("https://homebox.example.com/api/v1/entities/entity-1");
         res.setHeader("content-type", "image/jpeg");
         return res.end(Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+      }
+      if (req.method === "GET" && req.path === "/api/v1/labelmaker/entity/entity-1") {
+        expect(req.query.get("print")).toBeNull();
+        res.setHeader("content-type", "image/png");
+        return res.end(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      }
+      if (req.method === "GET" && req.path === "/api/v1/labelmaker/asset/42") {
+        expect(req.query.get("print")).toBe("true");
+        res.setHeader("content-type", "text/plain; charset=utf-8");
+        return res.end("Printed!");
+      }
+      if (req.method === "POST" && req.path === "/api/v1/users/logout/all") { res.statusCode = 204; return res.end(); }
+      if (req.method === "POST" && req.path === "/api/v1/users/register") {
+        expect(req.body).toEqual({ token: "group-token", name: "Bob", email: "bob@example.com", password: "secret" });
+        res.statusCode = 204;
+        return res.end();
+      }
+      if (req.method === "POST" && req.path === "/api/v1/users/forgot-password") {
+        expect(req.body).toEqual({ email: "bob@example.com" });
+        res.statusCode = 204;
+        return res.end();
+      }
+      if (req.method === "POST" && req.path === "/api/v1/users/reset-password") {
+        expect(req.body).toEqual({ token: "reset-token-1234567890", password: "new-secret" });
+        res.statusCode = 204;
+        return res.end();
       }
       if (req.method === "GET" && req.path === "/api/v1/users/self") return json(res, 200, { id: "user-1", name: "Alice" });
       if (req.method === "PUT" && req.path === "/api/v1/users/self") return json(res, 200, req.body);
@@ -353,6 +385,12 @@ describe("Homebox client", () => {
       contentLength: 4,
       base64: Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString("base64"),
     });
+    await expect(client.labelmaker("token", "entity", "entity-1")).resolves.toMatchObject({ contentType: "image/png", contentLength: 4 });
+    await expect(client.labelmaker("token", "asset", "42", true)).resolves.toMatchObject({ contentType: "text/plain; charset=utf-8", text: "Printed!" });
+    await expect(client.logoutAll("token")).resolves.toEqual(undefined);
+    await expect(client.registerUser({ token: "group-token", name: "Bob", email: "bob@example.com", password: "secret" })).resolves.toEqual(undefined);
+    await expect(client.forgotPassword({ email: "bob@example.com" })).resolves.toEqual(undefined);
+    await expect(client.resetPassword({ token: "reset-token-1234567890", password: "new-secret" })).resolves.toEqual(undefined);
     await expect(client.getUserSelf("token")).resolves.toMatchObject({ name: "Alice" });
     await expect(client.updateUserSelf("token", { name: "Alice 2" })).resolves.toMatchObject({ name: "Alice 2" });
     await expect(client.deleteUserSelf("token")).resolves.toEqual(undefined);
@@ -524,6 +562,10 @@ describe("Homebox client", () => {
         fields: [{ id: "field-conflict", name: "replace", type: "text", textValue: "new" }],
       }).fields,
     ).toEqual([{ id: "field-1", name: "replace", type: "text", textValue: "new" }]);
+
+    expect(mergeEntityForPut({ ...currentEntity(), locationId: "loc-1" }, { notes: "Changed" }).locationId).toBe("loc-1");
+    expect(mergeEntityForPut({ ...currentEntity(), locationId: "loc-1" }, { parentId: "shelf-1" }).locationId).toBeUndefined();
+    expect(mergeEntityForPut({ ...currentEntity(), locationId: "loc-1" }, { parentId: "item-1", locationId: "loc-2" }).locationId).toBe("loc-2");
   });
 });
 

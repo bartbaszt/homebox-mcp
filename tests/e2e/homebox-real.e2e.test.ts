@@ -124,7 +124,7 @@ describe.skipIf(!shouldRun)("real Homebox E2E over HTTP MCP", () => {
     await call(client, "homebox_logout", { sessionKey });
   });
 
-  it("confirms v0.26 entity, entity-type and currency endpoints", async () => {
+  it("confirms v0.27 entity, entity-type and currency endpoints", async () => {
     const login = await call(client, "homebox_login", {
       username: access.login,
       password: access.password,

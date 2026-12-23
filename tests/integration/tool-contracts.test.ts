@@ -19,7 +19,7 @@ afterEach(async () => {
 });
 
 describe("MCP tool contracts", () => {
-  it("publishes strict v0.26 create/patch schemas and destructive annotations", async () => {
+  it("publishes strict v0.27 create/patch schemas and destructive annotations", async () => {
     const { client } = await connectClient();
     const listed = await client.request({ method: "tools/list", params: {} }, ListToolsResultSchema);
     const tools = listed.tools as unknown as ListedTool[];
@@ -35,6 +35,8 @@ describe("MCP tool contracts", () => {
       "entityTypeId",
       "insured",
       "locationId",
+      "manufacturer",
+      "modelNumber",
       "name",
       "parentId",
       "quantity",
@@ -45,7 +47,6 @@ describe("MCP tool contracts", () => {
     expect(createBody.required).toContain("name");
     expect(createBody.properties?.quantity?.minimum).toBe(0);
     expect(createBody.properties).not.toHaveProperty("purchasePrice");
-    expect(createBody.properties).not.toHaveProperty("manufacturer");
     expect(create.description).toContain("homebox_create_item_full");
 
     for (const name of ["homebox_patch_item", "homebox_patch_entity"]) {

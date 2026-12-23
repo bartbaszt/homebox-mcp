@@ -16,8 +16,8 @@ This project was built with AI assistance.
 - Named tools for status, auth, collections, groups, statistics, items, attachments, locations, tags, custom fields and higher-level item workflows.
 - Generic `homebox_api_request` for version-specific `/api/v1/...` endpoints.
 - Safe entity update helper that GET-merge-PUTs full payloads to avoid partial PUT field loss.
-- Targets Homebox v0.26.x (Entity Merge API): items and locations are unified under `/api/v1/entities/*`. The legacy `/v1/items/*` and `/v1/locations/*` endpoints were removed in v0.26.0 and are not supported.
-- v0.26 coverage: tag CRUD, group CRUD + invitations + members, group statistics, group ZIP export/import, bill of materials, actions, API keys, user self/settings/password, asset by asset ID, barcode lookup and QR code.
+- Targets Homebox v0.27.1 (Entity API): items and locations are unified under `/api/v1/entities/*`. The legacy `/v1/items/*` and `/v1/locations/*` endpoints were removed in v0.26.0 and are not supported.
+- v0.27 coverage: tag CRUD, group CRUD + invitations + members, group statistics, group ZIP export/import, bill of materials, actions, API keys, user self/settings/password, user registration and password reset, logout-all, labelmaker labels, asset by asset ID, barcode lookup and QR code. Entity listing supports tag AND matching, entity-type filters and sort direction; `locationId` is a separate location override from `parentId`.
 
 ## Setup
 
@@ -220,7 +220,7 @@ Homebox UI field mapping for item/entity tools:
 | Tags / Tagi | `tagIds` |
 | Primary photo / thumbnail | primary attachment / `imageId` |
 
-Use `purchaseTime` (alias) or `purchaseDate` for the purchase date. Workflows emit `purchaseDate` because Homebox v0.26.2 ignores `purchaseTime` on POST/PUT/PATCH. Purchase/manufacturer/model/serial/notes/custom-field updates require `homebox_update_item` GET-merge-PUT, never PATCH. Use `parentId` for the parent location. `customFields` accepts a simple `{ name: value }` object; workflows emit Homebox `fields[]` with `type:"text"` (Homebox v0.26.2 PUT 500s on `type:"number"`/`type:"boolean"`).
+Use `purchaseTime` (alias) or `purchaseDate` for the purchase date. Workflows emit `purchaseDate` because Homebox ignores `purchaseTime` on POST/PUT/PATCH. Purchase/serial/notes/custom-field updates require `homebox_update_item` GET-merge-PUT, never PATCH. Use `parentId` for containment and `locationId` for the separate v0.27 location override. `customFields` accepts a simple `{ name: value }` object; workflows emit Homebox `fields[]` with `type:"text"` (Homebox PUT 500s on `type:"number"`/`type:"boolean"`).
 
 Recommended purchase/import workflow:
 
@@ -233,9 +233,9 @@ Recommended purchase/import workflow:
 
 For bulk imports, prefer `homebox_import_items_bulk` or `homebox_upsert_items_bulk` over manual orchestration.
 
-## Homebox v0.26 Compatibility
+## Homebox v0.27 Compatibility
 
-This server targets Homebox v0.26.x (Entity Merge API). Items and locations are unified under `/api/v1/entities/*`. Item-named tools and entity-named tools both route to `/entities/*`:
+This server targets Homebox v0.27.1 (Entity API). Items and locations are unified under `/api/v1/entities/*`. Item-named tools and entity-named tools both route to `/entities/*`:
 
 | Tool family                                     | Endpoint                       |
 | ----------------------------------------------- | ------------------------------ |
@@ -251,10 +251,11 @@ This server targets Homebox v0.26.x (Entity Merge API). Items and locations are 
 
 Update rules:
 
-- `homebox_create_item` has a strict Homebox v0.26 POST schema limited to `name`, `description`, `quantity`, `parentId`/`locationId`, `entityTypeId`, `tagIds`, `insured`, `archived`, `assetId` and `syncChildEntityLocations`/`syncChildItemsLocations`. Use `homebox_create_item_full` when purchase, manufacturer, model, serial, notes or custom fields are needed.
-- `homebox_patch_item` and `homebox_patch_entity` require at least one mutation and accept only `entityTypeId`, `parentId`/`locationId`, `quantity` and `tagIds`.
+- `homebox_create_item` has a strict Homebox v0.27 POST schema limited to `name`, `description`, `quantity`, `parentId`, `locationId`, `manufacturer`, `modelNumber`, `entityTypeId`, `tagIds`, `insured`, `archived`, `assetId` and `syncChildEntityLocations`/`syncChildItemsLocations`. Use `homebox_create_item_full` when purchase, serial, notes or custom fields are needed.
+- `parentId` is containment and `locationId` is the separate location override. With no parent, Homebox makes `locationId` the parent location. With an item parent, it stores the override. A different location parent is rejected.
+- `homebox_patch_item` and `homebox_patch_entity` require at least one mutation and accept only `entityTypeId`, `parentId`, `locationId`, `quantity` and `tagIds`.
 - `homebox_update_item` reads the current entity, merges `patch`, preserves fields/tags and converts `parent` to `parentId`, then PUTs a full payload because partial PUT can drop fields.
-- Homebox v0.26 purchase, manufacturer, model, serial, notes and custom-field updates require `homebox_update_item` GET-merge-PUT. Never send these fields through PATCH.
+- Homebox purchase, serial, notes and custom-field updates require `homebox_update_item` GET-merge-PUT. Never send these fields through PATCH.
 - Homebox `assetId` may be auto-generated. External order IDs such as AliExpress `AE-*` should usually be stored in `notes` or custom fields unless overwriting `assetId` is known to work.
 
 ## Tests

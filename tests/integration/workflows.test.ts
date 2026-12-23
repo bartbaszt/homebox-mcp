@@ -64,6 +64,8 @@ describe("Homebox workflows", () => {
           description: "Cordless",
           quantity: 2,
           parentId: "loc-1",
+          manufacturer: "Acme",
+          modelNumber: "D-42",
           tagIds: ["tag-1"],
         });
         const body = req.body as Record<string, unknown>;
@@ -73,7 +75,7 @@ describe("Homebox workflows", () => {
         return json(res, 201, { id: "entity-1", name: "Drill" });
       }
       if (req.method === "GET" && req.path === "/api/v1/entities/entity-1") {
-        return json(res, 200, { id: "entity-1", name: "Drill", parent: { id: "loc-1", name: "Garage" }, tags: [{ id: "tag-1", name: "Tool" }], fields: [] });
+        return json(res, 200, { id: "entity-1", name: "Drill", manufacturer: "Acme", modelNumber: "D-42", parent: { id: "loc-1", name: "Garage" }, tags: [{ id: "tag-1", name: "Tool" }], fields: [] });
       }
       if (req.method === "PUT" && req.path === "/api/v1/entities/entity-1") {
         expect(req.body).toMatchObject({
