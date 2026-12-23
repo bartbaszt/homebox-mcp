@@ -71,7 +71,7 @@ Then connect agents to `http://<host>:<port>/mcp`. Authenticate to the MCP endpo
 
 Shared HTTP deployment for remote agents and multiple Homebox users. Use it when Homebox runs on a server or NAS.
 
-`HOMEBOX_BASE_URL` is the Homebox address as seen from the MCP server. It can stay private, such as `http://homebox:3000` on a shared Docker network. Only the MCP endpoint needs a public HTTPS URL, and only when agents connect remotely or OAuth/ChatGPT is used.
+`HOMEBOX_BASE_URL` is the Homebox address as seen from the MCP server. It can stay private, such as `http://homebox:3000` on a shared Docker network. Only the MCP endpoint needs a public HTTPS URL, and only when agents connect remotely or OAuth/ChatGPT is used. If a reverse proxy serves Homebox under a path, include it (`https://example.com/homebox`), without `/api/v1` and without a page such as `/home`.
 
 ### Docker Compose
 
@@ -115,11 +115,14 @@ npm run build
 npm start
 ```
 
-Required env:
+`npm start` reads `.env` from the current directory. Variables that are already set in the shell win. The template holds container values, so for a local start change:
 
-```powershell
-$env:HOMEBOX_BASE_URL = "https://homebox.example.com"
-$env:HOMEBOX_MCP_API_TOKEN = "long-random-token" # or enable OAuth below
+```dotenv
+HOMEBOX_BASE_URL=https://homebox.example.com
+HOMEBOX_MCP_HOST=127.0.0.1
+HOMEBOX_MCP_API_TOKEN=long-random-token # or enable OAuth below
+# Keep this only with OAuth, and point it to a private local directory:
+# HOMEBOX_MCP_DATA_DIR=C:\homebox-mcp-data
 ```
 
 Default local endpoint:

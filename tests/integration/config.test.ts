@@ -27,3 +27,18 @@ describe("boolean configuration", () => {
     expect(config.allowLocalWrites).toBe(true);
   });
 });
+
+describe("HOMEBOX_BASE_URL", () => {
+  it.each([
+    ["https://box.example.com", "https://box.example.com"],
+    ["https://box.example.com/", "https://box.example.com"],
+    ["https://box.example.com:8443/homebox/", "https://box.example.com:8443/homebox"],
+    ["https://box.example.com/api", "https://box.example.com"],
+    ["https://box.example.com/api/v1/", "https://box.example.com"],
+    ["https://box.example.com/homebox/api/v1", "https://box.example.com/homebox"],
+    ["https://box.example.com/homebox?tab=1#items", "https://box.example.com/homebox"],
+    ["https://box.example.com/my-api", "https://box.example.com/my-api"],
+  ])("reads %s as %s", (value, expected) => {
+    expect(loadConfig({ HOMEBOX_BASE_URL: value }).homeboxBaseUrl).toBe(expected);
+  });
+});

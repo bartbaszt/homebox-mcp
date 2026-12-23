@@ -209,12 +209,18 @@ export interface BulkUpsertResult {
   errors: unknown[];
 }
 
-export async function resolveTags(client: HomeboxClient, token: string, input: ResolveTagsInput): Promise<ResolveTagsResult> {
+/** Tags and locations that the entries of one bulk call share, so that each list is read only once. */
+interface WorkflowLookups {
+  tags?: JsonObject[];
+  locations?: JsonObject[];
+}
+
+export async function resolveTags(client: HomeboxClient, token: string, input: ResolveTagsInput, lookups: WorkflowLookups = {}): Promise<ResolveTagsResult> {
   const requested = uniqueNames(input.labels ?? []);
   const result: ResolveTagsResult = { requested, resolved: [], unresolved: [], toCreate: [], dryRun: input.dryRun === true };
   if (requested.length === 0) return result;
 
-  const tags = asRecords(await client.listTags(token));
+  const tags = (lookups.tags ??= asRecords(await client.listTags(token)));
   const exactByName = new Map<string, JsonObject>();
   const byName = new Map<string, JsonObject>();
   for (const tag of tags) {
@@ -243,6 +249,7 @@ export async function resolveTags(client: HomeboxClient, token: string, input: R
     if (!created) throw new HomeboxMcpError("homebox", `Homebox did not return a tag object after creating '${name}'`);
     const id = readId(created);
     if (!id) throw new HomeboxMcpError("homebox", `Homebox created tag '${name}' without an id`);
+    tags.push(created);
     exactByName.set(readName(created), created);
     byName.set(key(name), created);
     result.resolved.push({ name, id, created: true, tag: created });
@@ -251,14 +258,14 @@ export async function resolveTags(client: HomeboxClient, token: string, input: R
   return result;
 }
 
-export async function findOrCreateLocation(client: HomeboxClient, token: string, input: FindOrCreateLocationInput): Promise<LocationResult> {
+export async function findOrCreateLocation(client: HomeboxClient, token: string, input: FindOrCreateLocationInput, lookups: WorkflowLookups = {}): Promise<LocationResult> {
   const path = splitLocationPath(input.locationName);
   if (path.length === 0) throw new HomeboxMcpError("validation", "locationName must not be empty");
 
   const createMissing = input.createMissing !== false;
   const dryRun = input.dryRun === true;
   const result: LocationResult = { path, created: false, matched: false, dryRun, toCreate: [] };
-  let locations = asRecords(await client.listLocations(token));
+  const locations = (lookups.locations ??= asRecords(await client.listLocations(token)));
   let parentId = input.parentId;
   let current: JsonObject | undefined;
 
@@ -286,7 +293,7 @@ export async function findOrCreateLocation(client: HomeboxClient, token: string,
     if (!id) throw new HomeboxMcpError("homebox", `Homebox created location '${part}' without an id`);
     current = created;
     parentId = id;
-    locations = [...locations, created];
+    locations.push(created);
     result.created = true;
     result.matched = false;
   }
@@ -296,8 +303,8 @@ export async function findOrCreateLocation(client: HomeboxClient, token: string,
   return result;
 }
 
-export async function prepareItem(client: HomeboxClient, token: string, input: ItemWorkflowInput): Promise<PreparedItem> {
-  const tags = await resolveTags(client, token, { labels: input.labels, createMissing: input.createMissingTags === true, dryRun: input.dryRun === true });
+export async function prepareItem(client: HomeboxClient, token: string, input: ItemWorkflowInput, lookups?: WorkflowLookups): Promise<PreparedItem> {
+  const tags = await resolveTags(client, token, { labels: input.labels, createMissing: input.createMissingTags === true, dryRun: input.dryRun === true }, lookups);
   const payload = buildItemPayload(input, tags.resolved.map((tag) => tag.id).filter((id): id is string => Boolean(id)));
   let location: LocationResult | undefined;
 
@@ -309,7 +316,7 @@ export async function prepareItem(client: HomeboxClient, token: string, input: I
       locationName: input.locationName,
       createMissing: input.createMissingLocation !== false,
       dryRun: input.dryRun === true,
-    });
+    }, lookups);
     if (location.locationId) payload.parentId = location.locationId;
   }
 
@@ -653,6 +660,7 @@ export async function upsertItemsBulk(client: HomeboxClient, token: string, inpu
   const dedupeBy = input.dedupeBy?.length ? input.dedupeBy : DEDUPE_KEYS_BY_STRENGTH;
   const identities = input.items.map(itemIdentity);
   const claimedIds = new Set<string>();
+  const lookups: WorkflowLookups = {};
 
   for (const [index, item] of input.items.entries()) {
     throwIfAborted();
@@ -673,7 +681,7 @@ export async function upsertItemsBulk(client: HomeboxClient, token: string, inpu
 
       const { existing, warnings } = await findExistingItem(client, token, identities[index], dedupeBy, claimedIds);
       if (existing) claimedIds.add(existing.itemId);
-      const prepared = await prepareItem(client, token, fullItem);
+      const prepared = await prepareItem(client, token, fullItem, lookups);
       warnings.push(...(prepared.warnings ?? []));
       const warningOutput = warnings.length > 0 ? { warnings } : {};
       const current = existing ? await client.getEntity(token, existing.itemId) : undefined;

@@ -1289,7 +1289,7 @@ export class HomeboxClient {
   }
 
   private url(path: string, query?: Record<string, QueryValue>): string {
-    const url = new URL(path, this.baseUrl);
+    const url = new URL(`${this.baseUrl.replace(/\/+$/, "")}${path}`);
     for (const [key, value] of Object.entries(query ?? {})) {
       if (value === undefined || value === null) continue;
       if (Array.isArray(value)) {
@@ -1404,7 +1404,7 @@ export class HomeboxClient {
   }
 
   private multipartFile(fieldName: string, fileName: string, base64: string, contentType?: string, fields: Record<string, unknown> = {}): FormData {
-    const bytes = Buffer.from(base64, "base64");
+    const bytes = decodeBase64(base64);
     if (bytes.byteLength > this.maxUploadBytes) {
       throw new HomeboxMcpError("validation", `Upload exceeds HOMEBOX_MCP_MAX_UPLOAD_BYTES (${this.maxUploadBytes})`);
     }
@@ -1716,6 +1716,16 @@ function assertAttachmentStored(response: unknown, knownIds: Set<unknown>, title
     "homebox",
     `Homebox reported success but did not store "${title}". This can happen when Homebox handles several writes at the same time. The file is not saved: upload it again, one upload at a time.`,
   );
+}
+
+/** Buffer.from skips characters that are not base64, so bad input would be stored as a damaged file. */
+function decodeBase64(base64: string): Buffer<ArrayBuffer> {
+  const compact = base64.replace(/\s+/g, "");
+  const digits = compact.replace(/={1,2}$/, "");
+  if (!/^[A-Za-z0-9+/_-]*$/.test(digits) || digits.length % 4 === 1) {
+    throw new HomeboxMcpError("validation", "base64 is not valid base64 data, so nothing was uploaded. Send only the encoded file content, without a data: prefix.");
+  }
+  return Buffer.from(digits, "base64");
 }
 
 function pathIsWithin(root: string, candidate: string): boolean {

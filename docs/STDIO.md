@@ -83,7 +83,7 @@ use a normal absolute path such as `/opt/homebox-mcp/dist/index.js`.
 
 | Variable | Purpose |
 | --- | --- |
-| `HOMEBOX_BASE_URL` | Required. Homebox instance URL. `HOMEBOX_URL` is an alias. |
+| `HOMEBOX_BASE_URL` | Required. Homebox instance URL, including the path when a reverse proxy serves Homebox under one, without `/api/v1`. `HOMEBOX_URL` is an alias. |
 | `HOMEBOX_TOKEN` | Optional Homebox token for the `default` session. |
 | `HOMEBOX_USERNAME` | Optional label for the `default` session. |
 | `HOMEBOX_MCP_TRANSPORT` | `stdio` or `http`. CLI flags override it. |

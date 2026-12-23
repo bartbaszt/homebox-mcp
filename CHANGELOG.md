@@ -8,6 +8,19 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+### Fixed
+
+- `HOMEBOX_BASE_URL` with a path, such as `https://example.com/homebox` behind a reverse proxy, now
+  works. The path was ignored, so every request went to the root of the host. A trailing `/api` or
+  `/api/v1` is removed. If you pasted the address of a Homebox page, such as
+  `https://homebox.example.com/home`, shorten it to the address of the instance.
+- Attachment uploads and the CSV and ZIP imports reject `base64` that is not valid base64, for example
+  with a `data:` prefix. Homebox stored a damaged file and the tool reported success.
+- `npm start` reads `.env` from the current directory, as the README describes. Variables that are
+  already set win over the file.
+- `homebox_upsert_items_bulk` and `homebox_import_items_bulk` read the tag and location lists once per
+  call instead of once per item.
+
 ## [0.5.0] - 2026-12-24
 
 This release changes some settings and tool contracts. Before upgrading, check that:
