@@ -306,7 +306,7 @@ async function createEntityWithExtras(client: HomeboxClient, token: string, payl
 }
 
 function splitCreatePayload(payload: JsonObject): { core: JsonObject; extra: JsonObject } {
-  const coreKeys = new Set(["name", "description", "quantity", "parentId", "entityTypeId", "tagIds", "insured", "archived", "assetId", "syncChildEntityLocations"]);
+  const coreKeys = new Set(["name", "description", "quantity", "parentId", "locationId", "manufacturer", "modelNumber", "entityTypeId", "tagIds", "insured", "archived", "assetId", "syncChildEntityLocations"]);
   const core: JsonObject = {};
   const extra: JsonObject = {};
   for (const [key, value] of Object.entries(payload)) {
