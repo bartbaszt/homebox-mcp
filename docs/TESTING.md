@@ -104,6 +104,8 @@ npm run test:e2e
 
 `HOMEBOX_E2E_URL` takes precedence over `HOMEBOX_TEST_ACCESS_FILE`. Every suite registers its own new user there and leaves it behind, so never point it at an instance with real data.
 
+The suites run one after another on purpose. Under parallel writes Homebox v0.27.1 on SQLite can answer an attachment upload with 201 without storing the file, which makes parallel runs fail at random.
+
 The workflow suite (`tests/e2e/homebox-workflows.e2e.test.ts`) runs only in this mode. It checks location creation, item workflows in a second collection, repeated bulk imports, half-failed creation and collection deletion.
 
 ### Existing Account
