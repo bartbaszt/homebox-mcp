@@ -276,6 +276,17 @@ The server writes warnings, errors and security events to stderr, one JSON objec
 
 Passwords, tokens, user names and request bodies are not logged. `session` is a short hash that connects the lines of one Homebox session. Each event is limited to 20 lines per minute; `suppressed` counts the lines left out.
 
+## Homebox Reports A Locked Database
+
+With its default SQLite settings Homebox v0.27.1 can answer `database is locked` when several writes overlap, and can lose attachment uploads that it confirmed. Set this variable on the **Homebox** container (not on Homebox MCP) and restart it:
+
+```yaml
+environment:
+  HBOX_DATABASE_SQLITE_PATH: /data/homebox.db?_pragma=busy_timeout=10000&_pragma=journal_mode=WAL&_fk=1&_time_format=sqlite&_txlock=immediate
+```
+
+This is the default value of the Homebox image with a longer `busy_timeout` and `_txlock=immediate`, which makes overlapping writes wait for each other. If you already set this variable, keep your own database path and only add the two options. Back up the database first. The setting does not apply to PostgreSQL.
+
 ## Direct HTTPS in Container
 
 Prefer a reverse proxy or tunnel. If you must run HTTPS directly in Node, mount certificates:

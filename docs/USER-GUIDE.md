@@ -248,7 +248,7 @@ Destructive tools require `confirm=true` in the tool call. This covers explicit 
 
 `homebox_upload_attachment` uploads base64 or streams a confined `filePath` as regular item attachments. `base64` holds only the encoded content, without a `data:` prefix; invalid data is rejected before anything is uploaded. If `primary=true` and `contentType` is `image/jpeg` or `image/png`, Homebox sets it as the primary item photo and may generate its own thumbnail.
 
-Upload files one at a time. Homebox v0.27.1 can report success for parallel uploads although it did not store every file. The attachment and photo tools detect this and return an error that names the file; that file is not saved, so repeat the upload.
+Upload files one at a time. Homebox v0.27.1 can report success for parallel uploads although it did not store every file. The attachment and photo tools detect this and return an error that names the file; that file is not saved, so repeat the upload. If you run Homebox yourself on SQLite, you can prevent this and other `database is locked` errors with a Homebox setting, see [Homebox Reports A Locked Database](DEPLOYMENT.md#homebox-reports-a-locked-database).
 
 Photo tools:
 

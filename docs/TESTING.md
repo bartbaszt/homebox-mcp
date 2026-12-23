@@ -99,6 +99,7 @@ This is what CI runs. Start a throwaway Homebox on any Docker host:
 docker run -d --name homebox-e2e -p 7745:7745 \
   -e HBOX_AUTH_API_KEY_PEPPER=disposable-instance-not-a-secret \
   -e HBOX_AUTH_RATE_LIMIT_ENABLED=false \
+  -e "HBOX_DATABASE_SQLITE_PATH=/data/homebox.db?_pragma=busy_timeout=10000&_pragma=journal_mode=WAL&_fk=1&_time_format=sqlite&_txlock=immediate" \
   -e HBOX_OPTIONS_ALLOW_REGISTRATION=true \
   ghcr.io/sysadminsmedia/homebox:0.27.1
 ```
@@ -114,7 +115,7 @@ npm run test:e2e
 
 `HOMEBOX_E2E_URL` takes precedence over `HOMEBOX_TEST_ACCESS_FILE`. Every suite registers its own new user there and leaves it behind, so never point it at an instance with real data.
 
-The suites run one after another on purpose. Under parallel writes Homebox v0.27.1 on SQLite can answer an attachment upload with 201 without storing the file, which makes parallel runs fail at random.
+With its default SQLite settings Homebox v0.27.1 fails at random with `database is locked` when writes overlap, also with its own background work: a request gets 500, or an attachment upload gets 201 although the file is not stored. `_txlock=immediate` in `HBOX_DATABASE_SQLITE_PATH` makes such writes wait for each other. The suites also run one after another on purpose, so that an instance without this setting fails less often.
 
 The workflow suite (`tests/e2e/homebox-workflows.e2e.test.ts`) runs only in this mode. It checks location creation, item workflows in a second collection, repeated bulk imports, half-failed creation and collection deletion.
 
