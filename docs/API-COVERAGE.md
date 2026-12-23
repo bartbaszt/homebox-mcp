@@ -1,12 +1,16 @@
 # API Coverage
 
-Targets **Homebox v0.26.x** (Entity Merge API). The legacy `/v1/items/*` and `/v1/locations/*` endpoints were removed in v0.26.0; this server only uses the unified `/api/v1/entities/*` API.
+Targets **Homebox v0.27.1** (Entity API). The legacy `/v1/items/*` and `/v1/locations/*` endpoints were removed in v0.26.0; this server only uses the unified `/api/v1/entities/*` API.
 
 ## Authentication
 
 - `homebox_login`: `POST /api/v1/users/login`.
 - `homebox_refresh_session`: `GET /api/v1/users/refresh`.
 - `homebox_logout_homebox`: `POST /api/v1/users/logout` (logs out token on Homebox; use `homebox_logout` to drop the local MCP session).
+- `homebox_logout_all_homebox`: `POST /api/v1/users/logout/all` (revokes every session token for the user, including the current one; API keys unaffected).
+- `homebox_register_user`: `POST /api/v1/users/register` (local login must be enabled; optional group token).
+- `homebox_forgot_password`: `POST /api/v1/users/forgot-password`.
+- `homebox_reset_password`: `POST /api/v1/users/reset-password`.
 - `homebox_register_token`: register an existing Homebox token as a session.
 - `homebox_logout`: remove an in-memory session.
 - MCP OAuth endpoints for ChatGPT connector login: `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/oauth/register`, `/oauth/authorize`, `/oauth/token`.
@@ -25,7 +29,7 @@ The legacy SSE transport authenticates both the stream (`GET /mcp/sse`) and ever
 - `homebox_list_currencies`: `GET /api/v1/currencies`.
 - `homebox_api_request`: low-level escape hatch for relative `/api/v1/...` paths with GET/POST/PUT/PATCH/DELETE. It can mutate or delete data and is advertised with `destructiveHint:true`. Prefer typed tools; caller owns payload compatibility.
 
-## Collections / Groups (v0.26)
+## Collections / Groups (v0.27)
 
 - `homebox_list_collections`: `GET /api/v1/groups/all`.
 - `homebox_get_group`: `GET /api/v1/groups`.
@@ -39,14 +43,14 @@ The legacy SSE transport authenticates both the stream (`GET /mcp/sse`) and ever
 - `homebox_list_group_members`: `GET /api/v1/groups/members`.
 - `homebox_remove_group_member`: `DELETE /api/v1/groups/members/{userId}`.
 
-## Statistics (v0.26)
+## Statistics (v0.27)
 
 - `homebox_list_group_statistics`: `GET /api/v1/groups/statistics`.
 - `homebox_list_location_statistics`: `GET /api/v1/groups/statistics/locations`.
 - `homebox_list_purchase_price_statistics`: `GET /api/v1/groups/statistics/purchase-price`.
 - `homebox_list_tag_statistics`: `GET /api/v1/groups/statistics/tags`.
 
-## Group Export / Import ZIP (v0.26)
+## Group Export / Import ZIP (v0.27)
 
 - `homebox_list_group_exports`: `GET /api/v1/group/exports`.
 - `homebox_start_group_export`: `POST /api/v1/group/exports`.
@@ -55,11 +59,11 @@ The legacy SSE transport authenticates both the stream (`GET /mcp/sse`) and ever
 - `homebox_download_group_export_artifact`: `GET /api/v1/group/exports/{id}/download` (returns base64 ZIP).
 - `homebox_import_group_zip`: `POST /api/v1/group/import` with multipart `file` from base64. Receiving collection must be empty.
 
-## Reporting (v0.26)
+## Reporting (v0.27)
 
 - `homebox_bill_of_materials`: `GET /api/v1/reporting/bill-of-materials` (returns base64 and text).
 
-## Actions (v0.26)
+## Actions (v0.27)
 
 - `homebox_action_create_missing_thumbnails`: `POST /api/v1/actions/create-missing-thumbnails`.
 - `homebox_action_ensure_asset_ids`: `POST /api/v1/actions/ensure-asset-ids`.
@@ -74,21 +78,23 @@ Items and locations are unified as entities. Item tools (`homebox_list_items`, `
 
 - `homebox_list_items`: `GET /api/v1/entities` with pagination and optional `groupId`.
 - `homebox_get_item`: `GET /api/v1/entities/{id}`.
-- `homebox_create_item`: strict `POST /api/v1/entities` contract limited to Homebox v0.26 core create fields: `name`, `description`, `quantity`, `parentId`/`locationId`, `entityTypeId`, `tagIds`, `insured`, `archived`, `assetId`, `syncChildEntityLocations`/`syncChildItemsLocations`. It does not accept purchase, manufacturer, model, serial, notes or custom fields; use `homebox_create_item_full` for those.
+- `homebox_create_item`: strict `POST /api/v1/entities` contract limited to Homebox v0.27 core create fields: `name`, `description`, `quantity`, `parentId`, `locationId`, `manufacturer`, `modelNumber`, `entityTypeId`, `tagIds`, `insured`, `archived`, `assetId`, `syncChildEntityLocations`/`syncChildItemsLocations`. It does not accept purchase, serial, notes or custom fields; use `homebox_create_item_full` for those.
 - `homebox_update_item`: GET-merge-`PUT /api/v1/entities/{id}`. Preserves fields/tags, converts `parent` to `parentId`.
 - `homebox_put_item`: direct full `PUT /api/v1/entities/{id}`.
-- `homebox_patch_item`: strict `PATCH /api/v1/entities/{id}` contract requiring at least one of `entityTypeId`, `parentId`/`locationId`, `quantity`, `tagIds`; all other fields are rejected.
+- `homebox_patch_item`: strict `PATCH /api/v1/entities/{id}` contract requiring at least one of `entityTypeId`, `parentId`, `locationId`, `quantity`, `tagIds`; all other fields are rejected.
 - `homebox_delete_item`: `DELETE /api/v1/entities/{id}`.
 
-`homebox_update_item` accepts a `patch` object. Supported v0.26 fields include `name`, `description`, `quantity`, `insured`, `archived`, `assetId`, `serialNumber`, `modelNumber`, `manufacturer`, `lifetimeWarranty`, `warrantyExpires`, `warrantyDetails`, `purchaseTime` (emitted as `purchaseDate`), `purchaseFrom`, `purchasePrice`, `soldTime`, `soldTo`, `soldPrice`, `soldNotes`, `notes`, `parentId`, `entityTypeId`, `tagIds`, `fields`, `syncChildEntityLocations`.
+`homebox_update_item` accepts a `patch` object. Supported v0.27 fields include `name`, `description`, `quantity`, `insured`, `archived`, `assetId`, `serialNumber`, `modelNumber`, `manufacturer`, `lifetimeWarranty`, `warrantyExpires`, `warrantyDetails`, `purchaseTime` (emitted as `purchaseDate`), `purchaseFrom`, `purchasePrice`, `currency`, `soldTime`, `soldTo`, `soldPrice`, `soldNotes`, `notes`, `parentId`, `locationId`, `entityTypeId`, `tagIds`, `fields`, `syncChildEntityLocations`.
 
-Use `purchaseTime` (alias) or `purchaseDate` for the purchase date; workflows emit `purchaseDate` because Homebox v0.26.2 ignores `purchaseTime` on POST/PUT/PATCH. Custom fields must include `type` plus the matching value key (`textValue`/`numberValue`/`booleanValue`); without `type`, PUT returns 500. Workflows emit `type:"text"` and serialize non-string values as text. Use `parentId` for parent location.
+Use `purchaseTime` (alias) or `purchaseDate` for the purchase date; workflows emit `purchaseDate` because Homebox ignores `purchaseTime` on POST/PUT/PATCH. Custom fields must include `type` plus the matching value key (`textValue`/`numberValue`/`booleanValue`); without `type`, PUT returns 500. Workflows emit `type:"text"` and serialize non-string values as text.
 
-Purchase, manufacturer, model, serial, notes and custom-field updates require `homebox_update_item`, which GETs the current entity, merges the change and PUTs the full payload. Never send these fields through `homebox_patch_item` or `homebox_patch_entity`.
+`parentId` is containment (location or item). `locationId` is a separate v0.27 location override: with no parent it becomes the parent location, with an item parent it records where the item lives, and a different location parent is rejected. GET returns `locationId` only for an explicit override; do not write an inherited location back. `homebox_update_item` clears an existing override when `parentId` changes unless the same patch also supplies `locationId`.
+
+Purchase, serial, notes and custom-field updates require `homebox_update_item`, which GETs the current entity, merges the change and PUTs the full payload. Never send these fields through `homebox_patch_item` or `homebox_patch_entity`.
 
 ## Entities
 
-- `homebox_list_entities`: `GET /api/v1/entities` with `q`, `page`, `pageSize`, `tags`, `parentIds`, `isLocation`, `filterChildren`, `negateTags`, `orderBy`, `includeArchived`, `fields` and extra query parameters.
+- `homebox_list_entities`: `GET /api/v1/entities` with `q`, `page`, `pageSize`, `tags`, `parentIds`, `isLocation`, `filterChildren`, `negateTags`, `matchAllTags`, `entityTypeIds`, `orderBy`, `orderDirection`, `includeArchived`, `fields` and extra query parameters. `q` searches names, descriptions, serial/model numbers, manufacturers, notes, purchase sources, tag names and custom field values; `#<assetId>` looks up an asset ID and double quotes match exact phrases.
 - `homebox_create_entity`: `POST /api/v1/entities`.
 - `homebox_export_entities`: `GET /api/v1/entities/export`, returns CSV as base64 and text.
 - `homebox_import_entities`: `POST /api/v1/entities/import` with multipart `csv` from base64.
@@ -97,7 +103,7 @@ Purchase, manufacturer, model, serial, notes and custom-field updates require `h
 - `homebox_list_entities_tree`: `GET /api/v1/entities/tree` with optional `withItems`.
 - `homebox_get_entity`: `GET /api/v1/entities/{id}`.
 - `homebox_put_entity`: `PUT /api/v1/entities/{id}`.
-- `homebox_patch_entity`: strict `PATCH /api/v1/entities/{id}` contract requiring at least one of `entityTypeId`, `parentId`/`locationId`, `quantity`, `tagIds`; all other fields are rejected.
+- `homebox_patch_entity`: strict `PATCH /api/v1/entities/{id}` contract requiring at least one of `entityTypeId`, `parentId`, `locationId`, `quantity`, `tagIds`; all other fields are rejected.
 - `homebox_delete_entity`: `DELETE /api/v1/entities/{id}`.
 - `homebox_duplicate_entity`: `POST /api/v1/entities/{id}/duplicate`.
 - `homebox_get_entity_path`: `GET /api/v1/entities/{id}/path`.
@@ -116,7 +122,7 @@ Purchase, manufacturer, model, serial, notes and custom-field updates require `h
 - `homebox_list_entity_maintenance`: `GET /api/v1/entities/{id}/maintenance` with optional `status`.
 - `homebox_create_entity_maintenance`: `POST /api/v1/entities/{id}/maintenance`.
 
-## Entity Types (v0.26)
+## Entity Types (v0.27)
 
 - `homebox_list_entity_types`: `GET /api/v1/entity-types`.
 - `homebox_create_entity_type`: `POST /api/v1/entity-types` (body: name, isLocation, icon, defaultTemplateId).
@@ -145,7 +151,7 @@ Purchase, manufacturer, model, serial, notes and custom-field updates require `h
 - `homebox_upsert_items_bulk`: creates or updates many entities; dedupe defaults to `externalAssetId`, `orderId`, then `name`. Photo uploads use the idempotent ensure path.
 - `homebox_import_items_bulk`: import-oriented alias for bulk upsert, useful for sources such as AliExpress orders.
 
-Workflow entity fields include `name`, `description`, `quantity`, `purchaseTime`, `purchaseFrom`, `purchasePrice`, `manufacturer`, `modelNumber`, `serialNumber`, `notes`, `labels`, `externalAssetId`, `orderId`, `sourceUrls`, `photoUrl` and `parentId` (via `locationId`/`locationName`).
+Workflow entity fields include `name`, `description`, `quantity`, `purchaseTime`, `purchaseFrom`, `purchasePrice`, `manufacturer`, `modelNumber`, `serialNumber`, `notes`, `labels`, `externalAssetId`, `orderId`, `sourceUrls`, `photoUrl`, `parentId` (via `locationId`/`locationName`) and the separate v0.27 override `locationOverrideId` (sent as Homebox `locationId`).
 
 Workflow `filePath` photo input is disabled unless the operator configures `HOMEBOX_MCP_LOCAL_FILE_ROOT`. Resolved paths are confined beneath that root. Never configure the OAuth `HOMEBOX_MCP_DATA_DIR`, or any directory containing secrets, as the local-file root.
 
@@ -158,9 +164,9 @@ Locations are entities queried via `/api/v1/entities?isLocation=true`.
 - `homebox_update_location`: safe GET-merge-`PUT /api/v1/entities/{id}` preserving parent, tags and custom fields.
 - `homebox_delete_location`: `DELETE /api/v1/entities/{id}`.
 - `homebox_list_tags`: `GET /api/v1/tags`.
-- `homebox_get_tag`: `GET /api/v1/tags/{id}` (v0.26).
-- `homebox_update_tag`: `PUT /api/v1/tags/{id}` (v0.26; body may include name, color, icon, parentId).
-- `homebox_delete_tag`: `DELETE /api/v1/tags/{id}` (v0.26).
+- `homebox_get_tag`: `GET /api/v1/tags/{id}` (v0.27).
+- `homebox_update_tag`: `PUT /api/v1/tags/{id}` (v0.27; body may include name, color, icon, parentId).
+- `homebox_delete_tag`: `DELETE /api/v1/tags/{id}` (v0.27).
 - `homebox_list_custom_fields`: `GET /api/v1/entities/fields`.
 - `homebox_list_custom_field_values`: `GET /api/v1/entities/fields/values?field=<name>`.
 
@@ -186,7 +192,7 @@ Locations are entities queried via `/api/v1/entities?isLocation=true`.
 - `homebox_update_notifier`: `PUT /api/v1/notifiers/{id}`.
 - `homebox_delete_notifier`: `DELETE /api/v1/notifiers/{id}`.
 
-## User (v0.26)
+## User (v0.27)
 
 - `homebox_get_user_self`: `GET /api/v1/users/self`.
 - `homebox_update_user_self`: `PUT /api/v1/users/self`.
@@ -195,7 +201,7 @@ Locations are entities queried via `/api/v1/entities?isLocation=true`.
 - `homebox_update_user_settings`: `PUT /api/v1/users/self/settings`.
 - `homebox_change_password`: `PUT /api/v1/users/self/change-password`.
 
-## API Keys (v0.26)
+## API Keys (v0.27)
 
 Static API keys take on the access level of the creating user and are prefixed with `hb_`. Treat as secrets.
 
@@ -203,12 +209,15 @@ Static API keys take on the access level of the creating user and are prefixed w
 - `homebox_create_api_key`: `POST /api/v1/users/self/api-keys`.
 - `homebox_delete_api_key`: `DELETE /api/v1/users/self/api-keys/{id}`.
 
-## Assets, Barcode, QR (v0.26)
+## Assets, Barcode, QR (v0.27)
 
 - `homebox_get_asset_by_asset_id`: `GET /api/v1/assets/{assetId}` (asset ID, not entity UUID).
 - `homebox_search_from_barcode`: `GET /api/v1/products/search-from-barcode?barcode=<barcode>` (uses configured barcode providers).
 - `homebox_create_qr_code`: `GET /api/v1/qrcode?data=<data>` (returns a JPEG image).
+- `homebox_get_labelmaker_label`: `GET /api/v1/labelmaker/{entity|item|location|asset}/{id}`. Returns a PNG label. `print=true` sends the label to the Homebox server's configured printer and returns plain text such as `Printed!`.
 
 ## Version-Specific Gaps
 
 Some Homebox versions expose extra endpoints. Use `homebox_api_request` for those until verified and promoted to a named tool.
+
+Not exposed as named MCP tools by design: `GET /ws/events` (websocket event stream), optional `POST /api/v1/telemetry` proxy, and OIDC browser redirect routes `GET /api/v1/users/login/oidc` and `/callback`.

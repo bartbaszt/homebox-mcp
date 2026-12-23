@@ -26,8 +26,8 @@ Coverage:
 - Token refresh with no double `Bearer` prefix.
 - Homebox-side logout via `POST /users/logout`.
 - Currency endpoint direct client/tool coverage.
-- v0.26 `/entities`, entity attachments, maintenance, entity types and templates direct endpoint mapping.
-- v0.26 group CRUD, invitations, members, statistics, group ZIP export/import, bill of materials, actions, API keys, user self/settings/password, asset by asset ID, barcode lookup and QR code endpoints.
+- v0.27 `/entities` (including `matchAllTags`, `entityTypeIds`, `orderDirection` and the distinct `locationId`), entity attachments, maintenance, entity types and templates direct endpoint mapping.
+- v0.27 group CRUD, invitations, members, statistics, group ZIP export/import, bill of materials, actions, API keys, user self/settings/password, user registration, password reset request/completion, logout-all, labelmaker, asset by asset ID, barcode lookup and QR code endpoints.
 - Location listing via `/entities?isLocation=true` and `createLocation` injecting `isLocation:true`.
 - Tag CRUD (`/tags/{id}`).
 - Full entity update via GET-merge-PUT preserving custom fields and tags, converting `parent` to `parentId`.
@@ -45,7 +45,7 @@ Coverage:
 - OAuth client/token persistence across server restarts when `HOMEBOX_MCP_DATA_DIR` is configured.
 - Atomic refresh token rotation: replay protection, rejection of concurrent rotations, rollback and retryable `503` on transient Homebox failures, grant revocation on Homebox `401`, and expiry of abandoned rotation locks.
 - Tool calls through Streamable HTTP client.
-- Tool-contract discovery checks for strict v0.26 create/patch schemas and destructive annotations.
+- Tool-contract discovery checks for strict v0.27 create/patch schemas and destructive annotations.
 - Runtime rejection of unsupported create fields, unsupported PATCH fields and empty PATCH mutations before any Homebox request.
 - Safe filesystem/internal error mapping without absolute-path or arbitrary error-message leakage.
 - Local photo root containment, size bounds, and JPEG/PNG/WebP magic-byte validation for file/base64 sources.
@@ -54,7 +54,7 @@ Coverage:
 
 ## Real E2E
 
-Run against a Homebox v0.26.x test instance:
+Run against a Homebox v0.27.x test instance:
 
 ```powershell
 $env:HOMEBOX_E2E = "1"
@@ -71,7 +71,7 @@ The default E2E is read-only:
 - Refreshes token.
 - Reads status, collections/groups, items (via `/entities`), item detail, locations, tags, custom fields, custom field values for one existing field.
 - Reads maintenance log (default `status=both`), notifiers list, entity templates list.
-- Verifies v0.26 endpoints: `homebox_list_entities`, `homebox_list_entity_field_names`, `homebox_list_currencies`, `homebox_list_entity_types` and `homebox_list_group_statistics` succeed.
+- Verifies v0.27 endpoints: `homebox_list_entities`, `homebox_list_entity_field_names`, `homebox_list_currencies`, `homebox_list_entity_types` and `homebox_list_group_statistics` succeed.
 - Verifies generic `homebox_api_request`.
 - Verifies bad session handling.
 

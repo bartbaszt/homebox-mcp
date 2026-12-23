@@ -8,6 +8,15 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+### Added
+
+- Homebox v0.27.1 compatibility: `locationId` is now a separate location override from
+  `parentId` instead of an alias, entity listing accepts `matchAllTags`, `entityTypeIds`
+  and `orderDirection`, and the strict item create schema accepts `manufacturer` and
+  `modelNumber`. Workflow tools accept `locationOverrideId` for the v0.27 override.
+- New tools: `homebox_get_labelmaker_label`, `homebox_logout_all_homebox`,
+  `homebox_register_user`, `homebox_forgot_password` and `homebox_reset_password`.
+
 ### Security
 
 - Updated transitive dependencies to resolve 14 Dependabot alerts: `hono` to 4.13.23,

@@ -15,15 +15,19 @@ For static MCP auth or local clients:
 3. Reuse returned `sessionKey` for later tool calls.
 4. Call `homebox_logout` when done.
 
+`homebox_logout_all_homebox` revokes every Homebox session token for the user, including the current one; API keys are unaffected.
+
+Account recovery tools: `homebox_register_user`, `homebox_forgot_password` and `homebox_reset_password`. Local login must be enabled on Homebox for registration.
+
 Raw Homebox tokens are accepted by most tools through `token`, but `sessionKey` or OAuth is preferred so tokens stay out of prompts.
 
 When connected through MCP OAuth, do not pass `sessionKey` or raw `token`; those inputs are rejected and the OAuth-authorized Homebox session is used automatically.
 
 ## Choose Item Or Entity Tools
 
-Homebox v0.26 unified items and locations into a single `/api/v1/entities/*` API. The item-named tools (`homebox_list_items`, `homebox_get_item`, `homebox_create_item`, `homebox_update_item`, `homebox_upload_attachment`) and entity-named tools (`homebox_list_entities`, `homebox_get_entity`, `homebox_create_entity`, `homebox_patch_entity`, `homebox_upload_entity_attachment`) all call `/api/v1/entities/*`. Use whichever family reads more naturally; both produce identical HTTP traffic.
+Since Homebox v0.26, items and locations share a single `/api/v1/entities/*` API. The item-named tools (`homebox_list_items`, `homebox_get_item`, `homebox_create_item`, `homebox_update_item`, `homebox_upload_attachment`) and entity-named tools (`homebox_list_entities`, `homebox_get_entity`, `homebox_create_entity`, `homebox_patch_entity`, `homebox_upload_entity_attachment`) all call `/api/v1/entities/*`. Use whichever family reads more naturally; both produce identical HTTP traffic.
 
-Locations are entities queried with `?isLocation=true`. Use `parentId` for the parent location (not `locationId`, which is a legacy field name retained only as a workflow alias).
+Locations are entities queried with `?isLocation=true`. `parentId` is containment (a location or another item). In Homebox v0.27, `locationId` is a separate location override: with no parent it becomes the parent location, with an item parent it records where the item lives, and a different location parent is rejected. GET returns `locationId` only for an explicit override.
 
 ## Homebox UI Field Mapping
 
@@ -39,29 +43,30 @@ Use API field names in tool payloads.
 | Serial number / Numer seryjny | `serialNumber` |
 | Notes / Notatki | `notes` |
 | Location / Lokalizacja | `parentId` |
+| Location override | `locationId` |
 | Tags / Tagi | `tagIds` |
 | Primary photo / thumbnail | primary attachment or `imageId` |
 
-Use `purchaseTime` (alias) or `purchaseDate` for the purchase date. Workflows emit `purchaseDate` because Homebox v0.26.2 ignores `purchaseTime` on POST/PUT/PATCH. Purchase, manufacturer, model, serial, notes and custom-field updates require `homebox_update_item` GET-merge-PUT; never send them through PATCH.
+Use `purchaseTime` (alias) or `purchaseDate` for the purchase date. Workflows emit `purchaseDate` because Homebox ignores `purchaseTime` on POST/PUT/PATCH. Purchase, serial, notes and custom-field updates require `homebox_update_item` GET-merge-PUT; never send them through PATCH.
 
-`homebox_create_item_full` and `homebox_upsert_items_bulk` accept `customFields` as a simple `{ name: value }` object and translate it to Homebox `fields[]` with `type:"text"` and `textValue`. Non-string values are serialized as text because Homebox v0.26.2 returns 500 when `PUT /entities/{id}` receives `type:"number"` or `type:"boolean"` fields (POST create accepts them). Fields without `type` also return 500, so always include `type` when constructing `fields` manually.
+`homebox_create_item_full` and `homebox_upsert_items_bulk` accept `customFields` as a simple `{ name: value }` object and translate it to Homebox `fields[]` with `type:"text"` and `textValue`. Non-string values are serialized as text because Homebox returns 500 when `PUT /entities/{id}` receives `type:"number"` or `type:"boolean"` fields (POST create accepts them). Fields without `type` also return 500, so always include `type` when constructing `fields` manually.
 
 ## Safe Entity Updates
 
 `PUT /entities/{id}` requires a full entity payload. Use `homebox_update_item` for partial updates. It reads the current entity, merges `patch`, preserves custom fields/tags and converts `parent` to `parentId`, then sends a full PUT payload.
 
-`homebox_create_item` is intentionally strict and accepts only Homebox v0.26 POST core fields: `name`, `description`, `quantity`, `parentId`/`locationId`, `entityTypeId`, `tagIds`, `insured`, `archived`, `assetId` and `syncChildEntityLocations`/`syncChildItemsLocations`. Use `homebox_create_item_full` when purchase, manufacturer, model, serial, notes or custom fields are needed.
+`homebox_create_item` is intentionally strict and accepts only Homebox v0.27 POST core fields: `name`, `description`, `quantity`, `parentId`, `locationId`, `manufacturer`, `modelNumber`, `entityTypeId`, `tagIds`, `insured`, `archived`, `assetId` and `syncChildEntityLocations`/`syncChildItemsLocations`. Use `homebox_create_item_full` when purchase, serial, notes or custom fields are needed.
 
-`homebox_patch_item` and `homebox_patch_entity` require at least one mutation and accept only `entityTypeId`, `parentId`/`locationId`, `quantity` and `tagIds`. Use `homebox_update_item` for every broader change.
+`homebox_patch_item` and `homebox_patch_entity` require at least one mutation and accept only `entityTypeId`, `parentId`, `locationId`, `quantity` and `tagIds`. Use `homebox_update_item` for every broader change.
 
-Supported `homebox_update_item.patch` fields for v0.26 entities include:
+Supported `homebox_update_item.patch` fields for v0.27 entities include:
 
 ```text
 name, description, quantity, insured, archived, assetId, serialNumber,
 modelNumber, manufacturer, lifetimeWarranty, warrantyExpires,
-warrantyDetails, purchaseTime, purchaseFrom, purchasePrice,
-soldTime, soldTo, soldPrice, soldNotes, notes, parentId, entityTypeId,
-tagIds, fields, syncChildEntityLocations
+warrantyDetails, purchaseTime, purchaseFrom, purchasePrice, currency,
+soldTime, soldTo, soldPrice, soldNotes, notes, parentId, locationId,
+entityTypeId, tagIds, fields, syncChildEntityLocations
 ```
 
 `homebox_update_item` example:
@@ -193,6 +198,10 @@ Photo tools:
 - `homebox_cleanup_duplicate_photos`: removes duplicate photo attachments and always keeps one per title+mimeType group. `keepPrimary=true` prefers the current primary as keeper; `false` only disables that preference and still keeps one.
 
 `homebox_create_item_full` and `homebox_upsert_items_bulk` use the idempotent ensure path internally, so retries and duplicate workflow calls will not create duplicate photo attachments.
+
+## Labels
+
+`homebox_get_labelmaker_label` renders a Homebox label as PNG for an `entity`, `item`, `location` or `asset` ID. With `print=true`, the Homebox server prints the label on its configured printer and the tool returns plain text such as `Printed!` instead of an image. Printing is a physical action; use it only when the user asks.
 
 ## Low-Level API Requests
 

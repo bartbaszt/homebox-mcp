@@ -83,6 +83,7 @@ export interface ItemWorkflowInput {
   sourceUrls?: string[];
   labels?: string[];
   locationId?: string;
+  locationOverrideId?: string;
   locationName?: string;
   createMissingTags?: boolean;
   createMissingLocation?: boolean;
@@ -158,6 +159,7 @@ export interface CleanupDuplicatePhotosResult {
 
 export interface BulkUpsertInput {
   locationId?: string;
+  locationOverrideId?: string;
   locationName?: string;
   createMissingTags?: boolean;
   createMissingLocation?: boolean;
@@ -491,6 +493,7 @@ export async function upsertItemsBulk(client: HomeboxClient, token: string, inpu
     const fullItem: ItemWorkflowInput = {
       ...item,
       locationId: item.locationId ?? input.locationId,
+      locationOverrideId: item.locationOverrideId ?? input.locationOverrideId,
       locationName: item.locationName ?? input.locationName,
       createMissingTags: item.createMissingTags ?? input.createMissingTags,
       createMissingLocation: item.createMissingLocation ?? input.createMissingLocation,
@@ -549,6 +552,7 @@ function buildItemPayload(input: ItemWorkflowInput, tagIds: string[]): JsonObjec
   setDefined(body, "soldPrice", input.soldPrice);
   setDefined(body, "soldNotes", input.soldNotes);
   setDefined(body, "notes", input.notes);
+  setDefined(body, "locationId", input.locationOverrideId);
   if (tagIds.length > 0) body.tagIds = tagIds;
 
   const fields = workflowFields(input);

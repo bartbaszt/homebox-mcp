@@ -42,7 +42,7 @@ const base64FileInput = {
 };
 
 const itemUiApiMapping = [
-  "Homebox UI to API field mapping (v0.26 Entity Merge API):",
+  "Homebox UI to API field mapping (v0.27 Entity API):",
   "- Purchase date / Data zakupu -> purchaseTime",
   "- Purchased from / Zakupiono od -> purchaseFrom",
   "- Purchase price / Cena zakupu -> purchasePrice",
@@ -50,26 +50,30 @@ const itemUiApiMapping = [
   "- Model -> modelNumber",
   "- Serial number / Numer seryjny -> serialNumber",
   "- Notes / Notatki -> notes",
-  "- Location / Lokalizacja -> parentId (parent entity, typically a location-type entity)",
+  "- Location / Lokalizacja -> parentId (container entity, location or item)",
+  "- Location override -> locationId (v0.27 separate location when the parent is an item)",
   "- Tags / Tagi -> tagIds",
   "- Primary photo / thumbnail -> primary attachment or imageId",
-  "Use purchaseTime for purchase date. Do not use purchaseDate. Use parentId for parent location.",
+  "Use purchaseTime for purchase date. Homebox stores it as purchaseDate.",
 ].join("\n");
 
 const entityPatchFields = [
-  "Supported fields for Homebox v0.26 entities:",
+  "Supported fields for Homebox v0.27 entities:",
   "name, description, quantity, insured, archived, assetId, serialNumber,",
   "modelNumber, manufacturer, lifetimeWarranty, warrantyExpires,",
-  "warrantyDetails, purchaseTime, purchaseFrom, purchasePrice,",
-  "soldTime, soldTo, soldPrice, soldNotes, notes, parentId, entityTypeId,",
-  "tagIds, fields, syncChildEntityLocations.",
+  "warrantyDetails, purchaseTime, purchaseFrom, purchasePrice, currency,",
+  "soldTime, soldTo, soldPrice, soldNotes, notes, parentId, locationId,",
+  "entityTypeId, tagIds, fields, syncChildEntityLocations.",
 ].join("\n");
 
-const v026Notes = [
-  "Homebox v0.26 notes:",
-  "- Items and locations are unified as entities via /api/v1/entities. Use parentId for parent location.",
+const v027Notes = [
+  "Homebox v0.27 notes:",
+  "- Items and locations are unified as entities via /api/v1/entities.",
+  "- parentId is containment: the entity may be a location or another item.",
+  "- locationId is a separate location override (issue #1688). With no parentId, Homebox makes it the parent location. With an item parent, it stores where the item lives. A different location parent is rejected.",
+  "- GET /entities returns read-only location (resolved own override or nearest location ancestor) and locationId only when the entity has its own override. Do not send inherited locationId back.",
   "- Use entityTypeId to control whether an entity is an item or location; query /api/v1/entity-types.",
-  "- PATCH /entities/{id} supports entityTypeId, parentId, quantity and tagIds.",
+  "- PATCH /entities/{id} supports entityTypeId, parentId, locationId, quantity and tagIds.",
   "- PUT /entities/{id} replaces the full entity; GET before PUT and merge to avoid field loss.",
   "- assetId may be auto-generated; external order IDs usually belong in notes or custom fields unless overwriting assetId is intended.",
 ].join("\n");
@@ -97,7 +101,7 @@ const itemPayloadFields = {
   lifetimeWarranty: z.boolean().optional(),
   warrantyExpires: z.string().min(1).optional(),
   warrantyDetails: z.string().min(1).optional(),
-  purchaseTime: z.string().min(1).optional().describe("Homebox UI: Purchase date / Data zakupu. Sent to Homebox as purchaseDate (v0.26 expects purchaseDate, not purchaseTime). Format YYYY-MM-DD or ISO 8601."),
+  purchaseTime: z.string().min(1).optional().describe("Homebox UI: Purchase date / Data zakupu. Sent to Homebox as purchaseDate (Homebox expects purchaseDate, not purchaseTime). Format YYYY-MM-DD or ISO 8601."),
   purchaseDate: z.string().min(1).optional().describe("Direct Homebox purchase date. Prefer purchaseTime which is translated to purchaseDate automatically."),
   purchaseFrom: z.string().min(1).optional().describe("Homebox UI: Purchased from / Zakupiono od."),
   purchasePrice: z.number().nonnegative().optional().describe("Homebox UI: Purchase price / Cena zakupu."),
@@ -106,8 +110,8 @@ const itemPayloadFields = {
   soldPrice: z.number().nonnegative().optional(),
   soldNotes: z.string().min(1).optional(),
   notes: z.string().min(1).optional().describe("Homebox UI: Notes / Notatki."),
-  locationId: z.string().min(1).optional().describe("Alias for parentId (parent entity ID, typically a location-type entity)."),
-  parentId: z.string().min(1).optional().describe("Parent entity ID (location). Required for items inside a location."),
+  locationId: z.string().min(1).optional().describe("Homebox v0.27 location override. With no parentId, Homebox uses it as the parent location. With an item parent, it records where the item lives without changing containment. Rejected when parentId is a different location."),
+  parentId: z.string().min(1).optional().describe("Parent entity ID (container). May be a location or another item."),
   tagIds: z.array(z.string().min(1)).optional().describe("Homebox tag IDs. Resolve names with homebox_resolve_tags first."),
   fields: z.array(jsonObject).optional().describe("Custom fields. homebox_update_item preserves existing fields and merges by id/name."),
   syncChildItemsLocations: z.boolean().optional(),
@@ -117,8 +121,10 @@ const itemCreateBody = z.object({
   name: z.string().min(1).describe("Item name."),
   description: z.string().min(1).optional(),
   quantity: z.number().nonnegative().optional(),
-  parentId: z.string().min(1).optional().describe("Parent entity ID (location)."),
-  locationId: z.string().min(1).optional().describe("Alias for parentId; normalized before the Homebox request."),
+  parentId: z.string().min(1).optional().describe("Parent entity ID (container). May be a location or another item."),
+  locationId: z.string().min(1).optional().describe("Homebox v0.27 location override; distinct from parentId."),
+  manufacturer: z.string().min(1).optional().describe("Homebox UI: Manufacturer / Producent."),
+  modelNumber: z.string().min(1).optional().describe("Homebox UI: Model."),
   entityTypeId: entityTypeId.optional(),
   tagIds: z.array(z.string().min(1)).optional(),
   insured: z.boolean().optional(),
@@ -130,12 +136,12 @@ const itemCreateBody = z.object({
 const itemUpdateBody = z.object(itemPayloadFields).passthrough();
 const directEntityPatchBody = z.object({
   entityTypeId: entityTypeId.optional(),
-  parentId: z.string().min(1).optional().describe("Parent entity ID (location)."),
-  locationId: z.string().min(1).optional().describe("Alias for parentId; normalized before the Homebox request."),
+  parentId: z.string().min(1).optional().describe("Parent entity ID (container). May be a location or another item."),
+  locationId: z.string().min(1).optional().describe("Homebox v0.27 location override; distinct from parentId."),
   quantity: z.number().nonnegative().optional(),
   tagIds: z.array(z.string().min(1)).optional(),
 }).strict().refine((patch) => Object.keys(patch).length > 0, {
-  message: "Provide at least one mutation: entityTypeId, parentId/locationId, quantity or tagIds.",
+  message: "Provide at least one mutation: entityTypeId, parentId, locationId, quantity or tagIds.",
 });
 
 const arrayDataOutput = { data: z.array(z.unknown()) };
@@ -172,7 +178,7 @@ const itemWorkflowInput = {
   lifetimeWarranty: z.boolean().optional(),
   warrantyExpires: z.string().min(1).optional(),
   warrantyDetails: z.string().min(1).optional(),
-  purchaseTime: z.string().min(1).optional().describe("Homebox UI: Purchase date / Data zakupu. Sent to Homebox as purchaseDate (v0.26 expects purchaseDate, not purchaseTime). Format YYYY-MM-DD or ISO 8601."),
+  purchaseTime: z.string().min(1).optional().describe("Homebox UI: Purchase date / Data zakupu. Sent to Homebox as purchaseDate (Homebox expects purchaseDate, not purchaseTime). Format YYYY-MM-DD or ISO 8601."),
   purchaseDate: z.string().min(1).optional().describe("Direct Homebox purchase date. Prefer purchaseTime which is translated to purchaseDate automatically."),
   purchasePrice: z.number().nonnegative().optional(),
   currency: z.string().min(1).optional(),
@@ -187,7 +193,8 @@ const itemWorkflowInput = {
   orderId: z.string().min(1).optional(),
   sourceUrls: z.array(z.string().url()).optional(),
   labels: z.array(z.string().min(1)).optional().describe("Homebox tag names to resolve into tagIds."),
-  locationId: locationId.optional(),
+  locationId: locationId.optional().describe("Location used as the parent when no item parent is given."),
+  locationOverrideId: z.string().min(1).optional().describe("Homebox v0.27 locationId override. With an item parent, records where the item lives without changing containment."),
   locationName: z.string().min(1).optional().describe("Location name or path like Garage/Shelf. Created when createMissingLocation is true."),
   createMissingTags: z.boolean().optional().default(false),
   createMissingLocation: z.boolean().optional().default(true),
@@ -414,11 +421,11 @@ export function registerHomeboxTools(server: McpServer, state: ToolState): void 
       title: "Create Homebox Item",
       description: [
         "Low-level strict create via POST /api/v1/entities.",
-        "body accepts only Homebox v0.26 POST core fields: name, description, quantity, parentId/locationId, entityTypeId, tagIds, insured, archived, assetId and syncChildEntityLocations/syncChildItemsLocations.",
-        "Purchase, manufacturer, model, serial, notes and custom-field values are not accepted here. Use homebox_create_item_full, which creates core fields then applies detail fields through safe GET-merge-PUT.",
-        v026Notes,
+        "body accepts only Homebox v0.27 POST core fields: name, description, quantity, parentId, locationId, manufacturer, modelNumber, entityTypeId, tagIds, insured, archived, assetId and syncChildEntityLocations/syncChildItemsLocations.",
+        "Purchase, serial, notes and custom-field values are not accepted here. Use homebox_create_item_full, which creates core fields then applies detail fields through safe GET-merge-PUT.",
+        v027Notes,
       ].join("\n\n"),
-      inputSchema: z.object({ ...authInput, body: itemCreateBody.describe("Strict Homebox v0.26 entity create payload.") }).strict(),
+      inputSchema: z.object({ ...authInput, body: itemCreateBody.describe("Strict Homebox v0.27 entity create payload.") }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.createItem(tokenFrom(args, state), args.body as JsonObject), "Entity created"),
@@ -431,12 +438,12 @@ export function registerHomeboxTools(server: McpServer, state: ToolState): void 
       description: [
         "Update an entity by reading current entity, merging patch, and PUT-ing full payload. Preserves fields/tags and converts parent to parentId.",
         "Required: itemId Homebox entity UUID; patch partial entity fields to update.",
-        "Homebox v0.26 purchase, manufacturer, model, serial, notes and custom-field updates require this GET-merge-PUT path; never send them through PATCH.",
+        "Homebox purchase, serial, notes and custom-field updates require this GET-merge-PUT path; never send them through PATCH.",
         entityPatchFields,
         itemUiApiMapping,
-        v026Notes,
+        v027Notes,
       ].join("\n\n"),
-      inputSchema: { ...authInput, itemId, patch: itemUpdateBody.describe("Partial entity fields to merge into current entity. Use purchaseTime, not purchaseDate. Use parentId for location.") },
+      inputSchema: { ...authInput, itemId, patch: itemUpdateBody.describe("Partial entity fields to merge into current entity. Use purchaseTime, not purchaseDate. Use parentId for containment and locationId for the separate location override.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.updateItem(tokenFrom(args, state), args.itemId, args.patch as JsonObject), "Entity updated"),
@@ -597,7 +604,7 @@ function registerEntityTools(server: McpServer, state: ToolState): void {
     "homebox_list_entities",
     {
       title: "List Entities",
-      description: "Query Homebox entities via /api/v1/entities. Pass isLocation=true to list locations. Use parentIds to filter by parent entity. Supports q, tags, negateTags, orderBy, includeArchived, fields filter.",
+      description: "Query Homebox entities via /api/v1/entities. Pass isLocation=true to list locations. Use parentIds to filter by parent entity. Supports q (names, descriptions, serial/model numbers, manufacturers, notes, purchase sources, tag names, custom field values; #assetId lookup; quoted exact phrases), tags, matchAllTags, negateTags, entityTypeIds, orderBy, orderDirection, includeArchived, fields filter.",
       inputSchema: {
         ...authInput,
         q: z.string().min(1).optional().describe("Search string."),
@@ -608,7 +615,10 @@ function registerEntityTools(server: McpServer, state: ToolState): void {
         isLocation: z.boolean().optional().describe("true returns locations only; omit/false for items only."),
         filterChildren: z.boolean().optional().describe("When isLocation=true, return only root locations."),
         negateTags: z.boolean().optional().describe("Exclude entities matching the given tags."),
+        matchAllTags: z.boolean().optional().describe("Require all tags instead of any tag."),
+        entityTypeIds: z.array(z.string().min(1)).optional().describe("Entity type IDs. Takes precedence over isLocation."),
         orderBy: z.string().min(1).optional().describe("Sort field: name, createdAt, updatedAt."),
+        orderDirection: z.enum(["asc", "desc"]).optional().describe("Sort direction."),
         includeArchived: z.boolean().optional().describe("Include archived entities."),
         fields: z.array(z.string().min(1)).optional().describe("Filter by custom field values in fieldName=value format."),
         query: z.record(z.string(), queryValue).optional().describe("Additional Homebox query parameters."),
@@ -729,7 +739,7 @@ function registerEntityTools(server: McpServer, state: ToolState): void {
     {
       title: "Patch Entity",
       description: "Direct strict PATCH /api/v1/entities/{id}. Requires at least one of entityTypeId, parentId/locationId, quantity or tagIds; no other fields are accepted. Purchase, manufacturer, model, serial, notes and custom-field updates require homebox_update_item GET-merge-PUT and must never use PATCH.",
-      inputSchema: z.object({ ...authInput, entityId, patch: directEntityPatchBody.describe("Strict Homebox v0.26 entity patch payload.") }).strict(),
+      inputSchema: z.object({ ...authInput, entityId, patch: directEntityPatchBody.describe("Strict Homebox v0.27 entity patch payload.") }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.patchEntity(tokenFrom(args, state), args.entityId, args.patch as JsonObject), "Entity patched"),
@@ -1141,7 +1151,7 @@ function registerWorkflowTools(server: McpServer, state: ToolState): void {
         "Workflow create: resolves tags/location, stores external refs as custom fields, creates item, then optionally uploads a primary photo from a public URL.",
         "Accepted item fields include name, description, quantity, purchaseTime, purchaseFrom, purchasePrice, manufacturer, modelNumber, serialNumber, notes, labels, externalAssetId, orderId, sourceUrls and photoUrl. photoUrl must be a direct image file URL (image/jpeg, image/png or image/webp) — do NOT pass product page URLs; store those in sourceUrls instead. Local photo paths are not supported.",
         itemUiApiMapping,
-        v026Notes,
+        v027Notes,
         purchaseImportWorkflow,
       ].join("\n\n"),
       inputSchema: { ...authInput, ...itemWorkflowInput },
@@ -1257,11 +1267,12 @@ function registerWorkflowTools(server: McpServer, state: ToolState): void {
         "Create/update many purchase/import items in one call. Dedupe defaults to External Asset ID, Order ID, then name. Resolves location/tags, stores external refs as custom fields, uploads direct image file URLs as photos, and returns a report.",
         "Each item accepts name, description, quantity, purchaseTime, purchaseFrom, purchasePrice, manufacturer, modelNumber, serialNumber, notes, labels, externalAssetId, orderId, sourceUrls and photoUrl. photoUrl must be a direct image file URL (image/jpeg, image/png or image/webp) — do NOT pass product page URLs; store those in sourceUrls instead. Local photo paths are not supported.",
         itemUiApiMapping,
-        v026Notes,
+        v027Notes,
       ].join("\n\n"),
       inputSchema: {
         ...authInput,
         locationId: locationId.optional(),
+        locationOverrideId: z.string().min(1).optional().describe("Homebox v0.27 locationId override for items whose parent is another item."),
         locationName: z.string().min(1).optional(),
         createMissingTags: z.boolean().optional().default(false),
         createMissingLocation: z.boolean().optional().default(true),
@@ -1283,11 +1294,12 @@ function registerWorkflowTools(server: McpServer, state: ToolState): void {
         "Import many purchase items in one call, optimized for sources such as AliExpress orders. Alias for homebox_upsert_items_bulk; prefer this over manual orchestration.",
         "Each item accepts name, description, quantity, purchaseTime, purchaseFrom, purchasePrice, manufacturer, modelNumber, serialNumber, notes, labels, externalAssetId, orderId, sourceUrls and photoUrl. photoUrl must be a direct image file URL (image/jpeg, image/png or image/webp) — do NOT pass product page URLs; store those in sourceUrls instead. Local photo paths are not supported.",
         itemUiApiMapping,
-        v026Notes,
+        v027Notes,
       ].join("\n\n"),
       inputSchema: {
         ...authInput,
         locationId: locationId.optional(),
+        locationOverrideId: z.string().min(1).optional().describe("Homebox v0.27 locationId override for items whose parent is another item."),
         locationName: z.string().min(1).optional(),
         createMissingTags: z.boolean().optional().default(false),
         createMissingLocation: z.boolean().optional().default(true),
@@ -1749,6 +1761,58 @@ function registerUserTools(server: McpServer, state: ToolState): void {
   );
 
   server.registerTool(
+    "homebox_logout_all_homebox",
+    {
+      title: "Logout All Homebox Sessions",
+      description: "Revoke every Homebox session token for the current user via POST /api/v1/users/logout/all. Includes the current session; API keys are unaffected. The local MCP session remains until homebox_logout.",
+      inputSchema: { ...authInput },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    },
+    (args) => toolResult(() => state.homebox.logoutAll(tokenFrom(args, state)), "All Homebox sessions revoked"),
+  );
+
+  server.registerTool(
+    "homebox_register_user",
+    {
+      title: "Register Homebox User",
+      description: "Register a Homebox user via POST /api/v1/users/register. Requires local login to be enabled on the Homebox server. Returns 204 on success.",
+      inputSchema: {
+        groupToken: z.string().min(1).optional().describe("Optional group invitation token. Sent to Homebox as token."),
+        name: z.string().min(1).describe("User name."),
+        email: z.string().email().describe("User email."),
+        password: z.string().min(1).describe("User password."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    (args) => toolResult(() => state.homebox.registerUser({ token: args.groupToken, name: args.name, email: args.email, password: args.password }), "User registered"),
+  );
+
+  server.registerTool(
+    "homebox_forgot_password",
+    {
+      title: "Forgot Password",
+      description: "Request a Homebox password reset email via POST /api/v1/users/forgot-password. Returns 204 whether or not the email exists.",
+      inputSchema: { email: z.string().email().describe("Account email.") },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    (args) => toolResult(() => state.homebox.forgotPassword({ email: args.email }), "Password reset requested"),
+  );
+
+  server.registerTool(
+    "homebox_reset_password",
+    {
+      title: "Reset Password",
+      description: "Reset a Homebox password with a reset token via POST /api/v1/users/reset-password. Token minimum 20 characters, password minimum 6. Returns 204.",
+      inputSchema: {
+        token: z.string().min(20).describe("Password reset token from the email."),
+        password: z.string().min(6).describe("New password."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    },
+    (args) => toolResult(() => state.homebox.resetPassword({ token: args.token, password: args.password }), "Password reset"),
+  );
+
+  server.registerTool(
     "homebox_get_user_self",
     {
       title: "Get User Self",
@@ -1882,6 +1946,22 @@ function registerBarcodeAssetTools(server: McpServer, state: ToolState): void {
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
     (args) => toolResult(() => state.homebox.createQrCode(tokenFrom(args, state), args.data), "QR code generated"),
+  );
+
+  server.registerTool(
+    "homebox_get_labelmaker_label",
+    {
+      title: "Get Labelmaker Label",
+      description: "Generate a Homebox labelmaker PNG via GET /api/v1/labelmaker/{kind}/{id}. kind=entity or item takes an entity UUID; kind=location takes a location UUID; kind=asset takes a numeric asset ID. Set print=true to send the label to the Homebox server's configured printer instead of returning the PNG; the response is then plain text such as Printed!.",
+      inputSchema: {
+        ...authInput,
+        kind: z.enum(["entity", "item", "location", "asset"]).describe("Label target kind."),
+        id: z.string().min(1).describe("Entity/location UUID, or numeric asset ID for kind=asset."),
+        print: z.boolean().optional().default(false).describe("Physically print on the Homebox server printer instead of returning the PNG."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    (args) => toolResult(() => state.homebox.labelmaker(tokenFrom(args, state), args.kind, args.id, args.print), "Label generated"),
   );
 }
 
