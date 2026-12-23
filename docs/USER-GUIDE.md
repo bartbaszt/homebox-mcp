@@ -208,7 +208,7 @@ Destructive tools require `confirm=true` in the tool call. This covers explicit 
 
 Photo tools:
 
-- `homebox_ensure_primary_photo` (preferred for agents): idempotent. Reuses an existing photo attachment by title or content hash; only uploads a new one when no match exists. Pass `cleanupDuplicates=true` to also delete other duplicate photos. Because that option deletes attachments, the tool is marked destructive and requires `confirm=true` when `cleanupDuplicates=true`.
+- `homebox_ensure_primary_photo` (preferred for agents): idempotent. `dedupeMode` controls reuse: `name-and-hash` (default) narrows by title then confirms SHA-256, `name` trusts the title, `hash` checks every photo, `none` always uploads. Only uploads a new photo when no match exists. Pass `cleanupDuplicates=true` to also delete other duplicate photos. Because that option deletes attachments, the tool is marked destructive and requires `confirm=true` when `cleanupDuplicates=true`.
 - `homebox_replace_primary_photo`: uploads a new primary photo and deletes the previous primary by default. Use when you want a fresh attachment and removal of the old one.
 - `homebox_upload_primary_photo_from_file`: always adds a new attachment. Does NOT replace or dedupe. Repeated calls produce duplicates — prefer `ensure_primary_photo` for set-primary operations.
 - `homebox_cleanup_duplicate_photos`: removes duplicate photo attachments and always keeps one per title+mimeType group. `keepPrimary=true` prefers the current primary as keeper; `false` only disables that preference and still keeps one.

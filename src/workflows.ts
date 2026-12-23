@@ -151,6 +151,7 @@ export interface ReplacePrimaryPhotoResult extends PhotoUploadResult {
 
 export interface EnsurePrimaryPhotoInput extends PhotoUploadInput {
   dedupe?: boolean;
+  dedupeMode?: "name" | "hash" | "name-and-hash" | "none";
   cleanupDuplicates?: boolean;
 }
 
@@ -401,7 +402,7 @@ export async function replacePrimaryPhoto(client: HomeboxClient, token: string, 
 }
 
 export async function ensurePrimaryPhoto(client: HomeboxClient, token: string, input: EnsurePrimaryPhotoInput): Promise<EnsurePrimaryPhotoResult> {
-  const dedupe = input.dedupe !== false;
+  const dedupeMode = input.dedupe === false ? "none" : input.dedupeMode ?? "name-and-hash";
   const attachments = asRecords(await client.listAttachments(token, input.itemId));
   const warnings: string[] = [];
 
@@ -411,20 +412,29 @@ export async function ensurePrimaryPhoto(client: HomeboxClient, token: string, i
 
   const incomingHash = resolved.filePath ? await client.hashLocalFile(resolved.filePath) : sha256Hex(resolved.base64 ?? "");
   let existingId: string | undefined;
-  if (dedupe) {
-    for (const att of attachments) {
-      if (!isPhotoAttachment(att)) continue;
-      const title = readString(att.title);
-      const matchedByTitle = title && title === resolvedFile.fileName;
-      if (matchedByTitle) {
-        existingId = readId(att);
-        warnings.push(`reused existing attachment by title: ${title}`);
-        break;
+  if (dedupeMode !== "none") {
+    const photos = attachments.filter(isPhotoAttachment);
+    if (dedupeMode === "name" || dedupeMode === "name-and-hash") {
+      const named = photos.filter((att) => readString(att.title) === resolvedFile.fileName);
+      for (const att of named) {
+        const attId = readId(att);
+        if (!attId) continue;
+        if (dedupeMode === "name") {
+          existingId = attId;
+          warnings.push(`reused existing attachment by title: ${resolvedFile.fileName}`);
+          break;
+        }
+        const downloadedHash = await client.hashEntityAttachment(token, input.itemId, attId).catch(() => undefined);
+        if (downloadedHash === incomingHash) {
+          existingId = attId;
+          warnings.push(`reused existing attachment by title and content hash: ${resolvedFile.fileName}`);
+          break;
+        }
+        if (downloadedHash) warnings.push(`title matched but content differs: ${resolvedFile.fileName}`);
       }
     }
-    if (!existingId) {
-      for (const att of attachments) {
-        if (!isPhotoAttachment(att)) continue;
+    if (!existingId && dedupeMode === "hash") {
+      for (const att of photos) {
         const attId = readId(att);
         if (!attId) continue;
         const downloadedHash = await client.hashEntityAttachment(token, input.itemId, attId).catch(() => undefined);

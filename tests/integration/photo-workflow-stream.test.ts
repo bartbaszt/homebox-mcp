@@ -66,6 +66,61 @@ describe("photo workflow streaming", () => {
       json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });
     });
 
+    const result = await client.callTool({ name: "homebox_ensure_primary_photo", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png", dedupeMode: "hash" } });
+
+    expect(result.isError).not.toBe(true);
+    expect(JSON.stringify(result.structuredContent)).toContain("att-old");
+    expect(mock?.requests.some((request) => request.method === "POST" && request.path === "/api/v1/entities/item-1/attachments")).toBe(false);
+
+    await client.close();
+  });
+
+  it("does not reuse a same-named photo with different content", async () => {
+    await writeFile(join(localRoot, "photo.png"), PNG);
+    const different = Buffer.concat([PNG.subarray(0, 8), Buffer.from("DIFFERENT")]);
+    const { client } = await connectClient((req, res) => {
+      if (req.method === "GET" && req.path === "/api/v1/entities/item-1") {
+        return json(res, 200, { id: "item-1", attachments: [{ id: "att-old", title: "photo.png", type: "photo", mimeType: "image/png" }] });
+      }
+      if (req.method === "GET" && req.path === "/api/v1/entities/item-1/attachments/att-old") {
+        res.statusCode = 200;
+        res.setHeader("content-type", "image/png");
+        res.end(different);
+        return;
+      }
+      if (req.method === "POST" && req.path === "/api/v1/entities/item-1/attachments") {
+        return json(res, 201, { id: "att-new", title: "photo.png", type: "photo", mimeType: "image/png", primary: true });
+      }
+      json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });
+    });
+
+    const result = await client.callTool({ name: "homebox_ensure_primary_photo", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png" } });
+
+    expect(result.isError).not.toBe(true);
+    expect(JSON.stringify(result.structuredContent)).toContain("content differs");
+    expect(mock?.requests.some((request) => request.method === "POST" && request.path === "/api/v1/entities/item-1/attachments")).toBe(true);
+
+    await client.close();
+  });
+
+  it("reuses a same-named photo when the content hash matches", async () => {
+    await writeFile(join(localRoot, "photo.png"), PNG);
+    const { client } = await connectClient((req, res) => {
+      if (req.method === "GET" && req.path === "/api/v1/entities/item-1") {
+        return json(res, 200, { id: "item-1", attachments: [{ id: "att-old", title: "photo.png", type: "photo", mimeType: "image/png" }] });
+      }
+      if (req.method === "GET" && req.path === "/api/v1/entities/item-1/attachments/att-old") {
+        res.statusCode = 200;
+        res.setHeader("content-type", "image/png");
+        res.end(PNG);
+        return;
+      }
+      if (req.method === "PUT" && req.path === "/api/v1/entities/item-1/attachments/att-old") {
+        return json(res, 200, { id: "att-old", primary: true, type: "photo" });
+      }
+      json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });
+    });
+
     const result = await client.callTool({ name: "homebox_ensure_primary_photo", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png" } });
 
     expect(result.isError).not.toBe(true);

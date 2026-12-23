@@ -39,6 +39,8 @@ contain breaking changes to configuration or tool contracts.
   whole image.
 - `saveTo`/`saveDirectory` attachment downloads stream the response to disk instead of
   buffering it, enforce the download limit while writing, and remove partial files on error.
+- `homebox_ensure_primary_photo` accepts `dedupeMode`: `name-and-hash` (default), `name`,
+  `hash` or `none`. The default no longer trusts a matching title without a content hash.
 - Real Homebox write E2E coverage (gated by `HOMEBOX_E2E_DESTRUCTIVE=1`): creates its own
   items, uploads and saves an attachment, runs a workflow, verifies deletion, and cleans up
   in `afterAll`.

@@ -1358,7 +1358,7 @@ function registerWorkflowTools(server: McpServer, state: ToolState): void {
     "homebox_ensure_primary_photo",
     {
       title: "Ensure Primary Photo",
-      description: "Idempotent primary photo setter. Fetches existing attachments first and reuses a photo matching by title (fileName) or content hash; otherwise uploads one from imageUrl, opt-in local filePath, or base64. filePath is disabled unless HOMEBOX_MCP_LOCAL_FILE_ROOT is configured and is confined beneath that root. WARNING: cleanupDuplicates=true deletes other duplicate photo attachments after setting primary, so this tool is marked destructive. imageUrl/photoUrl must be a direct image file URL (image/jpeg, image/png or image/webp), not a product page.",
+      description: "Idempotent primary photo setter. Fetches existing attachments first and reuses a photo by dedupeMode: name-and-hash (default) narrows by title then confirms SHA-256, name trusts the title, hash checks every photo, none always uploads. Otherwise uploads one from imageUrl, opt-in local filePath, or base64. filePath is disabled unless HOMEBOX_MCP_LOCAL_FILE_ROOT is configured and is confined beneath that root. WARNING: cleanupDuplicates=true deletes other duplicate photo attachments after setting primary, so this tool is marked destructive. imageUrl/photoUrl must be a direct image file URL (image/jpeg, image/png or image/webp), not a product page.",
       inputSchema: {
         ...authInput,
         itemId,
@@ -1368,7 +1368,8 @@ function registerWorkflowTools(server: McpServer, state: ToolState): void {
         base64: z.string().min(1).optional().describe("Direct base64 fallback. Do not pass local file paths."),
         filePath: z.string().min(1).optional().describe("Opt-in server-local image path. Disabled unless HOMEBOX_MCP_LOCAL_FILE_ROOT is configured; resolved path must remain beneath that root."),
         contentType: z.string().min(1).optional(),
-        dedupe: z.boolean().optional().default(true).describe("When true (default), reuse existing attachment by title or content hash instead of uploading again."),
+        dedupe: z.boolean().optional().default(true).describe("When false, disable deduplication entirely."),
+        dedupeMode: z.enum(["name-and-hash", "name", "hash", "none"]).optional().default("name-and-hash").describe("Deduplication strategy: name-and-hash (default) narrows by title then confirms SHA-256; name trusts the title; hash checks every photo; none always uploads."),
         cleanupDuplicates: z.boolean().optional().default(false).describe("When true, also run homebox_cleanup_duplicate_photos after setting primary."),
       },
       outputSchema: ensurePrimaryPhotoOutput,
@@ -1376,7 +1377,7 @@ function registerWorkflowTools(server: McpServer, state: ToolState): void {
     },
     (args) =>
       toolResult(
-        () => ensurePrimaryPhoto(state.homebox, tokenFrom(args, state), { itemId: args.itemId, imageUrl: args.imageUrl ?? args.photoUrl, fileName: args.fileName, base64: args.base64, filePath: args.filePath, contentType: args.contentType, dedupe: args.dedupe, cleanupDuplicates: args.cleanupDuplicates }),
+        () => ensurePrimaryPhoto(state.homebox, tokenFrom(args, state), { itemId: args.itemId, imageUrl: args.imageUrl ?? args.photoUrl, fileName: args.fileName, base64: args.base64, filePath: args.filePath, contentType: args.contentType, dedupe: args.dedupe, dedupeMode: args.dedupeMode, cleanupDuplicates: args.cleanupDuplicates }),
         "Primary photo ensured",
       ),
   );
