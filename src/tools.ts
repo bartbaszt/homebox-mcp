@@ -170,7 +170,6 @@ const publicSessionOutput = {
   createdAt: z.string(),
   refreshedAt: z.string().optional(),
 };
-const sessionListOutput = { sessions: z.array(z.object(publicSessionOutput)) };
 const logoutOutput = { removed: z.boolean() };
 const downloadedFileOutput = {
   contentType: z.string().optional(),
