@@ -25,6 +25,9 @@ contain breaking changes to configuration or tool contracts.
   and returns the generated JPEG image instead of a JSON body sent to a non-existent
   `POST /api/v1/qrcode` endpoint. The tool takes a required `data` string.
   The integration test mock was corrected to match.
+- `homebox_change_password` now calls `PUT /api/v1/users/self/change-password`, the route
+  registered by Homebox v0.26.2 and v0.27.1, instead of the nonexistent
+  `PUT /api/v1/users/change-password`. The integration test mock was corrected to match.
 
 ## [0.2.1] - 2026-09-30
 

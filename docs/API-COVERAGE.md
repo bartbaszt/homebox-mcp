@@ -193,7 +193,7 @@ Locations are entities queried via `/api/v1/entities?isLocation=true`.
 - `homebox_delete_user_self`: `DELETE /api/v1/users/self` (destructive).
 - `homebox_get_user_settings`: `GET /api/v1/users/self/settings`.
 - `homebox_update_user_settings`: `PUT /api/v1/users/self/settings`.
-- `homebox_change_password`: `PUT /api/v1/users/change-password`.
+- `homebox_change_password`: `PUT /api/v1/users/self/change-password`.
 
 ## API Keys (v0.26)
 

@@ -286,7 +286,7 @@ export class HomeboxClient {
   }
 
   async changePassword(token: string, body: JsonObject): Promise<unknown> {
-    return this.request("PUT", "/api/v1/users/change-password", { token, body });
+    return this.request("PUT", "/api/v1/users/self/change-password", { token, body });
   }
 
   async listCurrencies(token?: string): Promise<unknown> {

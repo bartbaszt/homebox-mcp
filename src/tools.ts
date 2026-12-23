@@ -1807,7 +1807,7 @@ function registerUserTools(server: McpServer, state: ToolState): void {
     "homebox_change_password",
     {
       title: "Change Password",
-      description: "Change the current Homebox user password via PUT /api/v1/users/change-password. Payload: currentPassword, newPassword.",
+      description: "Change the current Homebox user password via PUT /api/v1/users/self/change-password. Payload: currentPassword, newPassword.",
       inputSchema: { ...authInput, body: jsonObject.describe("Password change payload: currentPassword, newPassword.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
