@@ -104,6 +104,51 @@ describe("attachment upload from local file", () => {
     await client.close();
   });
 
+  it("rejects a contentType with CR/LF before upload", async () => {
+    await writeFile(join(localRoot, "note.txt"), FILE_CONTENT);
+    const { client } = await connectClient();
+
+    const fileResult = await client.callTool({
+      name: "homebox_upload_entity_attachment",
+      arguments: { token: "Bearer test-token", entityId: "entity-1", filePath: "note.txt", contentType: "text/plain\r\nX-Injected: true" },
+    });
+    expect(fileResult.isError).toBe(true);
+    expect(JSON.stringify(fileResult.content)).toContain("contentType must be a valid MIME type");
+
+    const base64Result = await client.callTool({
+      name: "homebox_upload_entity_attachment",
+      arguments: { token: "Bearer test-token", entityId: "entity-1", fileName: "note.txt", base64: Buffer.from(FILE_CONTENT).toString("base64"), contentType: "text/plain\r\nX-Injected: true" },
+    });
+    expect(base64Result.isError).toBe(true);
+    expect(JSON.stringify(base64Result.content)).toContain("contentType must be a valid MIME type");
+    expect(mock?.requests.some((request) => request.method === "POST")).not.toBe(true);
+
+    await client.close();
+  });
+
+  it("keeps a valid parameterized contentType and sanitizes unusual file names", async () => {
+    const { client } = await connectClient();
+
+    const result = await client.callTool({
+      name: "homebox_upload_entity_attachment",
+      arguments: {
+        token: "Bearer test-token",
+        entityId: "entity-1",
+        fileName: "a\"\r\nb.txt",
+        base64: Buffer.from(FILE_CONTENT).toString("base64"),
+        contentType: "text/plain; charset=utf-8",
+      },
+    });
+
+    expect(result.isError).not.toBe(true);
+    const upload = mock?.requests.find((request) => request.method === "POST" && request.path === "/api/v1/entities/entity-1/attachments");
+    expect(upload?.bodyText).toContain("Content-Type: text/plain; charset=utf-8");
+    expect(upload?.bodyText).toContain('filename="a___b.txt"');
+    expect(upload?.bodyText).not.toContain("a\"\r\nb.txt");
+
+    await client.close();
+  });
+
   it("rejects filePath outside HOMEBOX_MCP_LOCAL_FILE_ROOT", async () => {
     const outside = join(localRoot, "..", `homebox-outside-${process.pid}.txt`);
     await writeFile(outside, FILE_CONTENT);

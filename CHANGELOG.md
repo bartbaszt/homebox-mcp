@@ -46,6 +46,8 @@ contain breaking changes to configuration or tool contracts.
 
 - Streamed multipart uploads now include the CRLF before each boundary and always send the
   file name field, so real Homebox accepts them.
+- Multipart upload `Content-Type` values are validated as MIME types without control
+  characters before reaching the manual stream headers.
 
 ## [0.3.0] - 2026-12-23
 

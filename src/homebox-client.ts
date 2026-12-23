@@ -983,7 +983,7 @@ export class HomeboxClient {
       const head = Buffer.from(
         `--${boundary}\r\n` +
           `Content-Disposition: form-data; name="${multipartHeaderValue(fieldName)}"; filename="${name}"\r\n` +
-          `Content-Type: ${contentType ?? "application/octet-stream"}\r\n\r\n`,
+          `Content-Type: ${multipartContentType(contentType)}\r\n\r\n`,
       );
       const tailParts: string[] = [];
       for (const [key, value] of Object.entries({ ...fields, name: fields.name ?? resolvedFileName })) {
@@ -1044,7 +1044,7 @@ export class HomeboxClient {
       throw new HomeboxMcpError("validation", `Upload exceeds HOMEBOX_MCP_MAX_UPLOAD_BYTES (${this.maxUploadBytes})`);
     }
     const form = new FormData();
-    const blob = new Blob([bytes], { type: contentType ?? "application/octet-stream" });
+    const blob = new Blob([bytes], { type: multipartContentType(contentType) });
     form.append(fieldName, blob, safeFileName(fileName, "attachment"));
     for (const [key, value] of Object.entries(fields)) {
       if (value !== undefined && value !== null) form.append(key, String(value));
@@ -1387,6 +1387,17 @@ function fileNameFromUrl(url: URL): string | undefined {
 
 function multipartHeaderValue(value: string): string {
   return value.replace(/[\r\n"]/g, "_");
+}
+
+const MIME_TYPE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?:\s*;\s*[!#$%&'*+.^_`|~0-9A-Za-z-]+=(?:[!#$%&'*+.^_`|~0-9A-Za-z-]+|"(?:[^"\\\r\n]|\\.)*"))*$/;
+
+function multipartContentType(value: string | undefined): string {
+  const normalized = value?.trim();
+  if (!normalized) return "application/octet-stream";
+  if (/[\u0000-\u001f\u007f]/.test(normalized) || !MIME_TYPE.test(normalized)) {
+    throw new HomeboxMcpError("validation", "contentType must be a valid MIME type without control characters");
+  }
+  return normalized;
 }
 
 function safeFileName(value: string, fallback = "photo"): string {
