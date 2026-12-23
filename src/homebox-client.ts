@@ -1763,6 +1763,8 @@ export function mergeEntityForPut(current: JsonObject, patch: JsonObject): JsonO
       merged.fields = mergeFields(Array.isArray(merged.fields) ? merged.fields : [], value as unknown[]);
     } else if (key === "purchaseTime") {
       merged.purchaseDate = value;
+    } else if (key === "soldTime") {
+      merged.soldDate = value;
     } else if (key === "syncChildItemsLocations") {
       merged.syncChildEntityLocations = value;
     } else if (key !== "tags" && key !== "location") {
@@ -1799,6 +1801,8 @@ export function normalizeEntityPayload(body: JsonObject): JsonObject {
   for (const [key, value] of Object.entries(body)) {
     if (key === "purchaseTime") {
       if (out.purchaseDate === undefined) out.purchaseDate = value;
+    } else if (key === "soldTime") {
+      if (out.soldDate === undefined) out.soldDate = value;
     } else if (key === "syncChildItemsLocations") {
       if (out.syncChildEntityLocations === undefined) out.syncChildEntityLocations = value;
     } else if (key === "fields" && Array.isArray(value)) {

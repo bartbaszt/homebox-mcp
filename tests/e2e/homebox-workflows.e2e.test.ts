@@ -3,8 +3,9 @@ import { randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { HomeboxClient } from "../../src/homebox-client.js";
 import { startServer, type StartedServer } from "../../src/server.js";
 import { e2eDisposableEnabled, testAccess } from "../support/e2e-access.js";
 
@@ -143,6 +144,54 @@ describe.skipIf(!e2eDisposableEnabled)("item workflows on a disposable Homebox",
 
     expect(created).toMatchObject({ itemId: expect.any(String), errors: [{ stage: "details" }] });
     expect((await itemNames(cabin)).filter((name) => name === "Broken date")).toHaveLength(1);
+  });
+
+  it("saves the item fields that Homebox drops on create", async () => {
+    const item = await call("homebox_create_item", { collectionId: cabin, body: { name: "Tent", insured: true, archived: true, assetId: "000-777" } });
+
+    expect(await call("homebox_get_item", { collectionId: cabin, itemId: item.id })).toMatchObject({ name: "Tent", insured: true, archived: true, assetId: "000-777" });
+  });
+
+  it("saves the sale date given as soldTime", async () => {
+    const { itemId } = await call("homebox_create_item_full", { name: "Old phone", soldTime: "2026-01-02" });
+    expect((await call("homebox_get_item", { itemId })).soldDate).toContain("2026-01-02");
+
+    await call("homebox_update_item", { itemId, patch: { soldTime: "2026-02-03" } });
+    expect((await call("homebox_get_item", { itemId })).soldDate).toContain("2026-02-03");
+  });
+
+  it("keeps tags added by hand on a repeated import unless tagMode is replace", async () => {
+    const reimport = async (labels: string[], options: Record<string, unknown> = {}): Promise<string[]> => {
+      const result = await call("homebox_import_items_bulk", { createMissingTags: true, items: [{ name: "Router", externalAssetId: "TAGS-1", labels }], ...options });
+      expect(result.errors).toEqual([]);
+      const item = await call("homebox_get_item", { itemId: [...result.created, ...result.updated][0]?.itemId });
+      return (item.tags as Entry[]).map((tag) => tag.name).sort();
+    };
+
+    expect(await reimport(["by-hand"])).toEqual(["by-hand"]);
+    expect(await reimport(["network"])).toEqual(["by-hand", "network"]);
+    expect(await reimport([])).toEqual(["by-hand", "network"]);
+    expect(await reimport(["network"], { tagMode: "replace" })).toEqual(["network"]);
+  });
+
+  it("adds a photo with photoIsPrimary=false without replacing the primary photo", async () => {
+    // The download of public photo URLs is replaced, so the test does not depend on another server.
+    const download = vi.spyOn(HomeboxClient.prototype, "fetchPublicUrlFile").mockImplementation((url) =>
+      Promise.resolve({ url, fileName: url.slice(url.lastIndexOf("/") + 1), contentType: "image/png", contentLength: Buffer.from(PIXEL_PNG, "base64").length, base64: PIXEL_PNG }));
+    try {
+      const { itemId } = await call("homebox_create_item_full", { name: "Lamp", photoUrl: "https://images.example/front.png" });
+      const entry = { name: "Lamp", photoUrl: "https://images.example/back.png", photoIsPrimary: false };
+      const added = await call("homebox_import_items_bulk", { items: [entry] });
+      const repeated = await call("homebox_import_items_bulk", { items: [entry] });
+
+      expect(added).toMatchObject({ updated: [{ itemId, photo: { primary: false, reused: false } }], errors: [] });
+      expect(repeated).toMatchObject({ updated: [{ itemId, photo: { primary: false, reused: true } }], errors: [] });
+      const attachments = (await call("homebox_get_item", { itemId })).attachments as { title: string; primary: boolean }[];
+      expect(Object.fromEntries(attachments.map(({ title, primary }) => [title, primary]))).toEqual({ "front.png": true, "back.png": false });
+      expect(attachments).toHaveLength(2);
+    } finally {
+      download.mockRestore();
+    }
   });
 
   it("deletes only the requested collection", async () => {

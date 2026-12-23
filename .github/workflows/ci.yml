@@ -1,7 +1,7 @@
-# Build, static checks and mocked tests for every pull request. "Build and test"
-# is a required status check on master, so do not rename the job or add a path
-# filter: a skipped workflow would leave the check pending and block the merge.
-# "Homebox E2E" runs the real E2E suites against a disposable Homebox container.
+# Build, static checks and mocked tests for every pull request, plus the real E2E
+# suites against a disposable Homebox container. "Build and test" and "Homebox E2E"
+# are required status checks on master, so do not rename the jobs or add a path
+# filter: a skipped workflow would leave the checks pending and block the merge.
 name: CI
 
 on:

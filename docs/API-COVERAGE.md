@@ -82,13 +82,13 @@ Items and locations are unified as entities. Item tools (`homebox_list_items`, `
 
 - `homebox_list_items`: `GET /api/v1/entities` with pagination.
 - `homebox_get_item`: `GET /api/v1/entities/{id}`.
-- `homebox_create_item`: strict `POST /api/v1/entities` contract limited to Homebox v0.27 core create fields: `name`, `description`, `quantity`, `parentId`, `locationId`, `manufacturer`, `modelNumber`, `entityTypeId`, `tagIds`, `insured`, `archived`, `assetId`, `syncChildEntityLocations`/`syncChildItemsLocations`. It does not accept purchase, serial, notes or custom fields; use `homebox_create_item_full` for those.
+- `homebox_create_item`: strict `POST /api/v1/entities` contract limited to these fields: `name`, `description`, `quantity`, `parentId`, `locationId`, `manufacturer`, `modelNumber`, `entityTypeId`, `tagIds`, `insured`, `archived`, `assetId`, `syncChildEntityLocations`/`syncChildItemsLocations`. Homebox drops `insured`, `archived`, `assetId` and the sync option on POST, so they are sent with a follow-up GET-merge-PUT. It does not accept purchase, serial, notes or custom fields; use `homebox_create_item_full` for those.
 - `homebox_update_item`: GET-merge-`PUT /api/v1/entities/{id}`. Preserves fields/tags, converts `parent` to `parentId`.
 - `homebox_put_item`: direct full `PUT /api/v1/entities/{id}`.
 - `homebox_patch_item`: strict `PATCH /api/v1/entities/{id}` contract requiring at least one of `entityTypeId`, `parentId`, `locationId`, `quantity`, `tagIds`; all other fields are rejected.
 - `homebox_delete_item`: `DELETE /api/v1/entities/{id}`.
 
-`homebox_update_item` accepts a `patch` object. Supported v0.27 fields include `name`, `description`, `quantity`, `insured`, `archived`, `assetId`, `serialNumber`, `modelNumber`, `manufacturer`, `lifetimeWarranty`, `warrantyExpires`, `warrantyDetails`, `purchaseTime` (emitted as `purchaseDate`), `purchaseFrom`, `purchasePrice`, `currency`, `soldTime`, `soldTo`, `soldPrice`, `soldNotes`, `notes`, `parentId`, `locationId`, `entityTypeId`, `tagIds`, `fields`, `syncChildEntityLocations`.
+`homebox_update_item` accepts a `patch` object. Supported v0.27 fields include `name`, `description`, `quantity`, `insured`, `archived`, `assetId`, `serialNumber`, `modelNumber`, `manufacturer`, `lifetimeWarranty`, `warrantyExpires`, `warrantyDetails`, `purchaseTime` (emitted as `purchaseDate`), `purchaseFrom`, `purchasePrice`, `soldTime` (emitted as `soldDate`), `soldTo`, `soldPrice`, `soldNotes`, `notes`, `parentId`, `locationId`, `entityTypeId`, `tagIds`, `fields`, `syncChildEntityLocations`.
 
 Use `purchaseTime` (alias) or `purchaseDate` for the purchase date; workflows emit `purchaseDate` because Homebox ignores `purchaseTime` on POST/PUT/PATCH. Custom fields must include `type` plus the matching value key (`textValue`/`numberValue`/`booleanValue`); without `type`, PUT returns 500. Workflows emit `type:"text"` and serialize non-string values as text.
 
@@ -99,7 +99,7 @@ Purchase, serial, notes and custom-field updates require `homebox_update_item`, 
 ## Entities
 
 - `homebox_list_entities`: `GET /api/v1/entities` with `q`, `page`, `pageSize`, `tags`, `parentIds`, `isLocation`, `filterChildren`, `negateTags`, `matchAllTags`, `entityTypeIds`, `orderBy`, `orderDirection`, `includeArchived`, `fields` and extra query parameters. `parentIds` matches by effective location (the resolved location), not only the direct parent. `q` searches names, descriptions, serial/model numbers, manufacturers, notes, purchase sources, tag names and custom field values; `#<assetId>` looks up an asset ID and double quotes match exact phrases.
-- `homebox_create_entity`: `POST /api/v1/entities`.
+- `homebox_create_entity`: `POST /api/v1/entities` with the body as given. Homebox stores only `name`, `description`, `quantity`, `parentId`, `locationId`, `manufacturer`, `modelNumber`, `entityTypeId` and `tagIds` on create.
 - `homebox_export_entities`: `GET /api/v1/entities/export`, returns CSV as base64 and text.
 - `homebox_import_entities`: `POST /api/v1/entities/import` with multipart `csv` from base64.
 - `homebox_list_entity_field_names`: `GET /api/v1/entities/fields`.
@@ -152,7 +152,7 @@ Purchase, serial, notes and custom-field updates require `homebox_update_item`, 
 - `homebox_replace_primary_photo`: uploads a new primary entity photo and deletes previous primary attachments by default (`deletePreviousPrimary` defaults to `true`).
 - `homebox_ensure_primary_photo`: idempotent primary photo setter. `dedupeMode` is `name-and-hash` (default: title narrows, SHA-256 confirms), `name` (title only), `hash` (all photos) or `none`; it only updates the primary flag on a match and uploads otherwise. `cleanupDuplicates=true` deletes other duplicate photo attachments, so the tool is advertised with `destructiveHint:true` and requires `confirm=true` for that option.
 - `homebox_cleanup_duplicate_photos`: removes duplicate photo attachments for an entity, grouping by title+mimeType and always keeping one per group. `keepPrimary=true` prefers the current primary as keeper; `false` only disables that preference and still keeps one.
-- `homebox_upsert_items_bulk`: creates or updates many entities; matches by `externalAssetId`, then `orderId` together with `name`, then `name` alone. An entity that carries a different external asset ID or order ID is never matched by a weaker key. An entry that repeats an earlier entry of the same call is reported in `errors` and not written. Photo uploads use the idempotent ensure path.
+- `homebox_upsert_items_bulk`: creates or updates many entities; matches by `externalAssetId`, then `orderId` together with `name`, then `name` alone. An entity that carries a different external asset ID or order ID is never matched by a weaker key. An entry that repeats an earlier entry of the same call is reported in `errors` and not written. `tagMode` decides whether `labels` are added to the tags of an updated item (`merge`, default) or replace them. Tags and locations that were not found are reported in `warnings`. Photo uploads use the idempotent ensure path.
 - `homebox_import_items_bulk`: import-oriented alias for bulk upsert, useful for sources such as AliExpress orders.
 
 Workflow entity fields include `name`, `description`, `quantity`, `purchaseTime`, `purchaseFrom`, `purchasePrice`, `manufacturer`, `modelNumber`, `serialNumber`, `notes`, `labels`, `externalAssetId`, `orderId`, `sourceUrls`, `photoUrl`, `parentId` (via `locationId`/`locationName`) and the separate v0.27 override `locationOverrideId` (sent as Homebox `locationId`).

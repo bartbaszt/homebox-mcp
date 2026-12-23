@@ -13,7 +13,7 @@ Capture actual commands and results. A targeted PASS only covers its tested beha
 
 ## Pull Request Gate
 
-`master` accepts changes only through pull requests. The `Build and test` check (`.github/workflows/ci.yml`) must pass before a merge. It runs the same command as a local verification:
+`master` accepts changes only through pull requests. The `Build and test` and `Homebox E2E` checks (`.github/workflows/ci.yml`) must pass before a merge. `Build and test` runs the same command as a local verification:
 
 ```powershell
 npm run check
@@ -29,7 +29,7 @@ The command stops at the first failing step:
 | Unused code | `npm run unused` | Unused files, exports and dependencies (knip, `knip.json`) |
 | Tests | `npm run test` | Behavior covered by the mocked integration tests |
 
-The `Homebox E2E` job of the same workflow runs `npm run test:e2e` against a disposable Homebox v0.27.1 container. It covers behavior that a mock cannot prove, such as which request keys Homebox really stores.
+`Homebox E2E` runs `npm run test:e2e` against a disposable Homebox v0.27.1 container. It covers behavior that a mock cannot prove, such as which request keys Homebox really stores.
 
 ## Mocked Integration Tests
 
@@ -54,6 +54,7 @@ Coverage:
 - `setPrimaryAttachment` and attachment updates send title, type and primary together, because Homebox clears omitted fields.
 - Workflow helpers for tag resolution, location creation, full entity creation, bulk upsert, primary photo replacement and public URL validation.
 - Workflow data-loss regressions against a stateful fake Homebox (`tests/support/fake-homebox.ts`): item matching, half-failed creation and location creation. The fake rejects request keys and query parameters that Homebox v0.27.1 would silently drop.
+- Item data loss (`tests/integration/item-data-loss.test.ts`): fields that Homebox drops on create, sale dates, options of a bulk call, warnings for missing tags and locations, tags of re-imported items, and photos added with `photoIsPrimary=false`.
 - Lost uploads: an upload that Homebox confirms but does not store is reported as an error, also next to parallel uploads and for file names that Homebox changes.
 - Collection scope: `collectionId` is sent as `X-Tenant` on every Homebox request of a call, collections stay isolated for reads, workflows, uploads and parallel calls, invalid IDs fail before any request, and account tools do not accept it.
 - Workflow payload mapping accepts `purchaseTime` as an alias and emits Homebox `purchaseDate`; direct `purchaseDate` is also accepted.

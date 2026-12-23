@@ -307,7 +307,7 @@ npm version minor --no-git-tag-version   # or patch; updates package.json and pa
 # set both "version" fields in server.json and move the CHANGELOG.md entries to [X.Y.Z]
 git commit -am "chore(release): X.Y.Z"
 git push -u origin release/vX.Y.Z
-gh pr create --fill                      # merge after "Build and test" passes
+gh pr create --fill                      # merge after the required checks pass
 
 git switch master && git pull
 git tag vX.Y.Z
