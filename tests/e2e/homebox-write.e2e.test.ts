@@ -1,5 +1,4 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,19 +9,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { AppConfig } from "../../src/config.js";
 import { startServer, type StartedServer } from "../../src/server.js";
-
-interface TestAccess {
-  url: string;
-  login: string;
-  password: string;
-}
+import { e2eWritesEnabled, testAccess, type TestAccess } from "../support/e2e-access.js";
 
 type JsonRecord = Record<string, unknown>;
 
-const shouldRun = process.env.HOMEBOX_E2E === "1" && process.env.HOMEBOX_E2E_DESTRUCTIVE === "1";
-const accessFile = process.env.HOMEBOX_TEST_ACCESS_FILE ?? "C:\\__program\\HomeboxAiHelper\\.test-access";
-
-describe.skipIf(!shouldRun)("real Homebox write E2E with cleanup", () => {
+describe.skipIf(!e2eWritesEnabled)("real Homebox write E2E with cleanup", () => {
   let started: StartedServer;
   let client: Client;
   let access: TestAccess;
@@ -31,8 +22,7 @@ describe.skipIf(!shouldRun)("real Homebox write E2E with cleanup", () => {
   const createdItemIds: string[] = [];
 
   beforeAll(async () => {
-    if (!existsSync(accessFile)) throw new Error(`Missing HOMEBOX_TEST_ACCESS_FILE: ${accessFile}`);
-    access = parseTestAccess(accessFile);
+    access = await testAccess();
     localRoot = await mkdtemp(join(tmpdir(), "homebox-write-e2e-"));
     started = await startServer(testConfig(access.url, localRoot));
     client = new Client({ name: "homebox-mcp-write-e2e", version: "0.1.0" });
@@ -116,16 +106,6 @@ describe.skipIf(!shouldRun)("real Homebox write E2E with cleanup", () => {
     expect(deleted.isError).toBe(true);
   });
 });
-
-function parseTestAccess(path: string): TestAccess {
-  const values: Record<string, string> = {};
-  for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
-    const match = /^(url|login|password):\s*(.*)$/.exec(line.trim());
-    if (match) values[match[1]] = match[2];
-  }
-  if (!values.url || !values.login || !values.password) throw new Error(`Invalid access file: ${path}`);
-  return { url: values.url, login: values.login, password: values.password };
-}
 
 async function call(client: Client, name: string, args: Record<string, unknown>): Promise<unknown> {
   const result = (await client.callTool({ name, arguments: args })) as CallToolResult;

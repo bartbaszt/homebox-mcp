@@ -1,5 +1,3 @@
-import { existsSync, readFileSync } from "node:fs";
-
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -7,24 +5,15 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { type AppConfig } from "../../src/config.js";
 import { startServer, type StartedServer } from "../../src/server.js";
+import { e2eEnabled, testAccess, type TestAccess } from "../support/e2e-access.js";
 
-interface TestAccess {
-  url: string;
-  login: string;
-  password: string;
-}
-
-const shouldRun = process.env.HOMEBOX_E2E === "1";
-const accessFile = process.env.HOMEBOX_TEST_ACCESS_FILE ?? "C:\\__program\\HomeboxAiHelper\\.test-access";
-
-describe.skipIf(!shouldRun)("real Homebox E2E over HTTP MCP", () => {
+describe.skipIf(!e2eEnabled)("real Homebox E2E over HTTP MCP", () => {
   let started: StartedServer;
   let client: Client;
   let access: TestAccess;
 
   beforeAll(async () => {
-    if (!existsSync(accessFile)) throw new Error(`Missing HOMEBOX_TEST_ACCESS_FILE: ${accessFile}`);
-    access = parseTestAccess(accessFile);
+    access = await testAccess();
     started = await startServer(testConfig(access.url));
     client = new Client({ name: "homebox-mcp-real-e2e", version: "0.1.0" });
     const transport = new StreamableHTTPClientTransport(new URL(started.url), {
@@ -168,16 +157,6 @@ function asArray(value: unknown): unknown[] {
     if (Array.isArray(record.items)) return record.items;
   }
   throw new Error("Expected an array or an object containing data/items array");
-}
-
-function parseTestAccess(filePath: string): TestAccess {
-  const values: Partial<TestAccess> = {};
-  for (const line of readFileSync(filePath, "utf8").split(/\r?\n/)) {
-    const match = /^(url|login|password):\s*(.*)$/.exec(line.trim());
-    if (match) values[match[1] as keyof TestAccess] = match[2];
-  }
-  if (!values.url || !values.login || !values.password) throw new Error(`Invalid test access file: ${filePath}`);
-  return values as TestAccess;
 }
 
 function testConfig(homeboxBaseUrl: string): AppConfig {

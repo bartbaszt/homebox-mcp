@@ -1,0 +1,156 @@
+import { randomUUID } from "node:crypto";
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { startServer, type StartedServer } from "../../src/server.js";
+import { e2eDisposableEnabled, testAccess } from "../support/e2e-access.js";
+
+const PIXEL_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+interface Entry {
+  id: string;
+  itemId: string;
+  name: string;
+}
+
+interface ToolData {
+  [key: string]: unknown;
+  id: string;
+  itemId: string;
+  locationId: string;
+  sessionKey: string;
+  items: Entry[];
+  data: Entry[];
+  created: Entry[];
+  updated: Entry[];
+}
+
+/** Leaves data behind on purpose, so it runs only against a disposable Homebox (HOMEBOX_E2E_URL). */
+describe.skipIf(!e2eDisposableEnabled)("item workflows on a disposable Homebox", () => {
+  let started: StartedServer;
+  let client: Client;
+  let sessionKey: string;
+  let cabin: string;
+
+  const callRaw = async (name: string, args: Record<string, unknown>): Promise<CallToolResult> =>
+    (await client.callTool({ name, arguments: { sessionKey, ...args } })) as CallToolResult;
+  const call = async (name: string, args: Record<string, unknown> = {}): Promise<ToolData> => {
+    const result = await callRaw(name, args);
+    if (result.isError) throw new Error(`${name} failed: ${JSON.stringify(result.content)}`);
+    return result.structuredContent as ToolData;
+  };
+  const itemNames = async (collectionId?: string): Promise<string[]> =>
+    (await call("homebox_list_items", { collectionId, pageSize: 100 })).items.map((item) => item.name).sort();
+  const locationsNamed = async (name: string, collectionId?: string): Promise<unknown[]> =>
+    (await call("homebox_list_locations", { collectionId })).items.filter((location) => location.name === name);
+
+  beforeAll(async () => {
+    const access = await testAccess();
+    started = await startServer({
+      homeboxBaseUrl: access.url,
+      host: "127.0.0.1",
+      port: 0,
+      mcpPath: "/mcp",
+      apiToken: "e2e-mcp-token",
+      timeoutMs: 30_000,
+      maxUploadBytes: 10 * 1024 * 1024,
+      maxDownloadBytes: 10 * 1024 * 1024,
+    });
+    client = new Client({ name: "homebox-mcp-workflow-e2e", version: "0.1.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(started.url), {
+      requestInit: { headers: { Authorization: "Bearer e2e-mcp-token" } },
+    }));
+    sessionKey = (await call("homebox_login", { username: access.login, password: access.password })).sessionKey;
+    cabin = (await call("homebox_create_group", { body: { name: "Cabin" } })).id;
+  });
+
+  afterAll(async () => {
+    await client?.close();
+    await started?.close();
+  });
+
+  it("creates locations that Homebox lists as locations and reuses them", async () => {
+    const name = `Attic ${randomUUID()}`;
+    const first = await call("homebox_find_or_create_location", { locationName: name });
+    const second = await call("homebox_find_or_create_location", { locationName: name });
+
+    expect(second.locationId).toBe(first.locationId);
+    expect(await locationsNamed(name)).toHaveLength(1);
+    expect(await itemNames()).not.toContain(name);
+  });
+
+  it("keeps a workflow with location, tag, details and photo in the requested collection", async () => {
+    const before = await itemNames();
+    expect(await itemNames(cabin)).toEqual([]);
+
+    const created = await call("homebox_create_item_full", {
+      collectionId: cabin,
+      name: "Axe",
+      notes: "sharp",
+      insured: true,
+      purchaseTime: "2026-01-02",
+      labels: ["cabin-tools"],
+      createMissingTags: true,
+      locationName: "Shed/Wall",
+    });
+    await call("homebox_ensure_primary_photo", { collectionId: cabin, itemId: created.itemId, base64: PIXEL_PNG, fileName: "axe.png", contentType: "image/png" });
+
+    expect(created).not.toHaveProperty("errors");
+    const item = await call("homebox_get_item", { collectionId: cabin, itemId: created.itemId });
+    expect(item).toMatchObject({ name: "Axe", notes: "sharp", insured: true, parent: { name: "Wall" }, tags: [{ name: "cabin-tools" }] });
+    expect(item.purchaseDate).toContain("2026-01-02");
+    expect(item.attachments).toMatchObject([{ primary: true }]);
+    expect(await locationsNamed("Shed", cabin)).toHaveLength(1);
+
+    expect(await itemNames(cabin)).toEqual(["Axe"]);
+    expect(await itemNames()).toEqual(before);
+    expect(await locationsNamed("Shed")).toEqual([]);
+    expect((await callRaw("homebox_get_item", { itemId: created.itemId })).isError).toBe(true);
+  });
+
+  it("imports several products of one order without overwriting any of them", async () => {
+    const collectionId = (await call("homebox_create_group", { body: { name: "Import" } })).id;
+    const items = [
+      { name: "USB cable", externalAssetId: "AE-1", orderId: "O-1" },
+      { name: "Soldering iron", externalAssetId: "AE-2", orderId: "O-1" },
+      { name: "USB cable", externalAssetId: "AE-3", orderId: "O-2" },
+    ];
+    const first = await call("homebox_import_items_bulk", { collectionId, items });
+    const second = await call("homebox_import_items_bulk", { collectionId, items });
+
+    expect(first).toMatchObject({ updated: [], errors: [] });
+    expect(first.created).toHaveLength(3);
+    expect(second).toMatchObject({ created: [], errors: [] });
+    expect(second.updated.map((entry) => entry.itemId)).toEqual(first.created.map((entry) => entry.itemId));
+    expect(await itemNames(collectionId)).toEqual(["Soldering iron", "USB cable", "USB cable"]);
+  });
+
+  it("reports the created item when Homebox rejects its details", async () => {
+    const created = await call("homebox_create_item_full", { collectionId: cabin, name: "Broken date", purchaseTime: "not-a-date" });
+
+    expect(created).toMatchObject({ itemId: expect.any(String), errors: [{ stage: "details" }] });
+    expect((await itemNames(cabin)).filter((name) => name === "Broken date")).toHaveLength(1);
+  });
+
+  it("deletes only the requested collection", async () => {
+    const collectionId = (await call("homebox_create_group", { body: { name: "Temporary" } })).id;
+    expect((await call("homebox_get_group", { collectionId })).id).toBe(collectionId);
+    const before = (await call("homebox_list_collections")).data.map((group) => group.id).sort();
+
+    await call("homebox_delete_group", { collectionId, confirm: true });
+
+    const after = (await call("homebox_list_collections")).data.map((group) => group.id).sort();
+    expect(after).toEqual(before.filter((id) => id !== collectionId));
+  });
+
+  it("names a collection that the user cannot access", async () => {
+    const collectionId = randomUUID();
+    const result = await callRaw("homebox_list_items", { collectionId });
+
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain(`Homebox denied access to collection ${collectionId} (403)`);
+  });
+});

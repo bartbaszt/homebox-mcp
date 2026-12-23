@@ -10,6 +10,8 @@ contain breaking changes to configuration or tool contracts.
 
 ### Fixed
 
+- `homebox_list_items` ignored `collectionId` and always returned items of the default collection,
+  because it was sent as `groupId`, which Homebox does not read.
 - `homebox_create_location`, `homebox_find_or_create_location` and item workflows with a missing
   `locationName` created an item instead of a location, because Homebox ignores `isLocation` on
   create. They now send the location `entityTypeId`. To repair an entity created by an older version,
@@ -25,6 +27,11 @@ contain breaking changes to configuration or tool contracts.
 
 ### Added
 
+- Optional `collectionId` on every tool that works on collection data, including writes, workflows,
+  attachments, group administration and `homebox_api_request`. Without it, tools keep using the
+  user's default collection.
+- CI job `Homebox E2E` that runs the E2E suites against a disposable Homebox v0.27.1 container, and
+  `HOMEBOX_E2E_URL` to do the same locally.
 - CI workflow that builds, lints and tests every pull request (`Build and test`).
 - `npm run check` also type-checks the tests, runs oxlint with type-aware rules, and reports
   unused files, exports and dependencies with knip.
