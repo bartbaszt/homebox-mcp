@@ -151,13 +151,17 @@ export function createHttpApp(state: RuntimeState): express.Express {
   if (state.config.trustProxy) app.set("trust proxy", state.config.trustProxy);
   const bodyLimit = `${Math.ceil(state.config.maxUploadBytes * 1.5)}b`;
   const mcpJsonParser = express.json({ limit: bodyLimit });
+  const healthRateLimit = rateLimit(120, 60_000, 2_048, "Too many requests; retry later");
+  const mcpRateLimit = rateLimit(300, 60_000, 2_048, "Too many requests; retry later");
+  const sseRateLimit = rateLimit(60, 60_000, 2_048, "Too many requests; retry later");
+  const messagesRateLimit = rateLimit(300, 60_000, 2_048, "Too many requests; retry later");
 
   // Registered before every route so CORS preflights are answered without hitting MCP auth.
   app.use(corsHeaders(state.config));
 
   registerOAuthRoutes(app, state);
 
-  app.get("/health", (_req, res) => {
+  app.get("/health", healthRateLimit, (_req, res) => {
     res.json({
       ok: true,
       name: "homebox-mcp",
@@ -176,7 +180,7 @@ export function createHttpApp(state: RuntimeState): express.Express {
     });
   });
 
-  app.all(state.config.mcpPath, requireMcpAuth(state), mcpJsonParser, async (req, res, next) => {
+  app.all(state.config.mcpPath, mcpRateLimit, requireMcpAuth(state), mcpJsonParser, async (req, res, next) => {
     try {
       const server = createMcpServer(state, connectionSessionRef(req));
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
@@ -194,7 +198,7 @@ export function createHttpApp(state: RuntimeState): express.Express {
   const sseMessagesPath = `${state.config.mcpPath}/messages`;
   const sseTransports = sseSessionsFor(state);
 
-  app.get(ssePath, requireMcpAuth(state), async (req, res, next) => {
+  app.get(ssePath, sseRateLimit, requireMcpAuth(state), async (req, res, next) => {
     const principal = authenticatedPrincipal(req);
     const connectionSession = authenticatedSession(req);
     const account = connectionSession?.username ? `homebox:${connectionSession.username.trim().toLocaleLowerCase()}` : principal;
@@ -232,7 +236,7 @@ export function createHttpApp(state: RuntimeState): express.Express {
     }
   });
 
-  app.post(sseMessagesPath, requireMcpAuth(state), mcpJsonParser, async (req, res, next) => {
+  app.post(sseMessagesPath, messagesRateLimit, requireMcpAuth(state), mcpJsonParser, async (req, res, next) => {
     try {
       const sessionId = req.query.sessionId as string;
       if (!sessionId) {
@@ -396,8 +400,10 @@ function registerOAuthRoutes(app: express.Express, state: RuntimeState): void {
   const registerRateLimit = rateLimit(20, 10 * 60_000);
   const authorizeRateLimit = rateLimit(10, 5 * 60_000);
   const tokenRateLimit = rateLimit(60, 5 * 60_000);
+  const authorizePageRateLimit = rateLimit(30, 5 * 60_000);
+  const metadataRateLimit = rateLimit(120, 60_000, 2_048, "Too many requests; retry later");
 
-  app.get("/.well-known/oauth-protected-resource", (req, res) => {
+  app.get("/.well-known/oauth-protected-resource", metadataRateLimit, (req, res) => {
     res.json({
       resource: resourceUrl(req, state.config),
       authorization_servers: [issuerUrl(req, state.config)],
@@ -407,7 +413,7 @@ function registerOAuthRoutes(app: express.Express, state: RuntimeState): void {
     });
   });
 
-  app.get(["/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"], (req, res) => {
+  app.get(["/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"], metadataRateLimit, (req, res) => {
     const issuer = issuerUrl(req, state.config);
     res.json({
       issuer,
@@ -431,7 +437,7 @@ function registerOAuthRoutes(app: express.Express, state: RuntimeState): void {
     }
   });
 
-  app.get("/oauth/authorize", (req, res) => {
+  app.get("/oauth/authorize", authorizePageRateLimit, (req, res) => {
     try {
       const auth = authorizationRequest(req.query, state.oauth, resourceUrl(req, state.config));
       sendAuthorizePage(res, auth, { clientName: state.oauth.clientDescriptor(auth.clientId)?.clientName });
@@ -824,7 +830,7 @@ function safeEqual(left: string, right: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function rateLimit(limit: number, windowMs: number, maxKeys = 2_048): RequestHandler {
+function rateLimit(limit: number, windowMs: number, maxKeys = 2_048, message = "Too many OAuth requests; retry later"): RequestHandler {
   const buckets = new Map<string, { count: number; resetAt: number }>();
   const globalLimit = limit * 10;
   let globalBucket = { count: 0, resetAt: Date.now() + windowMs };
@@ -852,7 +858,7 @@ function rateLimit(limit: number, windowMs: number, maxKeys = 2_048): RequestHan
       setNoStore(res);
       const resetAt = Math.max(bucket.resetAt, globalBucket.resetAt);
       res.setHeader("Retry-After", String(Math.max(1, Math.ceil((resetAt - now) / 1_000))));
-      res.status(429).json({ error: "temporarily_unavailable", error_description: "Too many OAuth requests; retry later" });
+      res.status(429).json({ error: "temporarily_unavailable", error_description: message });
       return;
     }
     bucket.count += 1;

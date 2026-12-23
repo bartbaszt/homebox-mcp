@@ -10,6 +10,10 @@ contain breaking changes to configuration or tool contracts.
 
 ### Added
 
+- Per-IP rate limits on `/health`, OAuth metadata, the authorize page, `/mcp`, `/mcp/sse`
+  and `/mcp/messages`. Limits are in-memory per process; multi-replica deployments also need
+  proxy/WAF limits.
+- Workflow-level `contents: read` permission for the Docker GitHub Actions workflow.
 - Native stdio transport for local MCP harnesses: `--stdio`, `--http`, `--transport`, and
   `HOMEBOX_MCP_TRANSPORT=http|stdio`. HTTP stays the default.
 - Optional `HOMEBOX_TOKEN` (with `HOMEBOX_USERNAME` label) pre-registers a `default` session in
