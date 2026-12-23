@@ -20,6 +20,27 @@ contain breaking changes to configuration or tool contracts.
   already set win over the file.
 - `homebox_upsert_items_bulk` and `homebox_import_items_bulk` read the tag and location lists once per
   call instead of once per item.
+- An OAuth connection survives an unclear Homebox answer to a token refresh, such as a `403` from a
+  proxy, `429` or a maintenance page. The client gets `503` and can retry. Only `401` from Homebox ends
+  the connection.
+- The OAuth login form names the real reason when Homebox is down, throttles logins or answers
+  unexpectedly, instead of asking to check the password.
+- Clearing the stay-logged-in box in the OAuth login form has an effect.
+- `GET` and `DELETE` on the MCP endpoint are answered with `405`. A `GET` opened an idle stream without
+  any limit on their number.
+- Requests from many addresses no longer use up the rate limit of all other clients on the MCP, token,
+  metadata and health endpoints. OAuth registration and login keep a limit for all addresses together.
+
+### Added
+
+- `POST /oauth/revoke` (RFC 7009) ends an OAuth connection.
+- Warnings, errors and security events are written to stderr as JSON lines, without passwords or
+  tokens. See `docs/DEPLOYMENT.md`.
+
+### Security
+
+- A server without an API token and without OAuth rejects requests from web pages on a DNS name other
+  than `localhost`. DNS rebinding let any page that you opened call such a server.
 
 ## [0.5.0] - 2026-12-24
 

@@ -6,6 +6,8 @@
 // the Free Software Foundation, either version 3 of the License, or
 // (at your option) any later version.
 
+import { logError } from "./log.js";
+
 export type ErrorKind = "config" | "auth" | "validation" | "homebox" | "network" | "not_found" | "io" | "internal";
 
 export class HomeboxMcpError extends Error {
@@ -28,6 +30,7 @@ export function toSafeError(error: unknown): { kind: ErrorKind; message: string;
   const fileSystemError = safeFileSystemError(error);
   if (fileSystemError) return fileSystemError;
 
+  logError("unexpected_error", error);
   return { kind: "internal", message: "Unexpected internal error." };
 }
 

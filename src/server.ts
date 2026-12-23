@@ -22,6 +22,7 @@ import express, { type NextFunction, type Request, type RequestHandler, type Res
 import { type AppConfig, type OAuthConfig, loadConfig, loadTlsConfig, validateConfigSecurity } from "./config.js";
 import { HomeboxMcpError } from "./errors.js";
 import { HomeboxClient } from "./homebox-client.js";
+import { type LogFields, logError, logEvent, sessionLabel } from "./log.js";
 import { runWithRequestSignal } from "./request-context.js";
 import { OAuthError, OAuthStore } from "./oauth-store.js";
 import type { ConnectionSessionRef, HomeboxSession } from "./session-store.js";
@@ -153,18 +154,17 @@ export function createHttpApp(state: RuntimeState): express.Express {
   if (state.config.trustProxy) app.set("trust proxy", state.config.trustProxy);
   const bodyLimit = `${Math.ceil(state.config.maxUploadBytes * 1.5)}b`;
   const mcpJsonParser = express.json({ limit: bodyLimit });
-  const healthRateLimit = rateLimit(120, 60_000, 2_048, "Too many requests; retry later");
-  const mcpRateLimit = rateLimit(state.config.ipRateLimitPerMinute ?? 300, 60_000, 2_048, "Too many requests; retry later");
-  const principalRateLimit = rateLimit(
-    state.config.principalRateLimitPerMinute ?? 1_200,
-    60_000,
-    2_048,
-    "Too many requests; retry later",
-    (req) => authenticatedPrincipal(req) ?? "anonymous",
-  );
+  const healthRateLimit = rateLimit(120, 60_000, { message: "Too many requests; retry later" });
+  const mcpRateLimit = rateLimit(state.config.ipRateLimitPerMinute ?? 300, 60_000, { message: "Too many requests; retry later" });
+  const principalRateLimit = rateLimit(state.config.principalRateLimitPerMinute ?? 1_200, 60_000, {
+    message: "Too many requests; retry later",
+    keyOf: authenticatedPrincipal,
+  });
 
   // Registered before every route so CORS preflights are answered without hitting MCP auth.
   app.use(corsHeaders(state.config));
+  if (!state.config.apiToken && !oauthConfig(state.config).enabled) app.use(rejectWebOrigins);
+  if (!state.config.trustProxy) app.use(reportIgnoredProxyHeader());
 
   registerOAuthRoutes(app, state);
 
@@ -188,7 +188,7 @@ export function createHttpApp(state: RuntimeState): express.Express {
     });
   });
 
-  app.all(state.config.mcpPath, mcpRateLimit, requireMcpAuth(state), principalRateLimit, mcpJsonParser, async (req, res, next) => {
+  app.all(state.config.mcpPath, mcpRateLimit, requireMcpAuth(state), principalRateLimit, requirePost, mcpJsonParser, async (req, res, next) => {
     try {
       const disconnect = new AbortController();
       const server = createMcpServer(state, connectionSessionRef(req));
@@ -289,6 +289,7 @@ export function createHttpApp(state: RuntimeState): express.Express {
       res.status(bodyErrorStatus).json({ ok: false, error: bodyErrorStatus === 413 ? "Request body is too large" : "Malformed JSON request body" });
       return;
     }
+    logError("http_error", error, { path: req.path });
     res.status(500).json({ ok: false, error: "Internal server error" });
   });
 
@@ -360,6 +361,54 @@ function corsHeaders(config: AppConfig): RequestHandler {
   };
 }
 
+/**
+ * Blocks DNS rebinding against a server that has no authentication. A web page can point its own
+ * host name at this machine and is then same-origin for the browser, so CORS does not stop it, but
+ * its POST requests still name the page in `Origin`. An IP address or localhost cannot be rebound.
+ */
+function rejectWebOrigins(req: Request, res: Response, next: NextFunction): void {
+  const origin = normalizeRequestOrigin(req.header("origin"));
+  if (!origin || !/^https?:/.test(origin)) {
+    next();
+    return;
+  }
+  const hostname = new URL(origin).hostname.replace(/^\[|\]$/g, "");
+  if (hostname === "localhost" || hostname.endsWith(".localhost") || isIP(hostname) !== 0) {
+    next();
+    return;
+  }
+  logEvent("warn", "web_origin_rejected", { origin, ip: clientAddress(req) });
+  res.status(403).json({
+    ok: false,
+    error: "Requests from a web page are rejected because this MCP server has no authentication. Set HOMEBOX_MCP_API_TOKEN to use it from a web page.",
+  });
+}
+
+/** Without HOMEBOX_MCP_TRUST_PROXY everybody behind a reverse proxy shares one per-IP limit. */
+function reportIgnoredProxyHeader(): RequestHandler {
+  let reported = false;
+  return (req, _res, next): void => {
+    if (!reported && req.header("x-forwarded-for")) {
+      reported = true;
+      logEvent("warn", "proxy_header_ignored", {
+        ip: clientAddress(req),
+        hint: "X-Forwarded-For is ignored, so all clients behind this proxy share one rate limit. Set HOMEBOX_MCP_TRUST_PROXY to the proxy address.",
+      });
+    }
+    next();
+  };
+}
+
+/** The endpoint is stateless, so a GET stream would stay open without ever carrying a message. */
+function requirePost(req: Request, res: Response, next: NextFunction): void {
+  if (req.method === "POST") {
+    next();
+    return;
+  }
+  res.setHeader("Allow", "POST");
+  res.status(405).json({ jsonrpc: "2.0", error: { code: -32_000, message: "Method not allowed. Send MCP messages with POST." }, id: null });
+}
+
 function normalizeRequestOrigin(raw: string | undefined): string | undefined {
   const value = raw?.trim();
   if (!value || value === "null") return undefined;
@@ -375,6 +424,9 @@ function requireMcpAuth(state: RuntimeState) {
     const config = state.config;
     const oauth = oauthConfig(config);
     const provided = tokenFromRequest(req);
+    const reportFailure = (): void => {
+      if (provided) logEvent("warn", "mcp_auth_failed", { path: req.path, ip: clientAddress(req) });
+    };
     if (config.apiToken && provided && safeEqual(provided, config.apiToken)) {
       (req as AuthenticatedRequest).mcpPrincipal = "api-token";
       next();
@@ -390,6 +442,7 @@ function requireMcpAuth(state: RuntimeState) {
         next();
         return;
       }
+      reportFailure();
       sendMcpAuthChallenge(req, res, config, provided ? "Invalid or expired OAuth access token" : "OAuth login required");
       return;
     }
@@ -399,6 +452,7 @@ function requireMcpAuth(state: RuntimeState) {
       next();
       return;
     }
+    reportFailure();
     res.status(401).json({ ok: false, error: "Missing or invalid MCP API token" });
   };
 }
@@ -407,11 +461,14 @@ function registerOAuthRoutes(app: express.Express, state: RuntimeState): void {
   if (!oauthConfig(state.config).enabled) return;
   const oauthJsonParser = express.json({ limit: "64kb" });
   const oauthFormParser = express.urlencoded({ extended: false, limit: "64kb", parameterLimit: 100 });
-  const registerRateLimit = rateLimit(20, 10 * 60_000);
-  const authorizeRateLimit = rateLimit(10, 5 * 60_000);
+  // Only these two have a limit for all clients together: it slows down password guessing and
+  // filling the client store from many addresses. Existing connections never pass through them.
+  const registerRateLimit = rateLimit(20, 10 * 60_000, { totalLimit: 200 });
+  const authorizeRateLimit = rateLimit(10, 5 * 60_000, { totalLimit: 100 });
   const tokenRateLimit = rateLimit(60, 5 * 60_000);
+  const revokeRateLimit = rateLimit(60, 5 * 60_000);
   const authorizePageRateLimit = rateLimit(30, 5 * 60_000);
-  const metadataRateLimit = rateLimit(120, 60_000, 2_048, "Too many requests; retry later");
+  const metadataRateLimit = rateLimit(120, 60_000, { message: "Too many requests; retry later" });
 
   app.get("/.well-known/oauth-protected-resource", metadataRateLimit, (req, res) => {
     res.json({
@@ -430,10 +487,12 @@ function registerOAuthRoutes(app: express.Express, state: RuntimeState): void {
       authorization_endpoint: `${issuer}/oauth/authorize`,
       token_endpoint: `${issuer}/oauth/token`,
       registration_endpoint: `${issuer}/oauth/register`,
+      revocation_endpoint: `${issuer}/oauth/revoke`,
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
+      revocation_endpoint_auth_methods_supported: ["none"],
       scopes_supported: ["homebox"],
     });
   });
@@ -480,11 +539,12 @@ function registerOAuthRoutes(app: express.Express, state: RuntimeState): void {
       if (!username || !password) throw new OAuthError("invalid_request", "username and password are required");
       if (username.length > 320 || password.length > 4_096) throw new OAuthError("invalid_request", "username or password is too long");
 
-      const login = await state.homebox.login(username, password, formValue(req.body, "stayLoggedIn") !== "false");
+      const login = await state.homebox.login(username, password, formValue(req.body, "stayLoggedIn") === "true");
+      const sessionKey = `oauth:${randomUUID()}`;
       const code = state.oauth.createAuthorizationCode({
         ...auth,
         session: {
-          sessionKey: `oauth:${randomUUID()}`,
+          sessionKey,
           token: login.token,
           username,
           expiresAt: login.expiresAt,
@@ -492,13 +552,19 @@ function registerOAuthRoutes(app: express.Express, state: RuntimeState): void {
           createdAt: new Date().toISOString(),
         },
       });
+      logEvent("info", "oauth_access_granted", {
+        ip: clientAddress(req),
+        clientId: auth.clientId,
+        redirectHost: redirectDisplayHost(auth.redirectUri),
+        session: sessionLabel(sessionKey),
+      });
       sendAuthorizeRedirect(res, auth, { code });
     } catch (error) {
       if (auth) {
+        logAuthorizeFailure(req, auth.clientId, error);
         sendAuthorizePage(res, auth, {
           clientName: state.oauth.clientDescriptor(auth.clientId)?.clientName,
-          error: "Homebox login failed. Check username and password.",
-          status: 401,
+          ...authorizeFailurePage(error),
         });
         return;
       }
@@ -555,7 +621,14 @@ function registerOAuthRoutes(app: express.Express, state: RuntimeState): void {
             ),
           );
         } catch (error) {
-          state.oauth.abortRefreshTokenRotation(rotation.handle, { revokeGrant: isDeadHomeboxSession(error) });
+          const revokeGrant = isDeadHomeboxSession(error);
+          state.oauth.abortRefreshTokenRotation(rotation.handle, { revokeGrant });
+          logEvent("warn", "oauth_refresh_failed", {
+            clientId: refresh.clientId,
+            session: sessionLabel(refresh.session.sessionKey),
+            grantRevoked: revokeGrant,
+            ...homeboxFailure(error),
+          });
           throw refreshFailureToOAuthError(error);
         } finally {
           state.oauth.releaseRotation(rotation.handle);
@@ -564,6 +637,18 @@ function registerOAuthRoutes(app: express.Express, state: RuntimeState): void {
       }
 
       throw new OAuthError("unsupported_grant_type", "grant_type must be authorization_code or refresh_token");
+    } catch (error) {
+      sendOAuthError(res, error);
+    }
+  });
+
+  app.post("/oauth/revoke", revokeRateLimit, oauthFormParser, (req, res) => {
+    try {
+      setNoStore(res);
+      const clientId = formValue(req.body, "client_id");
+      const sessionKey = state.oauth.revokeToken({ clientId, token: formValue(req.body, "token") });
+      if (sessionKey) logEvent("info", "oauth_access_revoked", { ip: clientAddress(req), clientId, session: sessionLabel(sessionKey) });
+      res.status(200).end();
     } catch (error) {
       sendOAuthError(res, error);
     }
@@ -797,12 +882,41 @@ function sendOAuthError(res: Response, error: unknown): void {
     res.status(error.status).json({ error: error.error, error_description: error.message });
     return;
   }
+  logError("oauth_error", error);
   res.status(500).json({ error: "server_error", error_description: "OAuth request failed" });
 }
 
-/** True when Homebox itself rejected the mapped session, so the grant can never be refreshed again. */
+/** Tells the user why the login did not work, without blaming the password for a Homebox outage. */
+function authorizeFailurePage(error: unknown): { error: string; status: number } {
+  if (error instanceof OAuthError) return { error: `${error.message}.`, status: error.status };
+  if (!(error instanceof HomeboxMcpError)) return { error: "The login failed because of an internal error. Contact the server operator.", status: 500 };
+  if (error.status === 400 || error.status === 401 || error.status === 422) {
+    return { error: "Homebox login failed. Check username and password.", status: 401 };
+  }
+  if (error.status === 429) return { error: "Homebox received too many login attempts. Wait a few minutes and try again.", status: 429 };
+  if (error.kind === "network") return { error: "Homebox could not be reached. Your password was not rejected. Try again later.", status: 503 };
+  return { error: "Homebox gave an unexpected answer. Your password was not rejected. Try again later.", status: 502 };
+}
+
+function logAuthorizeFailure(req: Request, clientId: string, error: unknown): void {
+  const fields = { ip: clientAddress(req), clientId };
+  if (error instanceof OAuthError) logEvent("warn", "oauth_login_failed", { ...fields, reason: error.message });
+  else if (error instanceof HomeboxMcpError) logEvent("warn", "oauth_login_failed", { ...fields, ...homeboxFailure(error) });
+  else logError("oauth_error", error, fields);
+}
+
+/** Kind and status only: the message can contain text from the Homebox answer. */
+function homeboxFailure(error: unknown): LogFields {
+  if (error instanceof OAuthError) return { reason: error.message };
+  return error instanceof HomeboxMcpError ? { reason: error.kind, homeboxStatus: error.status } : { reason: "internal" };
+}
+
+/**
+ * True when Homebox itself rejected the mapped session, so the grant can never be refreshed again.
+ * Only 401 says that. A 403 or an answer without a token usually comes from a proxy in front of Homebox.
+ */
 function isDeadHomeboxSession(error: unknown): boolean {
-  return error instanceof HomeboxMcpError && error.kind === "auth";
+  return error instanceof HomeboxMcpError && error.kind === "auth" && error.status === 401;
 }
 
 /**
@@ -811,12 +925,11 @@ function isDeadHomeboxSession(error: unknown): boolean {
  */
 function refreshFailureToOAuthError(error: unknown): OAuthError {
   if (error instanceof OAuthError) return error;
+  if (isDeadHomeboxSession(error)) return new OAuthError("invalid_grant", "Homebox session is no longer valid. Re-authorize the connection.");
   if (error instanceof HomeboxMcpError) {
-    if (error.kind === "auth") return new OAuthError("invalid_grant", "Homebox session is no longer valid. Re-authorize the connection.");
-    if (error.kind === "network" || (error.kind === "homebox" && (error.status ?? 500) >= 500)) {
-      return new OAuthError("temporarily_unavailable", "Homebox could not refresh the session right now. Retry shortly.", 503);
-    }
+    return new OAuthError("temporarily_unavailable", "Homebox could not refresh the session right now. Retry shortly.", 503);
   }
+  logError("oauth_error", error);
   return new OAuthError("server_error", "Refresh token rotation failed", 500);
 }
 
@@ -840,15 +953,31 @@ function safeEqual(left: string, right: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function rateLimit(limit: number, windowMs: number, maxKeys = 2_048, message = "Too many OAuth requests; retry later", keyOf: (req: Request) => string = (req) => rateLimitAddress(req.ip || req.socket.remoteAddress || "unknown")): RequestHandler {
-  const buckets = new Map<string, { count: number; resetAt: number }>();
-  const globalLimit = limit * 10;
-  let globalBucket = { count: 0, resetAt: Date.now() + windowMs };
+const RATE_LIMIT_MAX_KEYS = 2_048;
+
+interface RateLimitOptions {
+  message?: string;
+  /** Defaults to the client address. */
+  keyOf?: (req: Request) => string;
+  /** Limit for all clients together. It also blocks honest clients, so use it only where abuse from many addresses is worse. */
+  totalLimit?: number;
+}
+
+interface RateLimitBucket {
+  count: number;
+  resetAt: number;
+  reported?: boolean;
+}
+
+function rateLimit(limit: number, windowMs: number, options: RateLimitOptions = {}): RequestHandler {
+  const { message = "Too many OAuth requests; retry later", keyOf = clientAddress, totalLimit = Number.POSITIVE_INFINITY } = options;
+  const buckets = new Map<string, RateLimitBucket>();
+  let totalBucket: RateLimitBucket = { count: 0, resetAt: Date.now() + windowMs };
   let requestCount = 0;
   return (req, res, next): void => {
     const now = Date.now();
-    if (globalBucket.resetAt <= now) globalBucket = { count: 0, resetAt: now + windowMs };
-    if (++requestCount % 128 === 0 || buckets.size >= maxKeys) {
+    if (totalBucket.resetAt <= now) totalBucket = { count: 0, resetAt: now + windowMs };
+    if (++requestCount % 128 === 0 || buckets.size >= RATE_LIMIT_MAX_KEYS) {
       for (const [key, bucket] of buckets) {
         if (bucket.resetAt <= now) buckets.delete(key);
       }
@@ -857,27 +986,35 @@ function rateLimit(limit: number, windowMs: number, maxKeys = 2_048, message = "
     const key = keyOf(req);
     let bucket = buckets.get(key);
     if (!bucket || bucket.resetAt <= now) {
-      if (!bucket && buckets.size >= maxKeys) {
+      if (!bucket && buckets.size >= RATE_LIMIT_MAX_KEYS) {
         const oldestKey = buckets.keys().next().value as string | undefined;
         if (oldestKey) buckets.delete(oldestKey);
       }
       bucket = { count: 0, resetAt: now + windowMs };
       buckets.set(key, bucket);
     }
-    if (bucket.count >= limit || globalBucket.count >= globalLimit) {
+    const exhausted: RateLimitBucket[] = [];
+    if (bucket.count >= limit) exhausted.push(bucket);
+    if (totalBucket.count >= totalLimit) exhausted.push(totalBucket);
+    if (exhausted.length > 0) {
       setNoStore(res);
-      const exhausted: number[] = [];
-      if (bucket.count >= limit) exhausted.push(bucket.resetAt);
-      if (globalBucket.count >= globalLimit) exhausted.push(globalBucket.resetAt);
-      const resetAt = Math.max(...exhausted);
+      if (exhausted.some((entry) => !entry.reported)) {
+        for (const entry of exhausted) entry.reported = true;
+        logEvent("warn", "rate_limited", { path: req.path, ip: clientAddress(req), allClients: exhausted.includes(totalBucket) });
+      }
+      const resetAt = Math.max(...exhausted.map((entry) => entry.resetAt));
       res.setHeader("Retry-After", String(Math.max(1, Math.ceil((resetAt - now) / 1_000))));
       res.status(429).json({ error: "temporarily_unavailable", error_description: message });
       return;
     }
     bucket.count += 1;
-    globalBucket.count += 1;
+    totalBucket.count += 1;
     next();
   };
+}
+
+function clientAddress(req: Request): string {
+  return rateLimitAddress(req.ip || req.socket.remoteAddress || "unknown");
 }
 
 function rateLimitAddress(raw: string): string {

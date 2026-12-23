@@ -109,7 +109,7 @@ HTTP-only settings such as `HOMEBOX_MCP_HOST`, `HOMEBOX_MCP_PORT`, `HOMEBOX_MCP_
 - Keep the token out of shell history and committed files. Prefer the harness secret store or a
   protected environment file.
 - Never log to stdout in stdio mode. Stdout is the MCP protocol stream; write diagnostics to
-  stderr.
+  stderr. The server writes its own warnings and errors there, one JSON object per line.
 - `HOMEBOX_MCP_LOCAL_FILE_ROOT` remains confined in stdio mode: file paths must resolve beneath
   that directory, and it must not contain the OAuth data directory or TLS material. Saved
   downloads use exclusive creation and never overwrite existing files.

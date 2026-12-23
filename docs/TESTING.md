@@ -70,7 +70,12 @@ Coverage:
 - Rejection of tool-level `sessionKey` override on OAuth-authenticated MCP connections.
 - SSE session binding: message posts re-authenticate the bearer token, adopt the rotated Homebox session, and the stream is closed once the OAuth grant is revoked.
 - OAuth client/token persistence across server restarts when `HOMEBOX_MCP_DATA_DIR` is configured.
-- Atomic refresh token rotation: replay protection, rejection of concurrent rotations, rollback and retryable `503` on transient Homebox failures, grant revocation on Homebox `401`, and expiry of abandoned rotation locks.
+- Atomic refresh token rotation: replay protection, rejection of concurrent rotations, rollback and retryable `503` on every unclear Homebox answer, grant revocation only on Homebox `401`, and expiry of abandoned rotation locks.
+- OAuth login form: the stay-logged-in choice reaches Homebox, and an outage, throttling or missing input is not shown as a wrong password.
+- OAuth token revocation: either token ends the whole connection, other connections stay valid, and a refresh that is already running does not bring the connection back.
+- Web pages are rejected by a server without authentication, and the MCP endpoint answers `405` to everything except `POST`.
+- Rate limits: many addresses cannot use up the MCP limit of another client.
+- Log lines (`tests/integration/log.test.ts`): JSON on stderr, limited per event, without passwords, tokens or user names.
 - Tool calls through Streamable HTTP client.
 - Tool-contract discovery checks for strict v0.27 create/patch schemas and destructive annotations.
 - Confirmation gate: destructive tools reject calls without `confirm=true` before any Homebox request, and `homebox_api_request` gates only mutating methods.

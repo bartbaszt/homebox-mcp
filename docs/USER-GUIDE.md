@@ -17,7 +17,7 @@ For static MCP auth or local clients:
 3. Reuse returned `sessionKey` for later tool calls.
 4. Call `homebox_logout` when done.
 
-`homebox_logout_all_homebox` revokes every Homebox session token for the user, including the current one; API keys are unaffected.
+`homebox_logout_all_homebox` revokes every Homebox session token for the user, including the current one; API keys are unaffected. It also ends the OAuth connections of the user, which then have to be authorized again.
 
 Account recovery tools: `homebox_register_user`, `homebox_forgot_password` and `homebox_reset_password`. Local login must be enabled on Homebox for registration.
 

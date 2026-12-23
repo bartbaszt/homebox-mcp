@@ -15,6 +15,7 @@ import type { ResultMode, ToolProfile } from "./config.js";
 import type { HomeboxClient, JsonObject, QueryValue } from "./homebox-client.js";
 import type { ConnectionSessionRef, SessionStore } from "./session-store.js";
 import { HomeboxMcpError, toSafeError } from "./errors.js";
+import { logEvent, sessionLabel } from "./log.js";
 import { currentResultMode, requestSignal, runWithCollection, runWithRequestSignal, runWithResultMode } from "./request-context.js";
 import { cleanupDuplicatePhotos, createItem, createItemFull, ensurePrimaryPhoto, findOrCreateLocation, replacePrimaryPhoto, resolveTags, uploadPrimaryPhoto, upsertItemsBulk, type BulkUpsertInput, type BulkUpsertResult, type CreateItemFullResult, type ItemWorkflowInput } from "./workflows.js";
 
@@ -380,7 +381,9 @@ function requiresConfirmation(name: string, args: Record<string, unknown>): bool
  * cost no schema tokens. `full` is the default. Destructive tools get a `confirm`
  * gate on top of the MCP destructive annotation.
  */
-function createToolRegistrar(server: McpServer, profile: ToolProfile, resultMode: ResultMode): ToolRegistrar {
+function createToolRegistrar(server: McpServer, state: ToolState): ToolRegistrar {
+  const profile = state.toolProfile ?? "full";
+  const resultMode = state.resultMode ?? "structured";
   interface MinimalToolConfig {
     annotations?: { readOnlyHint?: boolean };
     inputSchema?: unknown;
@@ -419,19 +422,32 @@ function createToolRegistrar(server: McpServer, profile: ToolProfile, resultMode
         confirm: z.boolean().optional().describe("Must be true for deletes and mutating homebox_api_request calls."),
       },
     };
-    return register(name, guardedConfig, withRequestSignal((args, extra) => {
-      if (requiresConfirmation(name, args) && args.confirm !== true) {
+    return register(name, guardedConfig, withRequestSignal(async (args, extra) => {
+      const { confirm, ...rest } = args;
+      if (!requiresConfirmation(name, args)) return handler(rest, extra);
+      if (confirm !== true) {
         return { isError: true, content: [{ type: "text", text: `${name} requires confirm=true for this destructive operation.` }] };
       }
-      const { confirm: _confirm, ...rest } = args;
-      return handler(rest, extra);
+      let ok = false;
+      try {
+        const result = await handler(rest, extra);
+        ok = (result as { isError?: boolean } | undefined)?.isError !== true;
+        return result;
+      } finally {
+        logEvent("info", "destructive_tool", {
+          tool: name,
+          method: name === "homebox_api_request" ? String(args.method).toUpperCase() : undefined,
+          ok,
+          session: sessionLabel(state.connectionSession?.current.sessionKey ?? (args.sessionKey as string | undefined) ?? state.defaultSessionKey),
+        });
+      }
     }));
   };
   return { registerTool: registerTool as unknown as ToolRegistrar["registerTool"] };
 }
 
 export function registerHomeboxTools(httpServer: McpServer, state: ToolState): void {
-  const server = createToolRegistrar(httpServer, state.toolProfile ?? "full", state.resultMode ?? "structured");
+  const server = createToolRegistrar(httpServer, state);
   server.registerTool(
     "homebox_status",
     {
