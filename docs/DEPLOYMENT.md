@@ -129,7 +129,7 @@ docker compose logs -f homebox-mcp
 
 This uses the `build:` directive in the shipped `docker-compose.yml` to build locally.
 
-To enable workflow `filePath` photo uploads, mount a dedicated directory read-only and set the opt-in root:
+To enable workflow `filePath` photo uploads, mount a dedicated directory read-only and set the opt-in root. The server copies each photo to its temporary directory first, so keep the `/tmp` tmpfs. `saveTo` and `saveDirectory` downloads need a writable directory, so mount it without `:ro` when you use them:
 
 ```yaml
 environment:

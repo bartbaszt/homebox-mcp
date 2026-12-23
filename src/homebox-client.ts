@@ -9,13 +9,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { constants as fsConstants } from "node:fs";
-import { link, lstat, mkdir, open, readdir, realpath, rm, stat, unlink, type FileHandle } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, open, readdir, realpath, rm, stat, unlink, type FileHandle } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
 import tls from "node:tls";
 import { isIP } from "node:net";
 import type { IncomingMessage } from "node:http";
+import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { HomeboxMcpError } from "./errors.js";
@@ -112,6 +113,7 @@ export interface UploadCsvInput {
 }
 
 const API_PREFIX = "/api/v1/";
+const SNAPSHOT_DIRECTORY_PREFIX = "homebox-mcp-snapshot-";
 const BLOCKED_IPV6 = createBlockedIpv6List();
 const GLOBAL_IPV6 = createGlobalIpv6List();
 
@@ -125,7 +127,8 @@ class StreamedMultipartBody {
 
 export class HomeboxClient {
   private readonly heic: HeicConverter;
-  private tempDirectory?: Promise<string>;
+  private readonly instanceName = `instance-${process.pid}-${randomUUID()}`;
+  private readonly snapshots = new Set<string>();
 
   constructor(
     private readonly baseUrl: string,
@@ -738,15 +741,17 @@ export class HomeboxClient {
 
   async createLocalFileSnapshot(filePath: string): Promise<{ filePath: string; fileName: string; contentLength: number; cleanup: () => Promise<void> }> {
     const { resolvedPath, handle: source, size } = await this.openLocalFile(filePath);
-    const snapshotPath = join(await this.instanceTempDir(), `snapshot-${randomUUID()}`);
-    const before = await source.stat({ bigint: true });
-    if (before.size !== BigInt(size)) throw new HomeboxMcpError("validation", "Local file changed while it was being snapshotted");
     const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
+    let snapshotPath: string | undefined;
     let target: FileHandle | undefined;
-    let created = false;
     try {
-      target = await open(snapshotPath, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
-      created = true;
+      // Snapshots stay outside the local file root, so photo uploads work with a read-only mount.
+      const createdPath = join(await createSnapshotDirectory(), `snapshot-${randomUUID()}`);
+      snapshotPath = createdPath;
+      this.snapshots.add(createdPath);
+      const before = await source.stat({ bigint: true });
+      if (before.size !== BigInt(size)) throw new HomeboxMcpError("validation", "Local file changed while it was being snapshotted");
+      target = await open(createdPath, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
       let position = 0;
       while (position < size) {
         throwIfAborted();
@@ -768,73 +773,43 @@ export class HomeboxClient {
       await target.close();
       target = undefined;
 
-      let cleaned = false;
       return {
-        filePath: snapshotPath,
+        filePath: createdPath,
         fileName: basename(resolvedPath),
         contentLength: size,
-        cleanup: async () => {
-          if (cleaned) return;
-          cleaned = true;
-          await unlink(snapshotPath).catch(() => undefined);
-        },
+        cleanup: () => this.removeSnapshot(createdPath),
       };
     } catch (error) {
       await target?.close().catch(() => undefined);
-      if (created) await unlink(snapshotPath).catch(() => undefined);
+      if (snapshotPath) await this.removeSnapshot(snapshotPath);
       throw error;
     } finally {
       await source.close().catch(() => undefined);
     }
   }
 
+  private async removeSnapshot(snapshotPath: string): Promise<void> {
+    if (!this.snapshots.delete(snapshotPath)) return;
+    await rm(dirname(snapshotPath), { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
+  }
+
   async cleanupStaleTemporaryFiles(maxAgeMs = 24 * 60 * 60 * 1000): Promise<number> {
     if (!this.localFileRoot) return 0;
-    const base = join(resolve(this.localFileRoot), ".homebox-mcp-tmp");
-    let entries;
-    try {
-      entries = await readdir(base, { withFileTypes: true });
-    } catch {
-      return 0;
-    }
     const cutoff = Date.now() - maxAgeMs;
-    let removed = 0;
-
-    for (const entry of entries) {
-      if (!entry.isDirectory() || !entry.name.startsWith("instance-")) continue;
-      const candidate = join(base, entry.name);
-      try {
-        const info = await lstat(candidate);
-        if (!info.isDirectory() || info.mtimeMs >= cutoff) continue;
-        await rm(candidate, { recursive: true, force: true });
-        removed += 1;
-      } catch {
-        // A concurrent process may have removed it.
-      }
-    }
-    return removed;
+    const downloads = await removeStaleDirectories(dirname(this.downloadTempDir()), "instance-", cutoff);
+    // The system temporary directory can be shared, so only directories of this user are removed.
+    const snapshots = await removeStaleDirectories(tmpdir(), SNAPSHOT_DIRECTORY_PREFIX, cutoff, process.getuid?.());
+    return downloads + snapshots;
   }
 
   async close(): Promise<void> {
-    const pending = this.tempDirectory;
-    this.tempDirectory = undefined;
-    if (!pending) return;
-    const directory = await pending.catch(() => undefined);
-    if (directory) await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+    await Promise.all([...this.snapshots].map((snapshotPath) => this.removeSnapshot(snapshotPath)));
+    if (this.localFileRoot) await rm(this.downloadTempDir(), { recursive: true, force: true }).catch(() => undefined);
   }
 
-  private async instanceTempDir(): Promise<string> {
-    this.tempDirectory ??= (async () => {
-      const directory = join(resolve(this.localFileRoot as string), ".homebox-mcp-tmp", `instance-${process.pid}-${randomUUID()}`);
-      await mkdir(directory, { recursive: true, mode: 0o700 });
-      return directory;
-    })();
-    try {
-      return await this.tempDirectory;
-    } catch (error) {
-      this.tempDirectory = undefined;
-      throw error;
-    }
+  /** Saved downloads are published with a hard link, so their temporary files must stay under the root. */
+  private downloadTempDir(): string {
+    return join(resolve(this.localFileRoot as string), ".homebox-mcp-tmp", this.instanceName);
   }
 
   async hashLocalFile(filePath: string): Promise<string> {
@@ -897,7 +872,7 @@ export class HomeboxClient {
     if (!this.localFileRoot) {
       throw new HomeboxMcpError("validation", "filePath is disabled. Configure HOMEBOX_MCP_LOCAL_FILE_ROOT to enable local file access.");
     }
-    const root = resolve(this.localFileRoot);
+    const root = this.snapshots.has(filePath) ? dirname(filePath) : resolve(this.localFileRoot);
     const requestedPath = isAbsolute(filePath) ? filePath : resolve(root, filePath);
     const resolvedPath = await realpath(requestedPath);
     if (!pathIsWithin(root, resolvedPath)) {
@@ -1122,12 +1097,15 @@ export class HomeboxClient {
 
   private async writeChunksToTarget(target: { directory: string; fileName: string; unique: boolean }, chunks: AsyncIterable<Uint8Array>, limit: number): Promise<{ savedPath: string; contentLength: number }> {
     const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
-    const tempPath = join(await this.instanceTempDir(), `download-${randomUUID()}.part`);
+    const tempDirectory = this.downloadTempDir();
+    const tempPath = join(tempDirectory, `download-${randomUUID()}.part`);
     let handle: FileHandle;
     try {
+      // Created on every use, because another instance may have removed it as stale.
+      await mkdir(tempDirectory, { recursive: true, mode: 0o700 });
       handle = await open(tempPath, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
-    } catch {
-      throw new HomeboxMcpError("validation", "Could not create the download file");
+    } catch (error) {
+      throw new HomeboxMcpError("validation", `Could not create the download file (${errorCode(error)}). saveTo and saveDirectory need a writable HOMEBOX_MCP_LOCAL_FILE_ROOT.`);
     }
 
     let total = 0;
@@ -1673,6 +1651,42 @@ function assertMatchingImageContentType(provided: string | undefined, detected: 
   if ((aliases[normalized] ?? normalized) !== detected) {
     throw new HomeboxMcpError("validation", `Image Content-Type ${normalized} does not match detected file type ${detected}`);
   }
+}
+
+async function createSnapshotDirectory(): Promise<string> {
+  try {
+    return await mkdtemp(join(await realpath(tmpdir()), SNAPSHOT_DIRECTORY_PREFIX));
+  } catch (error) {
+    throw new HomeboxMcpError("io", `Could not create a private temporary copy of the file (${errorCode(error)}). The system temporary directory of the server must exist and be writable.`);
+  }
+}
+
+async function removeStaleDirectories(base: string, prefix: string, cutoff: number, ownerId?: number): Promise<number> {
+  let entries;
+  try {
+    entries = await readdir(base, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.startsWith(prefix)) continue;
+    const candidate = join(base, entry.name);
+    try {
+      const info = await lstat(candidate);
+      if (!info.isDirectory() || info.mtimeMs >= cutoff) continue;
+      if (ownerId !== undefined && info.uid !== ownerId) continue;
+      await rm(candidate, { recursive: true, force: true });
+      removed += 1;
+    } catch {
+      // A concurrent process may have removed it.
+    }
+  }
+  return removed;
+}
+
+function errorCode(error: unknown): string {
+  return (error as NodeJS.ErrnoException).code ?? "unknown error";
 }
 
 function pathIsWithin(root: string, candidate: string): boolean {
