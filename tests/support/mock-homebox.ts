@@ -17,11 +17,23 @@ export interface MockHomeboxServer {
   close: () => Promise<void>;
 }
 
-export async function startMockHomebox(handler: MockHomeboxHandler): Promise<MockHomeboxServer> {
+export interface MockHomeboxOptions {
+  beforeBody?: (request: IncomingMessage) => void | Promise<void>;
+}
+
+export async function startMockHomebox(handler: MockHomeboxHandler, options: MockHomeboxOptions = {}): Promise<MockHomeboxServer> {
   const requests: MockHomeboxRequest[] = [];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    const bodyText = await readBody(req);
+    let bodyText: string;
+    try {
+      await options.beforeBody?.(req);
+      bodyText = await readBody(req);
+    } catch (error) {
+      if (!res.headersSent && !res.destroyed) json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+      else res.destroy();
+      return;
+    }
     const request: MockHomeboxRequest = {
       method: req.method ?? "GET",
       path: url.pathname,

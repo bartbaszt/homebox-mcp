@@ -47,6 +47,7 @@ Coverage:
 - Tool calls through Streamable HTTP client.
 - Tool-contract discovery checks for strict v0.27 create/patch schemas and destructive annotations.
 - Confirmation gate: destructive tools reject calls without `confirm=true` before any Homebox request, and `homebox_api_request` gates only mutating methods.
+- Tool surface: every registered tool is listed once with a description, object input schema and annotations; `core`/`attachments` stay subsets of `full`; streamed attachment uploads are tested across multiple chunks, and a mid-stream file shrink fails cleanly.
 - Runtime rejection of unsupported create fields, unsupported PATCH fields and empty PATCH mutations before any Homebox request.
 - Safe filesystem/internal error mapping without absolute-path or arbitrary error-message leakage.
 - Local photo root containment, size bounds, and JPEG/PNG/WebP magic-byte validation for file/base64 sources.

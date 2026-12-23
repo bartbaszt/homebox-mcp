@@ -1,6 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
+import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -66,6 +67,26 @@ describe("attachment upload from local file", () => {
     await client.close();
   });
 
+  it("fails when the file shrinks while streaming", async () => {
+    const shrinkPath = join(localRoot, "shrink.txt");
+    await writeFile(shrinkPath, "B".repeat(8 * 1024 * 1024));
+    const { client } = await connectClient(async (req) => {
+      req.pause();
+      await truncate(shrinkPath, 0);
+      req.resume();
+    });
+
+    const result = await client.callTool({
+      name: "homebox_upload_entity_attachment",
+      arguments: { token: "Bearer test-token", entityId: "entity-1", filePath: "shrink.txt" },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toMatch(/Local file changed while it was being uploaded|Homebox API request failed/);
+
+    await client.close();
+  });
+
   it("rejects filePath outside HOMEBOX_MCP_LOCAL_FILE_ROOT", async () => {
     const outside = join(localRoot, "..", `homebox-outside-${process.pid}.txt`);
     await writeFile(outside, FILE_CONTENT);
@@ -103,14 +124,14 @@ describe("attachment upload from local file", () => {
   });
 });
 
-async function connectClient(): Promise<{ client: Client }> {
+async function connectClient(beforeBody?: (req: IncomingMessage) => void | Promise<void>): Promise<{ client: Client }> {
   mock = await startMockHomebox((req, res) => {
     if (req.method === "POST" && req.path === "/api/v1/entities/entity-1/attachments") {
       json(res, 201, { id: "att-new", title: "note.txt", type: "attachment" });
       return;
     }
     json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });
-  });
+  }, { beforeBody });
   started = await startServer(testConfig(mock.url, "mcp-secret", localRoot));
 
   const client = new Client({ name: "homebox-attachment-upload-test", version: "0.1.0" });
@@ -130,7 +151,7 @@ function testConfig(homeboxBaseUrl: string, apiToken: string, localFileRoot: str
     apiToken,
     localFileRoot,
     timeoutMs: 5_000,
-    maxUploadBytes: 1024 * 1024,
+    maxUploadBytes: 16 * 1024 * 1024,
     maxDownloadBytes: 1024 * 1024,
   };
 }

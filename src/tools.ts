@@ -288,7 +288,7 @@ const bulkUpsertOutput = {
   errors: z.array(z.unknown()),
 };
 
-const AUTH_TOOL_PATTERN = /^homebox_(login|logout|refresh_session|register_token)/;
+const AUTH_TOOL_PATTERN = /^homebox_(login|logout|refresh_session|register_token)$/;
 const CORE_WRITE_TOOLS = new Set([
   "homebox_create_item",
   "homebox_update_item",
@@ -302,7 +302,6 @@ const CORE_WRITE_TOOLS = new Set([
   "homebox_create_location",
   "homebox_upload_attachment",
   "homebox_upload_entity_attachment",
-  "homebox_ensure_primary_photo",
 ]);
 const CONFIRM_REQUIRED_TOOLS = new Set([
   "homebox_delete_item",

@@ -26,6 +26,8 @@ contain breaking changes to configuration or tool contracts.
   small tool budgets.
 - `HOMEBOX_MCP_READ_ONLY=true` blocks all Homebox writes at the client layer while keeping
   reads, tool discovery, login and logout available. `/health` reports the mode.
+- Tool-surface tests covering every registered tool and every `core`/`attachments` profile
+  member, plus a streamed-upload failure test for a file that shrinks mid-transfer.
 - Destructive tools require `confirm=true` before they run. This covers deletes, duplicate-photo
   cleanup, inventory wipe, time-field zeroing, member removal, and mutating
   `homebox_api_request` calls.
