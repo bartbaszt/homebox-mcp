@@ -203,6 +203,10 @@ export function normalizeHomeboxUrl(raw: string): string {
   try {
     const parsed = new URL(url);
     if (parsed.username || parsed.password) throw new Error("URL credentials are not allowed");
+    parsed.search = "";
+    parsed.hash = "";
+    // The client adds /api/v1 itself, so a pasted API address must not add it twice.
+    parsed.pathname = parsed.pathname.replace(/(?:\/api(?:\/v1)?|\/)+$/, "");
     return parsed.toString().replace(/\/+$/, "");
   } catch (error) {
     throw new HomeboxMcpError("config", `Invalid Homebox URL: ${(error as Error).message}`);

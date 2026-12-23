@@ -139,6 +139,23 @@ describe.skipIf(!e2eDisposableEnabled)("item workflows on a disposable Homebox",
     expect(await itemNames(collectionId)).toEqual(["Soldering iron", "USB cable", "USB cable"]);
   });
 
+  it("creates a tag and a nested location once for all entries of an import", async () => {
+    const collectionId = (await call("homebox_create_group", { body: { name: "Shared" } })).id;
+    const result = await call("homebox_import_items_bulk", {
+      collectionId,
+      createMissingTags: true,
+      items: ["Drill", "Saw", "Hammer"].map((name) => ({ name, labels: ["shared-tag"], locationName: "Barn/Bench" })),
+    });
+
+    expect(result.errors).toEqual([]);
+    expect(await locationsNamed("Barn", collectionId)).toHaveLength(1);
+    expect(await locationsNamed("Bench", collectionId)).toHaveLength(1);
+    expect((await call("homebox_list_tags", { collectionId })).data.filter((tag) => tag.name === "shared-tag")).toHaveLength(1);
+    for (const { itemId } of result.created) {
+      expect(await call("homebox_get_item", { collectionId, itemId })).toMatchObject({ parent: { name: "Bench" }, tags: [{ name: "shared-tag" }] });
+    }
+  });
+
   it("reports the created item when Homebox rejects its details", async () => {
     const created = await call("homebox_create_item_full", { collectionId: cabin, name: "Broken date", purchaseTime: "not-a-date" });
 

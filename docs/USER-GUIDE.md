@@ -246,7 +246,7 @@ Destructive tools require `confirm=true` in the tool call. This covers explicit 
 
 `HOMEBOX_MCP_RESULT_MODE=compatible` also renders structured tool data as JSON text. Use it only for clients that ignore `structuredContent`; the default `structured` mode avoids duplicating large payloads in the model context.
 
-`homebox_upload_attachment` uploads base64 or streams a confined `filePath` as regular item attachments. If `primary=true` and `contentType` is `image/jpeg` or `image/png`, Homebox sets it as the primary item photo and may generate its own thumbnail.
+`homebox_upload_attachment` uploads base64 or streams a confined `filePath` as regular item attachments. `base64` holds only the encoded content, without a `data:` prefix; invalid data is rejected before anything is uploaded. If `primary=true` and `contentType` is `image/jpeg` or `image/png`, Homebox sets it as the primary item photo and may generate its own thumbnail.
 
 Upload files one at a time. Homebox v0.27.1 can report success for parallel uploads although it did not store every file. The attachment and photo tools detect this and return an error that names the file; that file is not saved, so repeat the upload.
 

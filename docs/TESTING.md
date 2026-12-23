@@ -41,7 +41,9 @@ npm test
 
 Coverage:
 
-- URL normalization.
+- URL normalization, and requests to a Homebox that a reverse proxy serves under a path.
+- Base64 uploads (attachments, CSV and ZIP import): invalid data is rejected before any write, and all common spellings store the same bytes.
+- Bulk calls read the tag and location lists once and reuse the tags and locations they create.
 - Login and session registration.
 - Token refresh with no double `Bearer` prefix.
 - Homebox-side logout via `POST /users/logout`.

@@ -187,6 +187,49 @@ describe("attachment upload from local file", () => {
   });
 });
 
+describe("base64 uploads", () => {
+  const uploads = [
+    ["homebox_upload_entity_attachment", { entityId: "entity-1" }],
+    ["homebox_upload_attachment", { itemId: "entity-1" }],
+    ["homebox_import_entities", {}],
+    ["homebox_import_group_zip", {}],
+  ] as const;
+  const invalid = [`data:text/plain;base64,${Buffer.from(FILE_CONTENT).toString("base64")}`, "not base64!", "aGVsb"];
+
+  it.each(uploads)("%s sends nothing when the data is not base64", async (name, target) => {
+    const { client } = await connectClient();
+
+    for (const base64 of invalid) {
+      const result = await client.callTool({ name, arguments: { token: "Bearer test-token", ...target, fileName: "note.txt", base64 } });
+      expect(result.isError, base64).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("base64 is not valid base64 data");
+    }
+    expect(mock?.requests.some((request) => request.method === "POST")).not.toBe(true);
+
+    await client.close();
+  });
+
+  // "a?b>c" needs both characters that differ between the two alphabets, and padding.
+  it.each([
+    ["standard", "YT9iPmM/fn4+Pz4="],
+    ["unpadded", "YT9iPmM/fn4+Pz4"],
+    ["URL-safe", "YT9iPmM_fn4-Pz4"],
+    ["line-wrapped", "YT9iPmM/\r\nfn4+Pz4=\n"],
+  ])("stores the same content for %s base64", async (_form, base64) => {
+    const { client } = await connectClient();
+
+    const result = await client.callTool({
+      name: "homebox_upload_entity_attachment",
+      arguments: { token: "Bearer test-token", entityId: "entity-1", fileName: "note.txt", base64 },
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(mock?.requests.find((request) => request.method === "POST")?.bodyText).toContain("\r\n\r\na?b>c?~~>?>\r\n");
+
+    await client.close();
+  });
+});
+
 async function connectClient(beforeBody?: (req: IncomingMessage) => void | Promise<void>): Promise<{ client: Client }> {
   mock = await startMockHomebox((req, res) => {
     if (req.method === "GET" && req.path === "/api/v1/entities/entity-1") return json(res, 200, { id: "entity-1", attachments: [] });
