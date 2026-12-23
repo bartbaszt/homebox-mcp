@@ -148,6 +148,24 @@ describe("Homebox workflows", () => {
     expect(result.created).toEqual([]);
   });
 
+  it("reports a created item when its photo upload fails", async () => {
+    mock = await startMockHomebox((req, res) => {
+      if (req.method === "GET" && req.path === "/api/v1/entities") return json(res, 200, { items: [] });
+      if (req.method === "POST" && req.path === "/api/v1/entities") return json(res, 201, { id: "item-new", name: "Photo fail" });
+      if (req.method === "GET" && req.path === "/api/v1/entities/item-new") return json(res, 200, { id: "item-new", name: "Photo fail" });
+      if (req.method === "PUT" && req.path === "/api/v1/entities/item-new") return json(res, 200, req.body);
+      json(res, 404, { error: `${req.method} ${req.path}` });
+    });
+
+    const client = new HomeboxClient(mock.url, 5_000, 1024, 1024);
+    const result = await upsertItemsBulk(client, "token", { items: [{ name: "Photo fail", photoUrl: "http://127.0.0.1:1/photo.png" }] });
+
+    expect(result.created).toHaveLength(1);
+    expect(result.created[0]).toMatchObject({ itemId: "item-new", photoStatus: "failed" });
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toMatchObject({ stage: "photo", itemId: "item-new" });
+  });
+
   it("replaces primary photo without local file paths", async () => {
     const base64 = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString("base64");
     mock = await startMockHomebox((req, res) => {
@@ -183,6 +201,11 @@ describe("Homebox workflows", () => {
     ];
     mock = await startMockHomebox((req, res) => {
       if (req.method === "GET" && req.path === "/api/v1/entities/entity-1") return json(res, 200, { id: "entity-1", attachments });
+      if (req.method === "GET" && (req.path === "/api/v1/entities/entity-1/attachments/att-keep" || req.path === "/api/v1/entities/entity-1/attachments/att-primary")) {
+        res.writeHead(200, { "content-type": "image/jpeg" });
+        res.end("same photo");
+        return;
+      }
       if (req.method === "DELETE" && req.path === "/api/v1/entities/entity-1/attachments/att-primary") {
         attachments = attachments.filter((attachment) => attachment.id !== "att-primary");
         res.statusCode = 204;
@@ -198,6 +221,33 @@ describe("Homebox workflows", () => {
     expect(result.deletedAttachmentIds).toEqual(["att-primary"]);
     expect(attachments).toEqual([{ id: "att-keep", title: "photo.jpg", mimeType: "image/jpeg", primary: false }]);
     expect(result.keptPrimaryAttachmentId).toBeUndefined();
+  });
+
+  it("keeps same-named photos with different content", async () => {
+    const attachments = [
+      { id: "att-one", title: "photo.jpg", mimeType: "image/jpeg", primary: false },
+      { id: "att-two", title: "photo.jpg", mimeType: "image/jpeg", primary: true },
+    ];
+    mock = await startMockHomebox((req, res) => {
+      if (req.method === "GET" && req.path === "/api/v1/entities/entity-1") return json(res, 200, { id: "entity-1", attachments });
+      if (req.method === "GET" && req.path === "/api/v1/entities/entity-1/attachments/att-one") {
+        res.writeHead(200, { "content-type": "image/jpeg" });
+        res.end("first photo");
+        return;
+      }
+      if (req.method === "GET" && req.path === "/api/v1/entities/entity-1/attachments/att-two") {
+        res.writeHead(200, { "content-type": "image/jpeg" });
+        res.end("second photo");
+        return;
+      }
+      json(res, 404, { error: `${req.method} ${req.path}` });
+    });
+
+    const client = new HomeboxClient(mock.url, 5_000, 1024, 1024);
+    const result = await cleanupDuplicatePhotos(client, "token", { itemId: "entity-1" });
+
+    expect(result.deletedAttachmentIds).toEqual([]);
+    expect(result.duplicateGroups).toBe(0);
   });
 
   it("matches only a root location when resolving a root path segment", async () => {

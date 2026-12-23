@@ -1,0 +1,52 @@
+# Semgrep Community Edition SAST. CodeQL default setup covers JS/TS;
+# Semgrep adds registry rules for TypeScript, Node and Express patterns.
+#
+# Results: Security > Code scanning.
+
+name: Semgrep
+
+on:
+  pull_request:
+    branches: [ "master" ]
+  push:
+    branches: [ "master" ]
+  schedule:
+    - cron: '10 12 * * 4'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Run Semgrep
+        run: |
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -v "$PWD:/src" \
+            -w /src \
+            semgrep/semgrep:1.190.0 \
+            semgrep scan \
+              --config auto \
+              --metrics off \
+              --severity ERROR \
+              --sarif \
+              --output semgrep.sarif \
+              --error
+
+      - name: Upload SARIF
+        if: always() && hashFiles('semgrep.sarif') != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep

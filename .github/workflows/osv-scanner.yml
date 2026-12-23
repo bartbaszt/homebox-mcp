@@ -1,0 +1,50 @@
+# This workflow uses actions that are not certified by GitHub.
+# They are provided by a third-party and are governed by
+# separate terms of service, privacy policy, and support
+# documentation.
+
+# Periodic OSV-Scanner scan of the dependency tree, plus a PR check that
+# fails only when a pull request introduces new vulnerabilities.
+#
+# Results: Security > Code scanning.
+
+name: OSV-Scanner
+
+on:
+  pull_request:
+    branches: [ "master" ]
+  schedule:
+    - cron: '20 11 * * 4'
+  push:
+    branches: [ "master" ]
+
+jobs:
+  scan-scheduled:
+    if: ${{ github.event_name == 'push' || github.event_name == 'schedule' }}
+    permissions:
+      # Required by the SARIF upload in the reusable workflow.
+      actions: read
+      contents: read
+      security-events: write
+    uses: "google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@b7e784d42d6abb3382061ad6219ec31318d506ec" # v2.8.1
+    with:
+      scan-args: |-
+        -r
+        --skip-git
+        ./
+
+  scan-pr:
+    if: ${{ github.event_name == 'pull_request' }}
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: "google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@b7e784d42d6abb3382061ad6219ec31318d506ec" # v2.8.1
+    with:
+      # Fork PRs get a read-only GITHUB_TOKEN and cannot upload SARIF, so
+      # only upload for pull requests from this repository.
+      upload-sarif: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+      scan-args: |-
+        -r
+        --skip-git
+        ./

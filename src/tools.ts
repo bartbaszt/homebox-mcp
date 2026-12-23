@@ -11,16 +11,26 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import type { ResultMode, ToolProfile } from "./config.js";
 import type { HomeboxClient, JsonObject, QueryValue } from "./homebox-client.js";
 import type { ConnectionSessionRef, SessionStore } from "./session-store.js";
 import { HomeboxMcpError, toSafeError } from "./errors.js";
+import { currentResultMode, requestSignal, runWithRequestSignal, runWithResultMode } from "./request-context.js";
 import { cleanupDuplicatePhotos, createItemFull, ensurePrimaryPhoto, findOrCreateLocation, replacePrimaryPhoto, resolveTags, uploadPrimaryPhoto, upsertItemsBulk, type BulkUpsertInput, type ItemWorkflowInput } from "./workflows.js";
 
 export interface ToolState {
   homebox: HomeboxClient;
   sessions: SessionStore;
   connectionSession?: ConnectionSessionRef;
+  /** Default stdio session registered from HOMEBOX_TOKEN. */
+  defaultSessionKey?: string;
+  /** Tool surface to expose. Defaults to full. */
+  toolProfile?: ToolProfile;
+  /** Result rendering mode. Defaults to structured. */
+  resultMode?: ResultMode;
 }
+
+type ToolRegistrar = Pick<McpServer, "registerTool">;
 
 const authInput = {
   sessionKey: z.string().min(1).optional().describe("Optional session key returned by homebox_login or homebox_register_token. Rejected when MCP OAuth is connected."),
@@ -38,6 +48,13 @@ const queryValue = z.union([z.string(), z.number(), z.boolean(), z.null(), z.arr
 const base64FileInput = {
   fileName: z.string().min(1),
   base64: z.string().min(1).describe("Base64 file content."),
+  contentType: z.string().min(1).optional(),
+};
+
+const attachmentUploadInput = {
+  fileName: z.string().min(1).optional().describe("File name. Required with base64; defaults to the filePath basename."),
+  base64: z.string().min(1).optional().describe("Base64 file content. Provide exactly one of base64 or filePath."),
+  filePath: z.string().min(1).optional().describe("Local file path beneath HOMEBOX_MCP_LOCAL_FILE_ROOT. Streamed to Homebox without loading the whole file into memory. Provide exactly one of base64 or filePath."),
   contentType: z.string().min(1).optional(),
 };
 
@@ -158,12 +175,20 @@ const logoutOutput = { removed: z.boolean() };
 const downloadedFileOutput = {
   contentType: z.string().optional(),
   contentLength: z.number().int().nonnegative(),
-  base64: z.string(),
+  base64: z.string().optional().describe("Base64 content when the file was not saved to disk."),
   text: z.string().optional(),
+  savedPath: z.string().optional().describe("Absolute path when the file was saved to disk."),
+  relativePath: z.string().optional().describe("Path relative to HOMEBOX_MCP_LOCAL_FILE_ROOT when saved."),
+  fileName: z.string().optional(),
 };
 const downloadedAttachmentOutput = { ...downloadedFileOutput, itemId: z.string(), attachmentId: z.string() };
 const downloadedEntityAttachmentOutput = { ...downloadedFileOutput, entityId: z.string(), attachmentId: z.string() };
 const downloadedGroupExportOutput = { ...downloadedFileOutput, exportId: z.string() };
+const saveDownloadInput = {
+  saveTo: z.string().min(1).optional().describe("Save inside HOMEBOX_MCP_LOCAL_FILE_ROOT at this relative or absolute file path. Fails if the file exists."),
+  saveDirectory: z.string().min(1).optional().describe("Save into this directory inside HOMEBOX_MCP_LOCAL_FILE_ROOT with a unique file name."),
+  fileName: z.string().min(1).optional().describe("Preferred file name for saveDirectory; extension is inferred from contentType when missing."),
+};
 const workflowFieldValue = z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(z.union([z.string(), z.number(), z.boolean()]))]);
 const itemWorkflowInput = {
   name: z.string().min(1),
@@ -268,7 +293,114 @@ const bulkUpsertOutput = {
   errors: z.array(z.unknown()),
 };
 
-export function registerHomeboxTools(server: McpServer, state: ToolState): void {
+const AUTH_TOOL_PATTERN = /^homebox_(login|logout|refresh_session|register_token)$/;
+const CORE_WRITE_TOOLS = new Set([
+  "homebox_create_item",
+  "homebox_update_item",
+  "homebox_create_item_full",
+  "homebox_upsert_items_bulk",
+  "homebox_import_items_bulk",
+  "homebox_resolve_tags",
+  "homebox_resolve_location",
+  "homebox_find_or_create_location",
+  "homebox_create_tag",
+  "homebox_create_location",
+  "homebox_upload_attachment",
+  "homebox_upload_entity_attachment",
+]);
+const CONFIRM_REQUIRED_TOOLS = new Set([
+  "homebox_delete_item",
+  "homebox_delete_maintenance_entry",
+  "homebox_delete_notifier",
+  "homebox_delete_entity",
+  "homebox_delete_entity_attachment",
+  "homebox_delete_entity_type",
+  "homebox_delete_entity_template",
+  "homebox_delete_attachment",
+  "homebox_cleanup_duplicate_photos",
+  "homebox_delete_location",
+  "homebox_delete_tag",
+  "homebox_delete_group",
+  "homebox_delete_group_invitation",
+  "homebox_delete_group_export",
+  "homebox_delete_user_self",
+  "homebox_delete_api_key",
+  "homebox_action_wipe_inventory",
+  "homebox_action_zero_item_time_fields",
+  "homebox_remove_group_member",
+]);
+const MUTATING_API_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+function needsConfirmationSchema(name: string): boolean {
+  return CONFIRM_REQUIRED_TOOLS.has(name) || name === "homebox_api_request" || name === "homebox_ensure_primary_photo" || name === "homebox_replace_primary_photo";
+}
+
+function requiresConfirmation(name: string, args: Record<string, unknown>): boolean {
+  if (CONFIRM_REQUIRED_TOOLS.has(name)) return true;
+  if (name === "homebox_ensure_primary_photo") return args.cleanupDuplicates === true;
+  if (name === "homebox_replace_primary_photo") return args.deletePreviousPrimary !== false;
+  if (name !== "homebox_api_request") return false;
+  const method = typeof args.method === "string" ? args.method.toUpperCase() : "GET";
+  return MUTATING_API_METHODS.has(method);
+}
+
+/**
+ * Harnesses differ in how many tools they can present to a model. Profiles filter
+ * registration before the MCP server advertises its capabilities, so hidden tools
+ * cost no schema tokens. `full` is the default. Destructive tools get a `confirm`
+ * gate on top of the MCP destructive annotation.
+ */
+function createToolRegistrar(server: McpServer, profile: ToolProfile, resultMode: ResultMode): ToolRegistrar {
+  interface MinimalToolConfig {
+    annotations?: { readOnlyHint?: boolean };
+    inputSchema?: unknown;
+  }
+  type MinimalToolHandler = (args: Record<string, unknown>, extra: unknown) => unknown;
+  const register = server.registerTool.bind(server) as unknown as (
+    name: string,
+    config: MinimalToolConfig,
+    handler: MinimalToolHandler,
+  ) => unknown;
+  const withRequestSignal = (handler: MinimalToolHandler): MinimalToolHandler => (args, extra) => {
+    const connectionSignal = requestSignal();
+    const handlerSignal = (extra as { signal?: AbortSignal } | undefined)?.signal;
+    const signal = connectionSignal && handlerSignal ? AbortSignal.any([connectionSignal, handlerSignal]) : handlerSignal ?? connectionSignal;
+    return runWithResultMode(resultMode, () => runWithRequestSignal(signal, () => handler(args, extra)));
+  };
+  const registerTool = (name: string, config: MinimalToolConfig, handler: MinimalToolHandler): unknown => {
+    const readOnly = config.annotations?.readOnlyHint === true;
+    const allowed =
+      profile === "full"
+        ? true
+        : profile === "core"
+          ? readOnly || AUTH_TOOL_PATTERN.test(name) || CORE_WRITE_TOOLS.has(name)
+          : AUTH_TOOL_PATTERN.test(name) || /attachment|photo/.test(name);
+    if (!allowed) return undefined;
+    if (!needsConfirmationSchema(name)) return register(name, config, withRequestSignal(handler));
+    const existingSchema =
+      config.inputSchema && typeof config.inputSchema === "object"
+        ? (config.inputSchema as Record<string, unknown>)
+        : {};
+    const guardedConfig: MinimalToolConfig = {
+      ...config,
+      inputSchema: {
+        ...existingSchema,
+        confirm: z.boolean().optional().describe("Must be true for deletes and mutating homebox_api_request calls."),
+      },
+    };
+    return register(name, guardedConfig, withRequestSignal((args, extra) => {
+      if (requiresConfirmation(name, args) && args.confirm !== true) {
+        return { isError: true, content: [{ type: "text", text: `${name} requires confirm=true for this destructive operation.` }] };
+      }
+      const { confirm: _confirm, ...rest } = args;
+      return handler(rest, extra);
+    }));
+  };
+  return { registerTool: registerTool as unknown as ToolRegistrar["registerTool"] };
+}
+
+export function registerHomeboxTools(httpServer: McpServer, state: ToolState): void {
+  const server = createToolRegistrar(httpServer, state.toolProfile ?? "full", state.resultMode ?? "structured");
   server.registerTool(
     "homebox_status",
     {
@@ -501,7 +633,7 @@ export function registerHomeboxTools(server: McpServer, state: ToolState): void 
   registerGenericRequestTool(server, state);
 }
 
-function registerMaintenanceTools(server: McpServer, state: ToolState): void {
+function registerMaintenanceTools(server: ToolRegistrar, state: ToolState): void {
   const maintenanceId = z.string().min(1).describe("Homebox maintenance entry ID.");
 
   server.registerTool(
@@ -539,7 +671,7 @@ function registerMaintenanceTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerNotifierTools(server: McpServer, state: ToolState): void {
+function registerNotifierTools(server: ToolRegistrar, state: ToolState): void {
   const notifierId = z.string().min(1).describe("Homebox notifier ID.");
 
   server.registerTool(
@@ -599,7 +731,7 @@ function registerNotifierTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerEntityTools(server: McpServer, state: ToolState): void {
+function registerEntityTools(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_list_entities",
     {
@@ -784,7 +916,7 @@ function registerEntityTools(server: McpServer, state: ToolState): void {
   registerEntityTemplateTools(server, state);
 }
 
-function registerEntityAttachmentTools(server: McpServer, state: ToolState): void {
+function registerEntityAttachmentTools(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_list_entity_attachments",
     {
@@ -801,22 +933,25 @@ function registerEntityAttachmentTools(server: McpServer, state: ToolState): voi
     "homebox_upload_entity_attachment",
     {
       title: "Upload Entity Attachment",
-      description: "Upload file attachment via POST /api/v1/entities/{id}/attachments using multipart field file.",
-      inputSchema: { ...authInput, entityId, ...base64FileInput, type: z.string().min(1).optional(), primary: z.boolean().optional() },
+      description: "Upload file attachment via POST /api/v1/entities/{id}/attachments using multipart field file. Pass base64 with fileName, or filePath confined to HOMEBOX_MCP_LOCAL_FILE_ROOT; filePath is streamed from disk and keeps file content out of the model context.",
+      inputSchema: { ...authInput, entityId, ...attachmentUploadInput, type: z.string().min(1).optional(), primary: z.boolean().optional() },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) =>
       toolResult(
-        () =>
-          state.homebox.uploadEntityAttachment({
+        async () => {
+          const file = attachmentUploadPayload(args);
+          return state.homebox.uploadEntityAttachment({
             token: tokenFrom(args, state),
             entityId: args.entityId,
-            fileName: args.fileName,
-            base64: args.base64,
+            fileName: file.fileName,
+            base64: file.base64,
+            filePath: file.filePath,
             contentType: args.contentType,
             type: args.type,
             primary: args.primary,
-          }),
+          });
+        },
         "Entity attachment uploaded",
       ),
   );
@@ -836,12 +971,21 @@ function registerEntityAttachmentTools(server: McpServer, state: ToolState): voi
     "homebox_download_entity_attachment",
     {
       title: "Download Entity Attachment",
-      description: "Download entity attachment via GET /api/v1/entities/{id}/attachments/{attachmentId}; returns base64 within configured size limit. For image content types, returns image content viewable by multimodal models.",
-      inputSchema: { ...authInput, entityId, attachmentId },
+      description: "Download entity attachment via GET /api/v1/entities/{id}/attachments/{attachmentId}; returns base64 within configured size limit. For image content types, returns image content viewable by multimodal models. Set saveTo or saveDirectory to write the file beneath HOMEBOX_MCP_LOCAL_FILE_ROOT instead and keep base64 out of the model context.",
+      inputSchema: { ...authInput, entityId, attachmentId, ...saveDownloadInput },
       outputSchema: downloadedEntityAttachmentOutput,
-      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: false, idempotentHint: true, openWorldHint: true },
     },
-    (args) => toolResult(() => state.homebox.downloadEntityAttachment(tokenFrom(args, state), args.entityId, args.attachmentId), "Entity attachment downloaded"),
+    (args) =>
+      toolResult(
+        () => downloadWithOptionalSave(
+          state,
+          () => state.homebox.downloadEntityAttachment(tokenFrom(args, state), args.entityId, args.attachmentId),
+          args,
+          () => state.homebox.downloadEntityAttachmentToFile(tokenFrom(args, state), args.entityId, args.attachmentId, args),
+        ),
+        "Entity attachment downloaded",
+      ),
   );
 
   server.registerTool(
@@ -867,7 +1011,7 @@ function registerEntityAttachmentTools(server: McpServer, state: ToolState): voi
   );
 }
 
-function registerEntityMaintenanceTools(server: McpServer, state: ToolState): void {
+function registerEntityMaintenanceTools(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_list_entity_maintenance",
     {
@@ -892,7 +1036,7 @@ function registerEntityMaintenanceTools(server: McpServer, state: ToolState): vo
   );
 }
 
-function registerEntityTypeTools(server: McpServer, state: ToolState): void {
+function registerEntityTypeTools(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_list_entity_types",
     {
@@ -939,7 +1083,7 @@ function registerEntityTypeTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerEntityTemplateTools(server: McpServer, state: ToolState): void {
+function registerEntityTemplateTools(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_list_entity_templates",
     {
@@ -1008,7 +1152,7 @@ function registerEntityTemplateTools(server: McpServer, state: ToolState): void 
   );
 }
 
-function registerAttachmentTools(server: McpServer, state: ToolState): void {
+function registerAttachmentTools(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_list_attachments",
     {
@@ -1025,40 +1169,50 @@ function registerAttachmentTools(server: McpServer, state: ToolState): void {
     "homebox_download_attachment",
     {
       title: "Download Attachment",
-      description: "Download an attachment and return base64 content within configured size limit. For image attachments, returns image content viewable by multimodal models.",
-      inputSchema: { ...authInput, itemId, attachmentId },
+      description: "Download an attachment and return base64 content within configured size limit. For image attachments, returns image content viewable by multimodal models. Set saveTo or saveDirectory to write the file beneath HOMEBOX_MCP_LOCAL_FILE_ROOT instead and keep base64 out of the model context.",
+      inputSchema: { ...authInput, itemId, attachmentId, ...saveDownloadInput },
       outputSchema: downloadedAttachmentOutput,
-      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: false, idempotentHint: true, openWorldHint: true },
     },
-    (args) => toolResult(() => state.homebox.downloadAttachment(tokenFrom(args, state), args.itemId, args.attachmentId), "Attachment downloaded"),
+    (args) =>
+      toolResult(
+        () => downloadWithOptionalSave(
+          state,
+          () => state.homebox.downloadAttachment(tokenFrom(args, state), args.itemId, args.attachmentId),
+          args,
+          () => state.homebox.downloadAttachmentToFile(tokenFrom(args, state), args.itemId, args.attachmentId, args),
+        ),
+        "Attachment downloaded",
+      ),
   );
 
   server.registerTool(
     "homebox_upload_attachment",
     {
       title: "Upload Attachment",
-      description: "Upload a base64 file as a Homebox item attachment. If primary=true and contentType is image/jpeg or image/png, Homebox sets it as the primary item photo and may generate its own thumbnail. Do not upload externally generated thumbnails as primary photos unless the user explicitly wants the small image. For user local files, direct file paths are not supported by this tool; pass base64 or use workflow photo tools with public imageUrl/photoUrl.",
+      description: "Upload a file as a Homebox item attachment. Pass base64 with fileName, or filePath confined to HOMEBOX_MCP_LOCAL_FILE_ROOT; filePath is streamed from disk and keeps file content out of the model context. If primary=true and contentType is image/jpeg or image/png, Homebox sets it as the primary item photo and may generate its own thumbnail. Do not upload externally generated thumbnails as primary photos unless the user explicitly wants the small image.",
       inputSchema: {
         ...authInput,
         itemId,
-        fileName: z.string().min(1),
-        base64: z.string().min(1).describe("Base64 file content."),
-        contentType: z.string().min(1).optional().describe("MIME type. Use image/jpeg or image/png with primary=true for a primary item photo."),
+        ...attachmentUploadInput,
         primary: z.boolean().optional().describe("Set uploaded attachment as primary item photo when supported by Homebox."),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) =>
       toolResult(
-        () =>
-          state.homebox.uploadAttachment({
+        async () => {
+          const file = attachmentUploadPayload(args);
+          return state.homebox.uploadAttachment({
             token: tokenFrom(args, state),
             itemId: args.itemId,
-            fileName: args.fileName,
-            base64: args.base64,
+            fileName: file.fileName,
+            base64: file.base64,
+            filePath: file.filePath,
             contentType: args.contentType,
             primary: args.primary,
-          }),
+          });
+        },
         "Attachment uploaded",
       ),
   );
@@ -1086,7 +1240,7 @@ function registerAttachmentTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerWorkflowTools(server: McpServer, state: ToolState): void {
+function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
   const imageUrl = z.string().url().optional().describe("Direct image file URL only. Must return image/jpeg, image/png or image/webp. Do NOT pass product page URLs (Amazon /dp/..., AliExpress /item/...) — store those in sourceUrls/notes instead. This URL field does not accept local paths; use opt-in filePath when HOMEBOX_MCP_LOCAL_FILE_ROOT is configured.");
 
   server.registerTool(
@@ -1216,7 +1370,7 @@ function registerWorkflowTools(server: McpServer, state: ToolState): void {
     "homebox_ensure_primary_photo",
     {
       title: "Ensure Primary Photo",
-      description: "Idempotent primary photo setter. Fetches existing attachments first and reuses a photo matching by title (fileName) or content hash; otherwise uploads one from imageUrl, opt-in local filePath, or base64. filePath is disabled unless HOMEBOX_MCP_LOCAL_FILE_ROOT is configured and is confined beneath that root. WARNING: cleanupDuplicates=true deletes other duplicate photo attachments after setting primary, so this tool is marked destructive. imageUrl/photoUrl must be a direct image file URL (image/jpeg, image/png or image/webp), not a product page.",
+      description: "Idempotent primary photo setter. Fetches existing attachments first and reuses a photo by dedupeMode: name-and-hash (default) narrows by title then confirms SHA-256, name trusts the title, hash checks every photo, none always uploads. Otherwise uploads one from imageUrl, opt-in local filePath, or base64. filePath is disabled unless HOMEBOX_MCP_LOCAL_FILE_ROOT is configured and is confined beneath that root. WARNING: cleanupDuplicates=true deletes other duplicate photo attachments after setting primary, so this tool is marked destructive. imageUrl/photoUrl must be a direct image file URL (image/jpeg, image/png or image/webp), not a product page.",
       inputSchema: {
         ...authInput,
         itemId,
@@ -1226,7 +1380,8 @@ function registerWorkflowTools(server: McpServer, state: ToolState): void {
         base64: z.string().min(1).optional().describe("Direct base64 fallback. Do not pass local file paths."),
         filePath: z.string().min(1).optional().describe("Opt-in server-local image path. Disabled unless HOMEBOX_MCP_LOCAL_FILE_ROOT is configured; resolved path must remain beneath that root."),
         contentType: z.string().min(1).optional(),
-        dedupe: z.boolean().optional().default(true).describe("When true (default), reuse existing attachment by title or content hash instead of uploading again."),
+        dedupe: z.boolean().optional().default(true).describe("When false, disable deduplication entirely."),
+        dedupeMode: z.enum(["name-and-hash", "name", "hash", "none"]).optional().default("name-and-hash").describe("Deduplication strategy: name-and-hash (default) narrows by title then confirms SHA-256; name trusts the title; hash checks every photo; none always uploads."),
         cleanupDuplicates: z.boolean().optional().default(false).describe("When true, also run homebox_cleanup_duplicate_photos after setting primary."),
       },
       outputSchema: ensurePrimaryPhotoOutput,
@@ -1234,7 +1389,7 @@ function registerWorkflowTools(server: McpServer, state: ToolState): void {
     },
     (args) =>
       toolResult(
-        () => ensurePrimaryPhoto(state.homebox, tokenFrom(args, state), { itemId: args.itemId, imageUrl: args.imageUrl ?? args.photoUrl, fileName: args.fileName, base64: args.base64, filePath: args.filePath, contentType: args.contentType, dedupe: args.dedupe, cleanupDuplicates: args.cleanupDuplicates }),
+        () => ensurePrimaryPhoto(state.homebox, tokenFrom(args, state), { itemId: args.itemId, imageUrl: args.imageUrl ?? args.photoUrl, fileName: args.fileName, base64: args.base64, filePath: args.filePath, contentType: args.contentType, dedupe: args.dedupe, dedupeMode: args.dedupeMode, cleanupDuplicates: args.cleanupDuplicates }),
         "Primary photo ensured",
       ),
   );
@@ -1314,7 +1469,7 @@ function registerWorkflowTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerLocationAndFieldTools(server: McpServer, state: ToolState): void {
+function registerLocationAndFieldTools(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_list_locations",
     {
@@ -1396,7 +1551,7 @@ function registerLocationAndFieldTools(server: McpServer, state: ToolState): voi
   );
 }
 
-function registerTagTools(server: McpServer, state: ToolState): void {
+function registerTagTools(server: ToolRegistrar, state: ToolState): void {
   const tagId = z.string().min(1).describe("Homebox tag ID.");
 
   server.registerTool(
@@ -1433,7 +1588,7 @@ function registerTagTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerGroupTools(server: McpServer, state: ToolState): void {
+function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
   const groupId = z.string().min(1).describe("Homebox group/collection ID.");
   const invitationId = z.string().min(1).describe("Homebox group invitation ID.");
   const userId = z.string().min(1).describe("Homebox user ID.");
@@ -1664,7 +1819,7 @@ function registerGroupTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerActionsTools(server: McpServer, state: ToolState): void {
+function registerActionsTools(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_action_create_missing_thumbnails",
     {
@@ -1732,7 +1887,7 @@ function registerActionsTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerReportingTools(server: McpServer, state: ToolState): void {
+function registerReportingTools(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_bill_of_materials",
     {
@@ -1746,7 +1901,7 @@ function registerReportingTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerUserTools(server: McpServer, state: ToolState): void {
+function registerUserTools(server: ToolRegistrar, state: ToolState): void {
   const apiKeyId = z.string().min(1).describe("Homebox API key ID.");
 
   server.registerTool(
@@ -1912,7 +2067,7 @@ function registerUserTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerBarcodeAssetTools(server: McpServer, state: ToolState): void {
+function registerBarcodeAssetTools(server: ToolRegistrar, state: ToolState): void {
   const assetIdParam = z.string().min(1).describe("Homebox asset ID (not entity UUID).");
 
   server.registerTool(
@@ -1965,7 +2120,7 @@ function registerBarcodeAssetTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerGenericRequestTool(server: McpServer, state: ToolState): void {
+function registerGenericRequestTool(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_api_request",
     {
@@ -1995,6 +2150,8 @@ function tokenFrom(args: { sessionKey?: string; token?: string }, state: ToolSta
   }
   if (args.token) return args.token;
   if (args.sessionKey) return state.sessions.get(args.sessionKey).token;
+  const defaultToken = defaultSessionToken(state);
+  if (defaultToken) return defaultToken;
   throw new HomeboxMcpError("auth", "Provide sessionKey/token or connect to this MCP server with OAuth.");
 }
 
@@ -2005,7 +2162,13 @@ function optionalTokenFrom(args: { sessionKey?: string; token?: string }, state:
   }
   if (args.token) return args.token;
   if (args.sessionKey) return state.sessions.get(args.sessionKey).token;
-  return undefined;
+  return defaultSessionToken(state);
+}
+
+function defaultSessionToken(state: ToolState): string | undefined {
+  if (state.connectionSession) return state.connectionSession.current.token;
+  if (!state.defaultSessionKey) return undefined;
+  return state.sessions.get(state.defaultSessionKey).token;
 }
 
 function ensureSessionToolsAllowed(state: ToolState): void {
@@ -2014,12 +2177,42 @@ function ensureSessionToolsAllowed(state: ToolState): void {
 
 export type DownloadResult = { contentType?: string; contentLength: number; base64: string; text?: string; itemId?: string; attachmentId?: string; entityId?: string };
 
+function attachmentUploadPayload(args: { base64?: string; filePath?: string; fileName?: string }): { fileName?: string; base64?: string; filePath?: string } {
+  if ((args.base64 === undefined) === (args.filePath === undefined)) {
+    throw new HomeboxMcpError("validation", "Provide exactly one of base64 or filePath.");
+  }
+  if (args.filePath !== undefined) return { filePath: args.filePath, fileName: args.fileName };
+  if (!args.fileName) throw new HomeboxMcpError("validation", "fileName is required with base64.");
+  return { fileName: args.fileName, base64: args.base64 as string };
+}
+
+async function downloadWithOptionalSave<T extends DownloadResult>(
+  state: ToolState,
+  action: () => Promise<T>,
+  options: { saveTo?: string; saveDirectory?: string; fileName?: string },
+  saveAction?: () => Promise<object>,
+): Promise<Record<string, unknown>> {
+  if (!options.saveTo && !options.saveDirectory) return (await action()) as unknown as Record<string, unknown>;
+  if (saveAction) return { ...(await saveAction()) };
+  const file = await action();
+  const metadata: Record<string, unknown> = { ...file };
+  delete metadata.base64;
+  delete metadata.text;
+  const saved = await state.homebox.saveDownload(file, options);
+  return { ...metadata, ...saved };
+}
+
 async function toolResult<T>(action: () => T | Promise<T>, message: string): Promise<CallToolResult> {
   try {
     const data = await action();
-    const content = downloadImageContent(data);
+    const content = downloadImageContent(data) ?? savedDownloadContent(data);
+    const fallback = content
+      ? undefined
+      : currentResultMode() === "compatible" && data !== undefined
+        ? [{ type: "text" as const, text: compatibleText(data) }]
+        : [{ type: "text" as const, text: `${message}.` }];
     return {
-      content: content ?? [{ type: "text", text: `${message}.` }],
+      content: content ?? fallback as CallToolResult["content"],
       structuredContent: toStructuredContent(data),
     };
   } catch (error) {
@@ -2030,6 +2223,30 @@ async function toolResult<T>(action: () => T | Promise<T>, message: string): Pro
       structuredContent: safe,
     };
   }
+}
+
+function compatibleText(data: unknown): string {
+  if (data && typeof data === "object" && !Array.isArray(data)) {
+    const record = data as Record<string, unknown>;
+    if (typeof record.base64 === "string") {
+      const { base64, text, ...rest } = record;
+      return JSON.stringify({
+        ...rest,
+        base64Omitted: true,
+        base64Length: base64.length,
+        ...(typeof text === "string" ? { textOmitted: true, textLength: text.length } : {}),
+      });
+    }
+  }
+  return JSON.stringify(data);
+}
+
+function savedDownloadContent(data: unknown): CallToolResult["content"] | undefined {
+  if (!data || typeof data !== "object") return undefined;
+  const saved = data as { savedPath?: unknown; contentLength?: unknown };
+  if (typeof saved.savedPath !== "string") return undefined;
+  const size = typeof saved.contentLength === "number" ? ` (${saved.contentLength} bytes)` : "";
+  return [{ type: "text", text: `Saved to ${saved.savedPath}${size}.` }];
 }
 
 function downloadImageContent(data: unknown): CallToolResult["content"] | undefined {
@@ -2047,7 +2264,7 @@ export function registerHomeboxResources(server: McpServer, state: ToolState): v
     list: undefined,
     complete: {
       entityId: async (value) => {
-        const token = state.connectionSession?.current.token;
+        const token = defaultSessionToken(state);
         if (!token) return [];
         try {
           const entities = await state.homebox.listEntities(token, { q: value, pageSize: 10 });
@@ -2064,7 +2281,7 @@ export function registerHomeboxResources(server: McpServer, state: ToolState): v
     attachmentTemplate,
     { description: "Download a Homebox entity attachment. Returns image content for images, base64 blob for other file types. Requires OAuth or connection-authenticated session." },
     async (uri, variables) => {
-      const token = state.connectionSession?.current.token;
+      const token = defaultSessionToken(state);
       if (!token) throw new HomeboxMcpError("auth", "No authenticated session for resource read. Use homebox_download_attachment or homebox_download_entity_attachment tool instead.");
       const { entityId, attachmentId } = variables as Record<string, string>;
       const file = await state.homebox.downloadEntityAttachment(token, entityId, attachmentId);

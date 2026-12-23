@@ -8,6 +8,101 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+### Added
+
+- Per-IP and per-principal rate limits on `/health`, OAuth metadata, the authorize page,
+  `/mcp`, `/mcp/sse` and `/mcp/messages`, configurable with
+  `HOMEBOX_MCP_IP_RATE_LIMIT_PER_MINUTE` and `HOMEBOX_MCP_PRINCIPAL_RATE_LIMIT_PER_MINUTE`.
+  Limits are in-memory per process; multi-replica deployments also need proxy/WAF limits.
+- `HOMEBOX_MCP_RESULT_MODE=compatible` duplicates structured tool data as JSON text for
+  clients that ignore `structuredContent`. The default `structured` mode keeps text short.
+- Workflow-level `contents: read` permission for the Docker GitHub Actions workflow.
+- Native stdio transport for local MCP harnesses: `--stdio`, `--http`, `--transport`, and
+  `HOMEBOX_MCP_TRANSPORT=http|stdio`. HTTP stays the default.
+- Optional `HOMEBOX_TOKEN` (with `HOMEBOX_USERNAME` label) pre-registers a `default` session in
+  stdio mode, so tools work without a `homebox_login` round-trip.
+- stdio integration test that launches the real CLI with the MCP SDK stdio client.
+- `docs/STDIO.md` with local harness setup, environment variables, and security notes.
+- `saveTo`/`saveDirectory`/`fileName` options on attachment download tools. Saved files stay
+  beneath `HOMEBOX_MCP_LOCAL_FILE_ROOT`, use exclusive creation, and keep base64 out of the
+  model context.
+- `filePath` upload source for attachment tools as an alternative to base64. It is confined to
+  `HOMEBOX_MCP_LOCAL_FILE_ROOT`, streams the file from disk in bounded chunks with an exact
+  Content-Length, and keeps file content out of the model context.
+- `HOMEBOX_MCP_TOOL_PROFILE` with `full`, `core` and `attachments` surfaces for harnesses with
+  small tool budgets.
+- `HOMEBOX_MCP_READ_ONLY=true` blocks all Homebox writes at the client layer while keeping
+  reads, tool discovery, login and logout available. `/health` reports the mode.
+- `HOMEBOX_MCP_ALLOW_LOCAL_WRITES` separates local `saveTo`/`saveDirectory` downloads from
+  Homebox read-only mode. It defaults to `!HOMEBOX_MCP_READ_ONLY`; `/health` reports it.
+- Tool-surface tests covering every registered tool and every `core`/`attachments` profile
+  member, plus a streamed-upload failure test for a file that shrinks mid-transfer.
+- Attachment upload file names are sanitized before multipart encoding, so path separators
+  cannot reach Homebox titles.
+- HEIC/HEIF photo input is decoded and normalized to JPEG for `filePath`, `base64` and
+  public URL sources, using `heic-convert`.
+- HEIC decode guards: `HOMEBOX_MCP_MAX_IMAGE_PIXELS`, `HOMEBOX_MCP_HEIC_CONCURRENCY`,
+  `HOMEBOX_MCP_HEIC_TIMEOUT_MS`, worker isolation and a bounded conversion queue.
+- Photo workflow `filePath` uploads stream JPEG/PNG/WebP from disk and deduplicate by a
+  streamed SHA-256 hash. HEIC/HEIF is still decoded to JPEG because the converter needs the
+  whole image.
+- `saveTo`/`saveDirectory` attachment downloads stream the response to disk instead of
+  buffering it, enforce the download limit while writing, and remove partial files on error.
+- `homebox_ensure_primary_photo` accepts `dedupeMode`: `name-and-hash` (default), `name`,
+  `hash` or `none`. The default no longer trusts a matching title without a content hash.
+- Real Homebox write E2E coverage (gated by `HOMEBOX_E2E_DESTRUCTIVE=1`): creates its own
+  items, uploads and saves an attachment, runs a workflow, verifies deletion, and cleans up
+  in `afterAll`.
+- Real OAuth E2E through the consent screen with PKCE and a tool call using the issued token.
+- Destructive tools require `confirm=true` before they run. This covers deletes, duplicate-photo
+  cleanup, inventory wipe, time-field zeroing, member removal, and mutating
+  `homebox_api_request` calls.
+
+### Fixed
+
+- Streamed multipart uploads now include the CRLF before each boundary and always send the
+  file name field, so real Homebox accepts them.
+- Multipart upload `Content-Type` values are validated as MIME types without control
+  characters before reaching the manual stream headers.
+- Streamed file saves retry partial `FileHandle.write` calls, report the actually written
+  byte count, and publish a temporary `.part` file only after closing the handle. Failed
+  downloads remove the temporary file.
+- Local file hashing reads at most the initial file size and fails if the file changes
+  during the hash.
+- Photo `filePath` workflows use one private snapshot under `HOMEBOX_MCP_LOCAL_FILE_ROOT`
+  for MIME inspection, SHA-256 and upload, then remove it in `finally`.
+- MCP tool calls propagate the request abort signal to Homebox HTTP requests and HEIC
+  workers, and multi-step workflows check it between mutations. Cancellation is not a
+  rollback.
+- Incoming photo hashes are computed lazily, only for dedupe modes that compare hashes.
+- HEIC-converted photo names are normalized to `.jpg`, and stale
+  `.homebox-mcp-snapshot-*` plus `.homebox-mcp-*.part` files older than 24 hours are removed
+  at startup.
+- Download publication reports when the filesystem does not support hard links.
+- Streamed multipart bodies are cancelled on every exit path, including read-only
+  rejection and an already-aborted request.
+- External URL fetches and local hash, snapshot and save loops honor MCP cancellation.
+- Photo hashing is computed only when a dedupe mode compares hashes.
+- HEIC concurrency slots are released after the worker terminates.
+- Startup temporary-file cleanup recurses into subdirectories without following symlinks.
+- Duplicate-photo cleanup uses title/MIME only as candidates and deletes only after SHA-256
+  confirmation. Unhashable photos are kept with a warning.
+- Bulk upsert records item success separately from photo failure: `itemId`, `photoStatus` and
+  `photoError` stay in the result, and the error entry carries `stage: "photo"`.
+- `Retry-After` considers only the rate limit buckets that are actually exhausted.
+- Redirect and error HTTP responses are destroyed instead of drained, and download
+  responses are closed when save setup fails.
+- Hardlink diagnostics distinguish permission errors from unsupported filesystems.
+- Internal snapshots and download `.part` files live in a per-instance directory under
+  `.homebox-mcp-tmp`; startup cleanup removes only stale instance directories and never user
+  files.
+- HEIC limiter passes a released slot directly to the next waiter, so active workers never
+  exceed the configured concurrency.
+- Saved downloads check cancellation again before publication, and snapshots compare
+  `mtimeNs`/`ctimeNs` as well as size.
+- `HOMEBOX_MCP_RESULT_MODE=compatible` renders fallback text lazily and replaces binary
+  `base64`/`text` payloads with length metadata.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

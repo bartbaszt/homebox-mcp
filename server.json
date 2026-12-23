@@ -1,0 +1,44 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.bartbaszt/homebox-mcp",
+  "title": "Homebox MCP",
+  "description": "Unofficial third-party MCP server for one Homebox instance, many collections and users.",
+  "repository": {
+    "url": "https://github.com/bartbaszt/homebox-mcp",
+    "source": "github"
+  },
+  "version": "0.3.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "@bartbaszt/homebox-mcp",
+      "version": "0.3.0",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "named",
+          "name": "--stdio",
+          "description": "Serve MCP over stdin/stdout instead of the default HTTP transport."
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "HOMEBOX_BASE_URL",
+          "description": "Homebox instance URL.",
+          "format": "string",
+          "isRequired": true
+        },
+        {
+          "name": "HOMEBOX_TOKEN",
+          "description": "Homebox API token for the default stdio session. Without it, call homebox_login and pass the returned sessionKey.",
+          "format": "string",
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

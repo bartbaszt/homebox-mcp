@@ -46,9 +46,14 @@ Coverage:
 - Atomic refresh token rotation: replay protection, rejection of concurrent rotations, rollback and retryable `503` on transient Homebox failures, grant revocation on Homebox `401`, and expiry of abandoned rotation locks.
 - Tool calls through Streamable HTTP client.
 - Tool-contract discovery checks for strict v0.27 create/patch schemas and destructive annotations.
+- Confirmation gate: destructive tools reject calls without `confirm=true` before any Homebox request, and `homebox_api_request` gates only mutating methods.
+- Tool surface: every registered tool is listed once with a description, object input schema and annotations; `core`/`attachments` stay subsets of `full`; streamed attachment uploads are tested across multiple chunks, and a mid-stream file shrink fails cleanly.
+- Temporary files: cleanup only touches stale per-instance directories, user files survive with local writes disabled, concurrent instances stay isolated, and a same-size source modification fails the snapshot.
+- Concurrency and publication: the HEIC limiter never exceeds its limit, and a download cancelled just before publication leaves no target file.
+- Result modes: `compatible` duplicates structured data as text but omits binary `base64`/`text` payloads.
 - Runtime rejection of unsupported create fields, unsupported PATCH fields and empty PATCH mutations before any Homebox request.
 - Safe filesystem/internal error mapping without absolute-path or arbitrary error-message leakage.
-- Local photo root containment, size bounds, and JPEG/PNG/WebP magic-byte validation for file/base64 sources.
+- Local photo root containment, size bounds, and JPEG/PNG/WebP/HEIC magic-byte validation for file/base64 sources; HEIC/HEIF input is normalized to JPEG in a worker, with pixel-limit, missing-dimensions and timeout cases, photo `filePath` uploads stream, and streamed download saves remove partial files on failure.
 - SSRF rejection for private redirects, IPv4-mapped/NAT64/6to4/reserved IPv6 ranges, and canonical generic API paths.
 - OAuth body limits, client/token quotas, grant-unique SSE principals, persisted legacy-principal migration, and startup/listen failures.
 
@@ -75,4 +80,12 @@ The default E2E is read-only:
 - Verifies generic `homebox_api_request`.
 - Verifies bad session handling.
 
-No destructive E2E suite is currently shipped. `HOMEBOX_E2E_DESTRUCTIVE` remains reserved for a future disposable-instance suite with mandatory cleanup.
+Write and OAuth coverage:
+
+```powershell
+$env:HOMEBOX_E2E_DESTRUCTIVE = "1"
+npm run test:e2e
+```
+
+- Write suite (`HOMEBOX_E2E_DESTRUCTIVE=1`): creates uniquely named items, uploads and saves an attachment, runs a workflow, verifies deletion, and cleans up in `afterAll`. Use a dedicated test account or disposable instance.
+- OAuth suite (`HOMEBOX_E2E=1`): dynamic client registration, consent screen, PKCE token exchange, and a tool call with the issued token.

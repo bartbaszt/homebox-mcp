@@ -22,6 +22,7 @@ import express, { type NextFunction, type Request, type RequestHandler, type Res
 import { type AppConfig, type OAuthConfig, loadConfig, loadTlsConfig, validateConfigSecurity } from "./config.js";
 import { HomeboxMcpError } from "./errors.js";
 import { HomeboxClient } from "./homebox-client.js";
+import { runWithRequestSignal } from "./request-context.js";
 import { OAuthError, OAuthStore } from "./oauth-store.js";
 import type { ConnectionSessionRef, HomeboxSession } from "./session-store.js";
 import { SessionStore } from "./session-store.js";
@@ -32,6 +33,8 @@ export interface RuntimeState {
   homebox: HomeboxClient;
   sessions: SessionStore;
   oauth: OAuthStore;
+  /** Session pre-registered from HOMEBOX_TOKEN for stdio harnesses. */
+  defaultSessionKey?: string;
 }
 
 export interface StartedServer {
@@ -85,6 +88,7 @@ export const SERVER_VERSION = resolveServerVersion();
 
 export function createRuntime(config = loadConfig()): RuntimeState {
   const oauth = oauthConfig(config);
+  const sessions = new SessionStore();
   const state: RuntimeState = {
     config,
     homebox: new HomeboxClient(
@@ -93,10 +97,27 @@ export function createRuntime(config = loadConfig()): RuntimeState {
       config.maxUploadBytes,
       config.maxDownloadBytes,
       config.localFileRoot,
+      config.readOnly ?? false,
+      config.allowLocalWrites ?? !(config.readOnly ?? false),
+      config.maxImagePixels ?? 40_000_000,
+      config.heicConcurrency ?? 1,
+      config.heicTimeoutMs ?? 30_000,
     ),
-    sessions: new SessionStore(),
-    oauth: new OAuthStore({ ...oauth, storagePath: config.dataDir ? join(config.dataDir, "oauth-store.json") : undefined }),
+    sessions,
+    oauth: new OAuthStore({
+      ...oauth,
+      // stdio never serves OAuth endpoints, so it must not read or rewrite the HTTP OAuth store.
+      storagePath: config.transport === "stdio" || !config.dataDir ? undefined : join(config.dataDir, "oauth-store.json"),
+    }),
   };
+  if (config.transport === "stdio" && config.homeboxToken) {
+    const session = sessions.set({
+      sessionKey: "default",
+      token: config.homeboxToken,
+      username: config.homeboxUsername,
+    });
+    state.defaultSessionKey = session.sessionKey;
+  }
   sseSessionsByRuntime.set(state, new Map());
   return state;
 }
@@ -105,12 +126,25 @@ export function createMcpServer(state: RuntimeState, connectionSession?: Connect
   const server = new McpServer(
     { name: "homebox-mcp", version: SERVER_VERSION },
     {
-      instructions:
-        "Use the OAuth-authorized MCP connection by default. If OAuth is not configured, use homebox_login and pass sessionKey to later tools. This server targets one configured Homebox instance. Collections are Homebox groups.",
+      instructions: `${
+        state.defaultSessionKey
+          ? "A default Homebox session is configured from HOMEBOX_TOKEN; call tools without sessionKey. If it expires, use homebox_login."
+          : "Use the OAuth-authorized MCP connection by default. If OAuth is not configured, use homebox_login and pass sessionKey to later tools."
+      } This server targets one configured Homebox instance. Collections are Homebox groups.${
+        state.config.readOnly ? " The server is in read-only mode (HOMEBOX_MCP_READ_ONLY): Homebox writes are rejected." : ""
+      }`,
     },
   );
-  registerHomeboxTools(server, { homebox: state.homebox, sessions: state.sessions, connectionSession });
-  registerHomeboxResources(server, { homebox: state.homebox, sessions: state.sessions, connectionSession });
+  const toolState = {
+    homebox: state.homebox,
+    sessions: state.sessions,
+    connectionSession,
+    defaultSessionKey: state.defaultSessionKey,
+    toolProfile: state.config.toolProfile ?? "full",
+    resultMode: state.config.resultMode ?? "structured",
+  };
+  registerHomeboxTools(server, toolState);
+  registerHomeboxResources(server, toolState);
   return server;
 }
 
@@ -119,13 +153,22 @@ export function createHttpApp(state: RuntimeState): express.Express {
   if (state.config.trustProxy) app.set("trust proxy", state.config.trustProxy);
   const bodyLimit = `${Math.ceil(state.config.maxUploadBytes * 1.5)}b`;
   const mcpJsonParser = express.json({ limit: bodyLimit });
+  const healthRateLimit = rateLimit(120, 60_000, 2_048, "Too many requests; retry later");
+  const mcpRateLimit = rateLimit(state.config.ipRateLimitPerMinute ?? 300, 60_000, 2_048, "Too many requests; retry later");
+  const principalRateLimit = rateLimit(
+    state.config.principalRateLimitPerMinute ?? 1_200,
+    60_000,
+    2_048,
+    "Too many requests; retry later",
+    (req) => authenticatedPrincipal(req) ?? "anonymous",
+  );
 
   // Registered before every route so CORS preflights are answered without hitting MCP auth.
   app.use(corsHeaders(state.config));
 
   registerOAuthRoutes(app, state);
 
-  app.get("/health", (_req, res) => {
+  app.get("/health", healthRateLimit, (_req, res) => {
     res.json({
       ok: true,
       name: "homebox-mcp",
@@ -136,20 +179,26 @@ export function createHttpApp(state: RuntimeState): express.Express {
       authRequired: Boolean(state.config.apiToken || oauthConfig(state.config).enabled),
       oauthEnabled: oauthConfig(state.config).enabled,
       oauthStorage: state.config.dataDir ? "disk" : "memory",
+      readOnly: Boolean(state.config.readOnly),
+      allowLocalWrites: Boolean(state.config.allowLocalWrites ?? !state.config.readOnly),
+      toolProfile: state.config.toolProfile ?? "full",
+      resultMode: state.config.resultMode ?? "structured",
       license: "AGPL-3.0-or-later",
       sourceUrl: "https://github.com/bartbaszt/homebox-mcp",
     });
   });
 
-  app.all(state.config.mcpPath, requireMcpAuth(state), mcpJsonParser, async (req, res, next) => {
+  app.all(state.config.mcpPath, mcpRateLimit, requireMcpAuth(state), principalRateLimit, mcpJsonParser, async (req, res, next) => {
     try {
+      const disconnect = new AbortController();
       const server = createMcpServer(state, connectionSessionRef(req));
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
       res.on("close", () => {
+        disconnect.abort();
         void Promise.allSettled([transport.close(), server.close()]);
       });
       await server.connect(transport);
-      await transport.handleRequest(req, res, req.body);
+      await runWithRequestSignal(disconnect.signal, () => transport.handleRequest(req, res, req.body));
     } catch (error) {
       next(error);
     }
@@ -159,7 +208,7 @@ export function createHttpApp(state: RuntimeState): express.Express {
   const sseMessagesPath = `${state.config.mcpPath}/messages`;
   const sseTransports = sseSessionsFor(state);
 
-  app.get(ssePath, requireMcpAuth(state), async (req, res, next) => {
+  app.get(ssePath, mcpRateLimit, requireMcpAuth(state), principalRateLimit, async (req, res, next) => {
     const principal = authenticatedPrincipal(req);
     const connectionSession = authenticatedSession(req);
     const account = connectionSession?.username ? `homebox:${connectionSession.username.trim().toLocaleLowerCase()}` : principal;
@@ -197,7 +246,7 @@ export function createHttpApp(state: RuntimeState): express.Express {
     }
   });
 
-  app.post(sseMessagesPath, requireMcpAuth(state), mcpJsonParser, async (req, res, next) => {
+  app.post(sseMessagesPath, mcpRateLimit, requireMcpAuth(state), principalRateLimit, mcpJsonParser, async (req, res, next) => {
     try {
       const sessionId = req.query.sessionId as string;
       if (!sessionId) {
@@ -249,6 +298,7 @@ export function createHttpApp(state: RuntimeState): express.Express {
 export async function startServer(config = loadConfig()): Promise<StartedServer> {
   validateConfigSecurity(config);
   const state = createRuntime(config);
+  await state.homebox.cleanupStaleTemporaryFiles();
   const app = createHttpApp(state);
   const tls = loadTlsConfig(config);
   const server = tls ? createHttpsServer(tls, app) : createHttpServer(app);
@@ -360,8 +410,10 @@ function registerOAuthRoutes(app: express.Express, state: RuntimeState): void {
   const registerRateLimit = rateLimit(20, 10 * 60_000);
   const authorizeRateLimit = rateLimit(10, 5 * 60_000);
   const tokenRateLimit = rateLimit(60, 5 * 60_000);
+  const authorizePageRateLimit = rateLimit(30, 5 * 60_000);
+  const metadataRateLimit = rateLimit(120, 60_000, 2_048, "Too many requests; retry later");
 
-  app.get("/.well-known/oauth-protected-resource", (req, res) => {
+  app.get("/.well-known/oauth-protected-resource", metadataRateLimit, (req, res) => {
     res.json({
       resource: resourceUrl(req, state.config),
       authorization_servers: [issuerUrl(req, state.config)],
@@ -371,7 +423,7 @@ function registerOAuthRoutes(app: express.Express, state: RuntimeState): void {
     });
   });
 
-  app.get(["/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"], (req, res) => {
+  app.get(["/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"], metadataRateLimit, (req, res) => {
     const issuer = issuerUrl(req, state.config);
     res.json({
       issuer,
@@ -395,7 +447,7 @@ function registerOAuthRoutes(app: express.Express, state: RuntimeState): void {
     }
   });
 
-  app.get("/oauth/authorize", (req, res) => {
+  app.get("/oauth/authorize", authorizePageRateLimit, (req, res) => {
     try {
       const auth = authorizationRequest(req.query, state.oauth, resourceUrl(req, state.config));
       sendAuthorizePage(res, auth, { clientName: state.oauth.clientDescriptor(auth.clientId)?.clientName });
@@ -788,7 +840,7 @@ function safeEqual(left: string, right: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function rateLimit(limit: number, windowMs: number, maxKeys = 2_048): RequestHandler {
+function rateLimit(limit: number, windowMs: number, maxKeys = 2_048, message = "Too many OAuth requests; retry later", keyOf: (req: Request) => string = (req) => rateLimitAddress(req.ip || req.socket.remoteAddress || "unknown")): RequestHandler {
   const buckets = new Map<string, { count: number; resetAt: number }>();
   const globalLimit = limit * 10;
   let globalBucket = { count: 0, resetAt: Date.now() + windowMs };
@@ -802,7 +854,7 @@ function rateLimit(limit: number, windowMs: number, maxKeys = 2_048): RequestHan
       }
     }
 
-    const key = rateLimitAddress(req.ip || req.socket.remoteAddress || "unknown");
+    const key = keyOf(req);
     let bucket = buckets.get(key);
     if (!bucket || bucket.resetAt <= now) {
       if (!bucket && buckets.size >= maxKeys) {
@@ -814,9 +866,12 @@ function rateLimit(limit: number, windowMs: number, maxKeys = 2_048): RequestHan
     }
     if (bucket.count >= limit || globalBucket.count >= globalLimit) {
       setNoStore(res);
-      const resetAt = Math.max(bucket.resetAt, globalBucket.resetAt);
+      const exhausted: number[] = [];
+      if (bucket.count >= limit) exhausted.push(bucket.resetAt);
+      if (globalBucket.count >= globalLimit) exhausted.push(globalBucket.resetAt);
+      const resetAt = Math.max(...exhausted);
       res.setHeader("Retry-After", String(Math.max(1, Math.ceil((resetAt - now) / 1_000))));
-      res.status(429).json({ error: "temporarily_unavailable", error_description: "Too many OAuth requests; retry later" });
+      res.status(429).json({ error: "temporarily_unavailable", error_description: message });
       return;
     }
     bucket.count += 1;
@@ -901,6 +956,7 @@ async function closeStartedServer(state: RuntimeState, server: HttpServer | Http
     [...sessions.entries()].map(([sessionId, entry]) => closeSseSession(sessions, sessionId, entry)),
   );
   await closeHttpServer(server);
+  await state.homebox.close();
   const failed = closeResults.find((result): result is PromiseRejectedResult => result.status === "rejected");
   if (failed) throw failed.reason;
 }

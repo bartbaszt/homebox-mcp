@@ -1,0 +1,31 @@
+# Dockerfile linting for the image build.
+
+name: Hadolint
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - ".github/workflows/hadolint.yml"
+  push:
+    branches: [ "master" ]
+    paths:
+      - "Dockerfile"
+      - ".github/workflows/hadolint.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Lint Dockerfile
+        uses: hadolint/hadolint-action@v3.5.0
+        with:
+          dockerfile: Dockerfile
+          failure-threshold: warning

@@ -1,0 +1,61 @@
+# Container image scan. OSV-Scanner covers the dependency lockfile;
+# Trivy covers the OS packages and layers of the image built from the Dockerfile.
+#
+# Results: Security > Code scanning.
+
+name: Trivy
+
+on:
+  pull_request:
+    branches: [ "master" ]
+    paths:
+      - "Dockerfile"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/trivy.yml"
+  push:
+    branches: [ "master" ]
+    paths:
+      - "Dockerfile"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/trivy.yml"
+  schedule:
+    - cron: '40 11 * * 4'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Build scan image
+        run: docker build --build-arg APP_VERSION=0.0.0-scan -t homebox-mcp:scan .
+
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: homebox-mcp:scan
+          format: sarif
+          output: trivy.sarif
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          # Pull requests fail on findings; scheduled and branch scans only report.
+          exit-code: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+
+      - name: Upload SARIF
+        if: always() && hashFiles('trivy.sarif') != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy.sarif
+          category: trivy

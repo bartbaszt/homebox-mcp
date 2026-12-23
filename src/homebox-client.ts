@@ -6,18 +6,21 @@
 // the Free Software Foundation, either version 3 of the License, or
 // (at your option) any later version.
 
+import { createHash, randomUUID } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { constants as fsConstants } from "node:fs";
-import { open, realpath, stat, type FileHandle } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir, realpath, rm, stat, unlink, type FileHandle } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
 import tls from "node:tls";
 import { isIP } from "node:net";
 import type { IncomingMessage } from "node:http";
-import { basename, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { HomeboxMcpError } from "./errors.js";
+import { HeicConverter } from "./heic-converter.js";
+import { requestSignal, throwIfAborted } from "./request-context.js";
 
 export type JsonObject = Record<string, unknown>;
 export type QueryValue = string | number | boolean | null | undefined | Array<string | number | boolean>;
@@ -58,11 +61,26 @@ export interface DownloadedFile {
   text?: string;
 }
 
+export interface SaveDownloadOptions {
+  saveTo?: string;
+  saveDirectory?: string;
+  fileName?: string;
+}
+
+export interface SavedDownload {
+  savedPath: string;
+  relativePath: string;
+  fileName: string;
+  contentType?: string;
+  contentLength: number;
+}
+
 export interface UploadAttachmentInput {
   token: string;
   itemId: string;
-  fileName: string;
-  base64: string;
+  fileName?: string;
+  base64?: string;
+  filePath?: string;
   contentType?: string;
   primary?: boolean;
 }
@@ -78,8 +96,9 @@ export interface PublicUrlFile {
 export interface UploadEntityAttachmentInput {
   token: string;
   entityId: string;
-  fileName: string;
-  base64: string;
+  fileName?: string;
+  base64?: string;
+  filePath?: string;
   contentType?: string;
   type?: string;
   primary?: boolean;
@@ -96,14 +115,32 @@ const API_PREFIX = "/api/v1/";
 const BLOCKED_IPV6 = createBlockedIpv6List();
 const GLOBAL_IPV6 = createGlobalIpv6List();
 
+class StreamedMultipartBody {
+  constructor(
+    readonly stream: ReadableStream<Uint8Array>,
+    readonly contentType: string,
+    readonly contentLength: number,
+  ) {}
+}
+
 export class HomeboxClient {
+  private readonly heic: HeicConverter;
+  private tempDirectory?: Promise<string>;
+
   constructor(
     private readonly baseUrl: string,
     private readonly timeoutMs: number,
     private readonly maxUploadBytes: number,
     private readonly maxDownloadBytes: number,
     private readonly localFileRoot?: string,
-  ) {}
+    private readonly readOnly = false,
+    private readonly allowLocalWrites = true,
+    private readonly maxImagePixels = 40_000_000,
+    heicConcurrency = 1,
+    heicTimeoutMs = 30_000,
+  ) {
+    this.heic = new HeicConverter(heicConcurrency, heicTimeoutMs);
+  }
 
   async status(): Promise<unknown> {
     return this.request("GET", "/api/v1/status");
@@ -409,11 +446,22 @@ export class HomeboxClient {
   }
 
   async uploadEntityAttachment(input: UploadEntityAttachmentInput): Promise<unknown> {
-    const form = this.multipartFile("file", input.fileName, input.base64, input.contentType, {
-      name: input.fileName,
-      type: input.type,
-      primary: input.primary,
-    });
+    if ((input.base64 === undefined) === (input.filePath === undefined)) {
+      throw new HomeboxMcpError("validation", "Provide exactly one of base64 or filePath.");
+    }
+    if (!input.filePath && !input.fileName) throw new HomeboxMcpError("validation", "fileName is required with base64.");
+    const displayName = input.fileName ? safeFileName(input.fileName, "attachment") : undefined;
+    const form = input.filePath !== undefined
+      ? await this.multipartFileStream("file", input.filePath, displayName, input.contentType, {
+          name: displayName,
+          type: input.type,
+          primary: input.primary,
+        })
+      : this.multipartFile("file", input.fileName as string, input.base64 as string, input.contentType, {
+          name: displayName,
+          type: input.type,
+          primary: input.primary,
+        });
     return this.request("POST", `/api/v1/entities/${encodeURIComponent(input.entityId)}/attachments`, { token: input.token, body: form });
   }
 
@@ -612,6 +660,7 @@ export class HomeboxClient {
       entityId: input.itemId,
       fileName: input.fileName,
       base64: input.base64,
+      filePath: input.filePath,
       contentType: input.contentType,
       primary: input.primary,
     });
@@ -633,20 +682,204 @@ export class HomeboxClient {
     }
     const detectedType = detectImageContentType(fetched.buffer);
     if (!detectedType) throw new HomeboxMcpError("validation", "photoUrl did not return a recognized image file");
-    if (contentType) assertMatchingImageContentType(contentType, detectedType);
     if (responseContentType?.startsWith("image/")) assertMatchingImageContentType(responseContentType, detectedType);
+    const photo = await this.normalizePhoto(fetched.buffer, contentType, "photoUrl did not return a recognized image file");
+    const name = fileName ?? fileNameFromUrl(fetched.url) ?? "photo";
     return {
       url: fetched.url.toString(),
-      fileName: safeFileName(fileName ?? fileNameFromUrl(fetched.url) ?? "photo"),
-      contentType: detectedType,
-      contentLength: fetched.buffer.byteLength,
-      base64: fetched.buffer.toString("base64"),
+      fileName: safeFileName(photo.converted ? jpegFileName(name) : name),
+      contentType: photo.contentType,
+      contentLength: photo.buffer.byteLength,
+      base64: photo.buffer.toString("base64"),
     };
   }
 
   async readLocalPhotoFile(filePath: string, fileName?: string, contentType?: string): Promise<LocalPhotoFile> {
+    const { resolvedPath, buffer } = await this.readLocalFile(filePath);
+    const photo = await this.normalizePhoto(buffer, contentType, "filePath must contain a recognized image file");
+    const name = fileName ?? basename(resolvedPath);
+    return {
+      fileName: safeFileName(photo.converted ? jpegFileName(name) : name),
+      contentType: photo.contentType,
+      contentLength: photo.buffer.byteLength,
+      base64: photo.buffer.toString("base64"),
+    };
+  }
+
+  async inspectLocalPhotoFile(filePath: string, fileName?: string, contentType?: string): Promise<{ fileName: string; contentType: string; contentLength: number }> {
+    const { resolvedPath, handle, size } = await this.openLocalFile(filePath);
+    try {
+      const prefix = Buffer.alloc(Math.min(12, size));
+      if (prefix.byteLength > 0) await handle.read(prefix, 0, prefix.byteLength, 0);
+      const detectedType = detectImageContentType(prefix);
+      if (!detectedType) throw new HomeboxMcpError("validation", "filePath must contain a recognized image file");
+      assertMatchingImageContentType(contentType, detectedType);
+      return { fileName: safeFileName(fileName ?? basename(resolvedPath)), contentType: detectedType, contentLength: size };
+    } finally {
+      await handle.close().catch(() => undefined);
+    }
+  }
+
+  async createLocalFileSnapshot(filePath: string): Promise<{ filePath: string; fileName: string; contentLength: number; cleanup: () => Promise<void> }> {
+    const { resolvedPath, handle: source, size } = await this.openLocalFile(filePath);
+    const snapshotPath = join(await this.instanceTempDir(), `snapshot-${randomUUID()}`);
+    const before = await source.stat({ bigint: true });
+    if (before.size !== BigInt(size)) throw new HomeboxMcpError("validation", "Local file changed while it was being snapshotted");
+    const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
+    let target: FileHandle | undefined;
+    let created = false;
+    try {
+      target = await open(snapshotPath, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
+      created = true;
+      let position = 0;
+      while (position < size) {
+        throwIfAborted();
+        const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, size - position));
+        const { bytesRead } = await source.read(chunk, 0, chunk.byteLength, position);
+        if (bytesRead === 0) throw new HomeboxMcpError("validation", "Local file changed while it was being snapshotted");
+        let offset = 0;
+        while (offset < bytesRead) {
+          const { bytesWritten } = await target.write(chunk, offset, bytesRead - offset);
+          if (bytesWritten <= 0) throw new HomeboxMcpError("validation", "Could not write the local file snapshot");
+          offset += bytesWritten;
+        }
+        position += bytesRead;
+      }
+      const after = await source.stat({ bigint: true });
+      if (after.size !== before.size || after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs) {
+        throw new HomeboxMcpError("validation", "Local file changed while it was being snapshotted");
+      }
+      await target.close();
+      target = undefined;
+
+      let cleaned = false;
+      return {
+        filePath: snapshotPath,
+        fileName: basename(resolvedPath),
+        contentLength: size,
+        cleanup: async () => {
+          if (cleaned) return;
+          cleaned = true;
+          await unlink(snapshotPath).catch(() => undefined);
+        },
+      };
+    } catch (error) {
+      await target?.close().catch(() => undefined);
+      if (created) await unlink(snapshotPath).catch(() => undefined);
+      throw error;
+    } finally {
+      await source.close().catch(() => undefined);
+    }
+  }
+
+  async cleanupStaleTemporaryFiles(maxAgeMs = 24 * 60 * 60 * 1000): Promise<number> {
+    if (!this.localFileRoot) return 0;
+    const base = join(resolve(this.localFileRoot), ".homebox-mcp-tmp");
+    let entries;
+    try {
+      entries = await readdir(base, { withFileTypes: true });
+    } catch {
+      return 0;
+    }
+    const cutoff = Date.now() - maxAgeMs;
+    let removed = 0;
+
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !entry.name.startsWith("instance-")) continue;
+      const candidate = join(base, entry.name);
+      try {
+        const info = await lstat(candidate);
+        if (!info.isDirectory() || info.mtimeMs >= cutoff) continue;
+        await rm(candidate, { recursive: true, force: true });
+        removed += 1;
+      } catch {
+        // A concurrent process may have removed it.
+      }
+    }
+    return removed;
+  }
+
+  async close(): Promise<void> {
+    const pending = this.tempDirectory;
+    this.tempDirectory = undefined;
+    if (!pending) return;
+    const directory = await pending.catch(() => undefined);
+    if (directory) await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+  }
+
+  private async instanceTempDir(): Promise<string> {
+    this.tempDirectory ??= (async () => {
+      const directory = join(resolve(this.localFileRoot as string), ".homebox-mcp-tmp", `instance-${process.pid}-${randomUUID()}`);
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      return directory;
+    })();
+    try {
+      return await this.tempDirectory;
+    } catch (error) {
+      this.tempDirectory = undefined;
+      throw error;
+    }
+  }
+
+  async hashLocalFile(filePath: string): Promise<string> {
+    const { handle, size } = await this.openLocalFile(filePath);
+    const hash = createHash("sha256");
+    let position = 0;
+    let remaining = size;
+    try {
+      while (remaining > 0) {
+        throwIfAborted();
+        const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, remaining));
+        const { bytesRead } = await handle.read(chunk, 0, chunk.byteLength, position);
+        if (bytesRead === 0) throw new HomeboxMcpError("validation", "Local file changed while it was being hashed");
+        hash.update(chunk.subarray(0, bytesRead));
+        position += bytesRead;
+        remaining -= bytesRead;
+      }
+      const info = await handle.stat();
+      if (info.size !== size) throw new HomeboxMcpError("validation", "Local file changed while it was being hashed");
+      return hash.digest("hex");
+    } finally {
+      await handle.close().catch(() => undefined);
+    }
+  }
+
+  async hashEntityAttachment(token: string, entityId: string, attachmentId: string): Promise<string> {
+    const path = `/api/v1/entities/${encodeURIComponent(entityId)}/attachments/${encodeURIComponent(attachmentId)}`;
+    return this.rawRequest("GET", path, { token }, true, async (response) => {
+      if (isRedirectStatus(response.status)) {
+        await response.body?.cancel().catch(() => undefined);
+        const location = response.headers.get("location");
+        if (!location) throw new HomeboxMcpError("validation", "Download redirect did not include Location header");
+        const target = new URL(location, response.url || this.url(path));
+        const fetched = await fetchPublicUrlLimited(target.toString(), this.timeoutMs, this.maxDownloadBytes, "Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES");
+        return createHash("sha256").update(fetched.buffer).digest("hex");
+      }
+      if (!response.body) return createHash("sha256").digest("hex");
+      const reader = response.body.getReader();
+      const hash = createHash("sha256");
+      let total = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > this.maxDownloadBytes) {
+            await reader.cancel().catch(() => undefined);
+            throw new HomeboxMcpError("validation", `Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES (${this.maxDownloadBytes})`);
+          }
+          hash.update(value);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      return hash.digest("hex");
+    });
+  }
+
+  private async openLocalFile(filePath: string): Promise<{ resolvedPath: string; handle: FileHandle; size: number }> {
     if (!this.localFileRoot) {
-      throw new HomeboxMcpError("validation", "filePath is disabled. Configure HOMEBOX_MCP_LOCAL_FILE_ROOT to enable local photo uploads.");
+      throw new HomeboxMcpError("validation", "filePath is disabled. Configure HOMEBOX_MCP_LOCAL_FILE_ROOT to enable local file access.");
     }
     const root = resolve(this.localFileRoot);
     const requestedPath = isAbsolute(filePath) ? filePath : resolve(root, filePath);
@@ -671,22 +904,24 @@ export class HomeboxClient {
       if (info.size > this.maxUploadBytes) {
         throw new HomeboxMcpError("validation", `Local file exceeds HOMEBOX_MCP_MAX_UPLOAD_BYTES (${this.maxUploadBytes})`);
       }
+      return { resolvedPath, handle, size: info.size };
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async readLocalFile(filePath: string): Promise<{ resolvedPath: string; buffer: Buffer }> {
+    const { resolvedPath, handle } = await this.openLocalFile(filePath);
+    try {
       const buffer = await readFileHandleLimited(handle, this.maxUploadBytes);
-      const detectedType = detectImageContentType(buffer);
-      if (!detectedType) throw new HomeboxMcpError("validation", "filePath must contain a recognized image file");
-      assertMatchingImageContentType(contentType, detectedType);
-      return {
-        fileName: safeFileName(fileName ?? basename(resolvedPath)),
-        contentType: detectedType,
-        contentLength: buffer.byteLength,
-        base64: buffer.toString("base64"),
-      };
+      return { resolvedPath, buffer };
     } finally {
       await handle.close();
     }
   }
 
-  validateBase64Photo(base64: string, fileName: string, contentType?: string): LocalPhotoFile {
+  async validateBase64Photo(base64: string, fileName: string, contentType?: string): Promise<LocalPhotoFile> {
     const compact = base64.replace(/\s/g, "");
     const maxEncodedLength = Math.ceil(this.maxUploadBytes / 3) * 4;
     if (compact.length > maxEncodedLength || compact.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(compact)) {
@@ -696,15 +931,292 @@ export class HomeboxClient {
     if (buffer.byteLength > this.maxUploadBytes) {
       throw new HomeboxMcpError("validation", `Upload exceeds HOMEBOX_MCP_MAX_UPLOAD_BYTES (${this.maxUploadBytes})`);
     }
-    const detectedType = detectImageContentType(buffer);
-    if (!detectedType) throw new HomeboxMcpError("validation", "base64 must contain a recognized JPEG, PNG or WebP image");
-    assertMatchingImageContentType(contentType, detectedType);
+    const photo = await this.normalizePhoto(buffer, contentType, "base64 must contain a recognized JPEG, PNG, WebP or HEIC image");
     return {
-      fileName: safeFileName(fileName),
-      contentType: detectedType,
-      contentLength: buffer.byteLength,
-      base64: buffer.toString("base64"),
+      fileName: safeFileName(photo.converted ? jpegFileName(fileName) : fileName),
+      contentType: photo.contentType,
+      contentLength: photo.buffer.byteLength,
+      base64: photo.buffer.toString("base64"),
     };
+  }
+
+  private async normalizePhoto(buffer: Buffer, providedContentType: string | undefined, invalidMessage: string): Promise<{ buffer: Buffer; contentType: string; converted: boolean }> {
+    const detectedType = detectImageContentType(buffer);
+    if (!detectedType) throw new HomeboxMcpError("validation", invalidMessage);
+    assertMatchingImageContentType(providedContentType, detectedType);
+    if (detectedType !== "image/heic") return { buffer, contentType: detectedType, converted: false };
+    const pixels = heifPixelCount(buffer);
+    if (pixels === undefined) throw new HomeboxMcpError("validation", "HEIC image dimensions could not be read");
+    if (pixels > this.maxImagePixels) {
+      throw new HomeboxMcpError("validation", `HEIC image exceeds HOMEBOX_MCP_MAX_IMAGE_PIXELS (${this.maxImagePixels})`);
+    }
+    try {
+      const converted = await this.heic.convert(buffer, requestSignal());
+      if (converted.byteLength > this.maxUploadBytes) {
+        throw new HomeboxMcpError("validation", `Converted HEIC image exceeds HOMEBOX_MCP_MAX_UPLOAD_BYTES (${this.maxUploadBytes})`);
+      }
+      return { buffer: converted, contentType: "image/jpeg", converted: true };
+    } catch (error) {
+      if (error instanceof HomeboxMcpError) throw error;
+      throw new HomeboxMcpError("validation", `HEIC image could not be converted to JPEG: ${(error as Error).message}`);
+    }
+  }
+
+  async downloadEntityAttachmentToFile(token: string, entityId: string, attachmentId: string, options: SaveDownloadOptions): Promise<SavedDownload & { entityId: string; attachmentId: string }> {
+    const saved = await this.downloadFileToPath(`/api/v1/entities/${encodeURIComponent(entityId)}/attachments/${encodeURIComponent(attachmentId)}`, token, undefined, options);
+    return { entityId, attachmentId, ...saved };
+  }
+
+  async downloadAttachmentToFile(token: string, itemId: string, attachmentId: string, options: SaveDownloadOptions): Promise<SavedDownload & { itemId: string; attachmentId: string }> {
+    const saved = await this.downloadFileToPath(`/api/v1/entities/${encodeURIComponent(itemId)}/attachments/${encodeURIComponent(attachmentId)}`, token, undefined, options);
+    return { itemId, attachmentId, ...saved };
+  }
+
+  private async downloadFileToPath(path: string, token: string, query: Record<string, QueryValue> | undefined, options: SaveDownloadOptions): Promise<SavedDownload> {
+    return this.rawRequest("GET", path, { token, query }, true, async (response) => {
+      if (isRedirectStatus(response.status)) {
+        await response.body?.cancel().catch(() => undefined);
+        const location = response.headers.get("location");
+        if (!location) throw new HomeboxMcpError("validation", "Download redirect did not include Location header");
+        const target = new URL(location, response.url || this.url(path, query));
+        return this.fetchPublicUrlToFile(target.toString(), options);
+      }
+
+      const contentType = response.headers.get("content-type") ?? undefined;
+      const contentLengthHeader = response.headers.get("content-length");
+      const advertisedLength = contentLengthHeader ? Number.parseInt(contentLengthHeader, 10) : undefined;
+      if (advertisedLength && advertisedLength > this.maxDownloadBytes) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new HomeboxMcpError("validation", `Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES (${this.maxDownloadBytes})`);
+      }
+
+      try {
+        const target = await this.prepareSaveTarget(options, contentType);
+        const { savedPath, contentLength } = await this.writeChunksToTarget(target, responseChunks(response), this.maxDownloadBytes);
+        return this.savedDownloadResult(savedPath, contentType, contentLength);
+      } catch (error) {
+        await response.body?.cancel().catch(() => undefined);
+        throw error;
+      }
+    });
+  }
+
+  private async fetchPublicUrlToFile(rawUrl: string, options: SaveDownloadOptions): Promise<SavedDownload> {
+    let current = publicHttpUrl(rawUrl);
+    const externalSignal = requestSignal();
+    const { signal, clear } = timeoutSignal(this.timeoutMs, externalSignal);
+    try {
+      for (let redirects = 0; redirects <= 5; redirects += 1) {
+        const response = await requestPublicUrl(current, signal);
+        if (isRedirectStatus(response.statusCode ?? 0)) {
+          response.destroy();
+          const location = headerValue(response.headers.location);
+          if (!location) throw new HomeboxMcpError("validation", "Public URL redirect did not include Location header");
+          current = publicHttpUrl(new URL(location, current).toString());
+          continue;
+        }
+        if ((response.statusCode ?? 0) < 200 || (response.statusCode ?? 0) >= 300) {
+          response.destroy();
+          throw new HomeboxMcpError("network", `Public URL fetch failed (${response.statusCode})`);
+        }
+
+        const contentType = headerValue(response.headers["content-type"]);
+        const contentLengthHeader = headerValue(response.headers["content-length"]);
+        const advertisedLength = contentLengthHeader ? Number.parseInt(contentLengthHeader, 10) : undefined;
+        if (advertisedLength && advertisedLength > this.maxDownloadBytes) {
+          response.destroy();
+          throw new HomeboxMcpError("validation", `Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES (${this.maxDownloadBytes})`);
+        }
+
+        try {
+          const target = await this.prepareSaveTarget(options, contentType);
+          const { savedPath, contentLength } = await this.writeChunksToTarget(target, response as AsyncIterable<Uint8Array>, this.maxDownloadBytes);
+          return this.savedDownloadResult(savedPath, contentType, contentLength);
+        } catch (error) {
+          response.destroy();
+          throw error;
+        }
+      }
+      throw new HomeboxMcpError("validation", "Public URL redirect limit exceeded");
+    } catch (error) {
+      if (error instanceof HomeboxMcpError) throw error;
+      if (externalSignal?.aborted) throw new HomeboxMcpError("network", "Public URL fetch was cancelled");
+      if ((error as Error).name === "AbortError") throw new HomeboxMcpError("network", `Public URL fetch timed out after ${this.timeoutMs}ms`);
+      throw new HomeboxMcpError("network", `Public URL fetch failed: ${(error as Error).message}`);
+    } finally {
+      clear();
+    }
+  }
+
+  private savedDownloadResult(savedPath: string, contentType: string | undefined, contentLength: number): SavedDownload {
+    return {
+      savedPath,
+      relativePath: relative(resolve(this.localFileRoot as string), savedPath),
+      fileName: basename(savedPath),
+      contentType,
+      contentLength,
+    };
+  }
+
+  private async prepareSaveTarget(options: SaveDownloadOptions, contentType: string | undefined): Promise<{ directory: string; fileName: string; unique: boolean }> {
+    if (!this.allowLocalWrites) {
+      throw new HomeboxMcpError("validation", "Local file writes are disabled. Set HOMEBOX_MCP_ALLOW_LOCAL_WRITES=true or omit saveTo/saveDirectory.");
+    }
+    if (!this.localFileRoot) {
+      throw new HomeboxMcpError("validation", "saveTo/saveDirectory is disabled. Configure HOMEBOX_MCP_LOCAL_FILE_ROOT to enable saving downloads.");
+    }
+    if ((options.saveTo === undefined) === (options.saveDirectory === undefined)) {
+      throw new HomeboxMcpError("validation", "Provide exactly one of saveTo or saveDirectory");
+    }
+
+    const root = resolve(this.localFileRoot);
+    let directory: string;
+    let preferredName: string;
+    let unique = false;
+
+    if (options.saveTo !== undefined) {
+      const requested = isAbsolute(options.saveTo) ? options.saveTo : resolve(root, options.saveTo);
+      directory = await realpath(dirname(requested)).catch(() => {
+        throw new HomeboxMcpError("validation", "saveTo parent directory must exist");
+      });
+      if (!pathIsWithin(root, directory)) {
+        throw new HomeboxMcpError("validation", "saveTo must resolve beneath HOMEBOX_MCP_LOCAL_FILE_ROOT");
+      }
+      preferredName = basename(requested);
+      if (!preferredName || preferredName === "." || preferredName === "..") {
+        throw new HomeboxMcpError("validation", "saveTo must include a file name");
+      }
+    } else {
+      const requestedDirectory = isAbsolute(options.saveDirectory!) ? options.saveDirectory! : resolve(root, options.saveDirectory!);
+      directory = await realpath(requestedDirectory).catch(() => {
+        throw new HomeboxMcpError("validation", "saveDirectory must exist");
+      });
+      if (!pathIsWithin(root, directory)) {
+        throw new HomeboxMcpError("validation", "saveDirectory must resolve beneath HOMEBOX_MCP_LOCAL_FILE_ROOT");
+      }
+      if (!(await stat(directory)).isDirectory()) {
+        throw new HomeboxMcpError("validation", "saveDirectory must be a directory");
+      }
+      preferredName = options.fileName ?? "attachment";
+      unique = true;
+    }
+
+    return { directory, fileName: safeDownloadFileName(preferredName, contentType), unique };
+  }
+
+  private async writeChunksToTarget(target: { directory: string; fileName: string; unique: boolean }, chunks: AsyncIterable<Uint8Array>, limit: number): Promise<{ savedPath: string; contentLength: number }> {
+    const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
+    const tempPath = join(await this.instanceTempDir(), `download-${randomUUID()}.part`);
+    let handle: FileHandle;
+    try {
+      handle = await open(tempPath, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
+    } catch {
+      throw new HomeboxMcpError("validation", "Could not create the download file");
+    }
+
+    let total = 0;
+    let written = 0;
+    try {
+      for await (const chunk of chunks) {
+        throwIfAborted();
+        total += chunk.byteLength;
+        if (total > limit) throw new HomeboxMcpError("validation", `Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES (${limit})`);
+        let offset = 0;
+        while (offset < chunk.byteLength) {
+          const { bytesWritten } = await handle.write(chunk, offset, chunk.byteLength - offset);
+          if (bytesWritten <= 0) throw new HomeboxMcpError("validation", "Could not write the download file");
+          offset += bytesWritten;
+          written += bytesWritten;
+        }
+      }
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      await unlink(tempPath).catch(() => undefined);
+      if (error instanceof HomeboxMcpError) throw error;
+      throw new HomeboxMcpError("validation", "Could not write the download file");
+    }
+
+    let closed = false;
+    try {
+      throwIfAborted();
+      await handle.close();
+      closed = true;
+      const savedPath = await this.publishDownloadFile(tempPath, target);
+      return { savedPath, contentLength: written };
+    } catch (error) {
+      if (!closed) await handle.close().catch(() => undefined);
+      await unlink(tempPath).catch(() => undefined);
+      if (error instanceof HomeboxMcpError) throw error;
+      throw new HomeboxMcpError("validation", "Could not write the download file");
+    }
+  }
+
+  private async publishDownloadFile(tempPath: string, target: { directory: string; fileName: string; unique: boolean }): Promise<string> {
+    const extension = extname(target.fileName);
+    const stem = extension ? target.fileName.slice(0, -extension.length) : target.fileName;
+    const attempts = target.unique ? 100 : 1;
+
+    for (let index = 0; index < attempts; index += 1) {
+      throwIfAborted();
+      const candidate = join(target.directory, index === 0 ? target.fileName : `${stem}-${index}${extension}`);
+      try {
+        await link(tempPath, candidate);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (target.unique && code === "EEXIST") continue;
+        if (code === "EEXIST") throw new HomeboxMcpError("validation", "saveTo already exists; choose another path or use saveDirectory");
+        if (code === "EPERM" || code === "EACCES") {
+          throw new HomeboxMcpError("validation", `Could not publish the download file: permission denied (${code}). Check HOMEBOX_MCP_LOCAL_FILE_ROOT permissions.`);
+        }
+        if (["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"].includes(code ?? "")) {
+          throw new HomeboxMcpError("validation", `Could not publish the download file: hard links are not supported on this filesystem (${code}). Move HOMEBOX_MCP_LOCAL_FILE_ROOT to a supported filesystem.`);
+        }
+        throw new HomeboxMcpError("validation", "Could not create the download file");
+      }
+      await unlink(tempPath).catch(() => undefined);
+      return candidate;
+    }
+    throw new HomeboxMcpError("validation", "Could not find a free file name in saveDirectory");
+  }
+
+  async saveDownload(file: DownloadedFile, options: SaveDownloadOptions): Promise<SavedDownload> {
+    const bytes = Buffer.from(file.base64, "base64");
+    if (bytes.byteLength > this.maxDownloadBytes) {
+      throw new HomeboxMcpError("validation", `Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES (${this.maxDownloadBytes})`);
+    }
+    const target = await this.prepareSaveTarget(options, file.contentType);
+    const savedPath = await this.writeDownloadFile(target.directory, target.fileName, bytes, target.unique);
+    return this.savedDownloadResult(savedPath, file.contentType, bytes.byteLength);
+  }
+
+  private async writeDownloadFile(directory: string, fileName: string, bytes: Buffer, unique: boolean): Promise<string> {
+    const extension = extname(fileName);
+    const stem = extension ? fileName.slice(0, -extension.length) : fileName;
+    const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
+    const attempts = unique ? 100 : 1;
+
+    for (let index = 0; index < attempts; index += 1) {
+      const candidate = join(directory, index === 0 ? fileName : `${stem}-${index}${extension}`);
+      let handle: FileHandle;
+      try {
+        handle = await open(candidate, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (unique && code === "EEXIST") continue;
+        if (code === "EEXIST") throw new HomeboxMcpError("validation", "saveTo already exists; choose another path or use saveDirectory");
+        throw new HomeboxMcpError("validation", "Could not create the download file");
+      }
+      try {
+        await handle.writeFile(bytes);
+      } catch {
+        await handle.close().catch(() => undefined);
+        await unlink(candidate).catch(() => undefined);
+        throw new HomeboxMcpError("validation", "Could not write the download file");
+      }
+      await handle.close();
+      return candidate;
+    }
+    throw new HomeboxMcpError("validation", "Could not find a free file name in saveDirectory");
   }
 
   async apiRequest(method: string, path: string, options: RequestOptions = {}): Promise<unknown> {
@@ -721,16 +1233,26 @@ export class HomeboxClient {
   }
 
   private async rawRequest<T>(method: string, path: string, options: RequestOptions, allowRedirect: boolean, consume: (response: Response) => Promise<T>): Promise<T> {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+    const streamedBody = options.body instanceof StreamedMultipartBody ? options.body : undefined;
+    const externalSignal = requestSignal();
+    const { signal, clear } = timeoutSignal(this.timeoutMs, externalSignal);
     try {
+      if (this.readOnly && !isReadOnlyAllowed(method, path)) {
+        throw new HomeboxMcpError("validation", `Read-only mode (HOMEBOX_MCP_READ_ONLY) blocks ${method.toUpperCase()} ${path.split("?")[0]}. Disable read-only mode to make changes.`);
+      }
+      if (externalSignal?.aborted) throw new HomeboxMcpError("network", "Homebox API request was cancelled");
       const headers = new Headers(options.headers);
       if (options.token) headers.set("Authorization", authHeader(options.token));
       const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
-      const init: RequestInit = { method: method.toUpperCase(), headers, signal: controller.signal, redirect: "manual" };
+      const init: RequestInit & { duplex?: "half" } = { method: method.toUpperCase(), headers, signal, redirect: "manual" };
       if (options.body !== undefined) {
         if (isFormData) {
           init.body = options.body as BodyInit;
+        } else if (streamedBody) {
+          headers.set("Content-Type", streamedBody.contentType);
+          headers.set("Content-Length", String(streamedBody.contentLength));
+          init.body = streamedBody.stream as BodyInit;
+          init.duplex = "half";
         } else {
           headers.set("Content-Type", "application/json");
           init.body = JSON.stringify(options.body);
@@ -742,10 +1264,12 @@ export class HomeboxClient {
       return await consume(response);
     } catch (error) {
       if (error instanceof HomeboxMcpError) throw error;
+      if (externalSignal?.aborted) throw new HomeboxMcpError("network", "Homebox API request was cancelled");
       if ((error as Error).name === "AbortError") throw new HomeboxMcpError("network", `Homebox API timed out after ${this.timeoutMs}ms`);
       throw new HomeboxMcpError("network", `Homebox API request failed: ${(error as Error).message}`);
     } finally {
-      clearTimeout(timeout);
+      if (streamedBody) await streamedBody.stream.cancel().catch(() => undefined);
+      clear();
     }
   }
 
@@ -808,14 +1332,79 @@ export class HomeboxClient {
     });
   }
 
+  private async multipartFileStream(fieldName: string, filePath: string, fileName?: string, contentType?: string, fields: Record<string, unknown> = {}): Promise<StreamedMultipartBody> {
+    const { resolvedPath, handle, size } = await this.openLocalFile(filePath);
+    try {
+      const boundary = `----homebox-mcp-${randomUUID()}`;
+      const resolvedFileName = safeFileName(fileName ?? basename(resolvedPath), "attachment");
+      const name = multipartHeaderValue(resolvedFileName);
+      const head = Buffer.from(
+        `--${boundary}\r\n` +
+          `Content-Disposition: form-data; name="${multipartHeaderValue(fieldName)}"; filename="${name}"\r\n` +
+          `Content-Type: ${multipartContentType(contentType)}\r\n\r\n`,
+      );
+      const tailParts: string[] = [];
+      for (const [key, value] of Object.entries({ ...fields, name: fields.name ?? resolvedFileName })) {
+        if (value === undefined || value === null) continue;
+        tailParts.push(`--${boundary}\r\nContent-Disposition: form-data; name="${multipartHeaderValue(key)}"\r\n\r\n${String(value)}\r\n`);
+      }
+      tailParts.push(`--${boundary}--\r\n`);
+      const tail = Buffer.from(`\r\n${tailParts.join("")}`);
+
+      let position = 0;
+      let phase: "head" | "file" | "tail" | "done" = "head";
+      let closed = false;
+      const closeHandle = async () => {
+        if (closed) return;
+        closed = true;
+        await handle.close().catch(() => undefined);
+      };
+      const stream = new ReadableStream<Uint8Array>({
+        pull: async (controller) => {
+          try {
+            throwIfAborted();
+            if (phase === "head") {
+              phase = "file";
+              controller.enqueue(head);
+              return;
+            }
+            if (phase === "file") {
+              if (position < size) {
+                const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, size - position));
+                const { bytesRead } = await handle.read(chunk, 0, chunk.byteLength, position);
+                if (bytesRead === 0) throw new HomeboxMcpError("validation", "Local file changed while it was being uploaded");
+                position += bytesRead;
+                controller.enqueue(chunk.subarray(0, bytesRead));
+                return;
+              }
+              phase = "tail";
+            }
+            phase = "done";
+            controller.enqueue(tail);
+            controller.close();
+            await closeHandle();
+          } catch (error) {
+            await closeHandle();
+            controller.error(error);
+          }
+        },
+        cancel: closeHandle,
+      });
+      return new StreamedMultipartBody(stream, `multipart/form-data; boundary=${boundary}`, head.byteLength + size + tail.byteLength);
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      throw error;
+    }
+  }
+
   private multipartFile(fieldName: string, fileName: string, base64: string, contentType?: string, fields: Record<string, unknown> = {}): FormData {
     const bytes = Buffer.from(base64, "base64");
     if (bytes.byteLength > this.maxUploadBytes) {
       throw new HomeboxMcpError("validation", `Upload exceeds HOMEBOX_MCP_MAX_UPLOAD_BYTES (${this.maxUploadBytes})`);
     }
     const form = new FormData();
-    const blob = new Blob([bytes], { type: contentType ?? "application/octet-stream" });
-    form.append(fieldName, blob, fileName);
+    const blob = new Blob([bytes], { type: multipartContentType(contentType) });
+    form.append(fieldName, blob, safeFileName(fileName, "attachment"));
     for (const [key, value] of Object.entries(fields)) {
       if (value !== undefined && value !== null) form.append(key, String(value));
     }
@@ -826,6 +1415,15 @@ export class HomeboxClient {
 export function authHeader(token: string): string {
   const trimmed = token.trim();
   return trimmed.startsWith("Bearer ") ? trimmed : `Bearer ${trimmed}`;
+}
+
+function timeoutSignal(timeoutMs: number, external?: AbortSignal): { signal: AbortSignal; clear: () => void } {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  return {
+    signal: external ? AbortSignal.any([controller.signal, external]) : controller.signal,
+    clear: () => clearTimeout(timeout),
+  };
 }
 
 async function requestPublicUrl(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
@@ -864,20 +1462,20 @@ async function requestPublicUrl(url: URL, signal: AbortSignal): Promise<Incoming
 
 async function fetchPublicUrlLimited(rawUrl: string, timeoutMs: number, limit: number, limitLabel: string): Promise<{ url: URL; headers: IncomingMessage["headers"]; buffer: Buffer }> {
   let current = publicHttpUrl(rawUrl);
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const externalSignal = requestSignal();
+  const { signal, clear } = timeoutSignal(timeoutMs, externalSignal);
   try {
     for (let redirects = 0; redirects <= 5; redirects += 1) {
-      const response = await requestPublicUrl(current, controller.signal);
+      const response = await requestPublicUrl(current, signal);
       if (isRedirectStatus(response.statusCode ?? 0)) {
-        response.resume();
+        response.destroy();
         const location = headerValue(response.headers.location);
         if (!location) throw new HomeboxMcpError("validation", "Public URL redirect did not include Location header");
         current = publicHttpUrl(new URL(location, current).toString());
         continue;
       }
       if ((response.statusCode ?? 0) < 200 || (response.statusCode ?? 0) >= 300) {
-        response.resume();
+        response.destroy();
         throw new HomeboxMcpError("network", `Public URL fetch failed (${response.statusCode})`);
       }
       const contentLengthHeader = headerValue(response.headers["content-length"]);
@@ -892,10 +1490,11 @@ async function fetchPublicUrlLimited(rawUrl: string, timeoutMs: number, limit: n
     throw new HomeboxMcpError("validation", "Public URL redirect limit exceeded");
   } catch (error) {
     if (error instanceof HomeboxMcpError) throw error;
+    if (externalSignal?.aborted) throw new HomeboxMcpError("network", "Public URL fetch was cancelled");
     if ((error as Error).name === "AbortError") throw new HomeboxMcpError("network", `Public URL fetch timed out after ${timeoutMs}ms`);
     throw new HomeboxMcpError("network", `Public URL fetch failed: ${(error as Error).message}`);
   } finally {
-    clearTimeout(timeout);
+    clear();
   }
 }
 
@@ -920,6 +1519,7 @@ async function readFetchResponseLimited(response: Response, limit: number, messa
   let total = 0;
   try {
     while (true) {
+      throwIfAborted();
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
@@ -935,10 +1535,30 @@ async function readFetchResponseLimited(response: Response, limit: number, messa
   return Buffer.concat(chunks, total);
 }
 
+async function* responseChunks(response: Response): AsyncGenerator<Uint8Array> {
+  const reader = response.body?.getReader();
+  if (!reader) return;
+  let finished = false;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        finished = true;
+        break;
+      }
+      yield value;
+    }
+  } finally {
+    if (!finished) await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
 async function readIncomingLimited(response: IncomingMessage, limit: number, message: string): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of response) {
+    throwIfAborted();
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
     total += buffer.byteLength;
     if (total > limit) {
@@ -954,6 +1574,7 @@ async function readFileHandleLimited(handle: FileHandle, limit: number): Promise
   const chunks: Buffer[] = [];
   let total = 0;
   while (true) {
+    throwIfAborted();
     const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, limit + 1 - total));
     const { bytesRead } = await handle.read(chunk, 0, chunk.byteLength, total);
     if (bytesRead === 0) break;
@@ -973,17 +1594,61 @@ function mediaType(value: string | undefined): string | undefined {
   return value?.split(";", 1)[0].trim().toLowerCase() || undefined;
 }
 
+const HEIF_BRANDS = new Set(["heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1"]);
+const HEIF_CONTAINERS = new Set(["meta", "iprp", "ipco"]);
+
+function heifPixelCount(buffer: Buffer): number | undefined {
+  let maxPixels = 0;
+  let found = false;
+
+  const walk = (start: number, end: number): void => {
+    let offset = start;
+    while (offset + 8 <= end) {
+      const size = buffer.readUInt32BE(offset);
+      const type = buffer.toString("ascii", offset + 4, offset + 8);
+      const header = size === 1 ? 16 : 8;
+      const boxSize = size === 1 ? Number(buffer.readBigUInt64BE(offset + 8)) : size === 0 ? end - offset : size;
+      if (boxSize < header || offset + boxSize > end) return;
+      const body = offset + header;
+      const bodyEnd = offset + boxSize;
+
+      if (type === "ispe" && bodyEnd - body >= 12) {
+        const width = buffer.readUInt32BE(body + 4);
+        const height = buffer.readUInt32BE(body + 8);
+        if (width > 0 && height > 0) {
+          found = true;
+          maxPixels = Math.max(maxPixels, width * height);
+        }
+      } else if (HEIF_CONTAINERS.has(type)) {
+        walk(body + (type === "meta" ? 4 : 0), bodyEnd);
+      }
+      offset += boxSize;
+    }
+  };
+
+  walk(0, buffer.length);
+  return found ? maxPixels : undefined;
+}
+
 function detectImageContentType(buffer: Buffer): string | undefined {
   if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return "image/jpeg";
   if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
   if (buffer.length >= 12 && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") return "image/webp";
+  if (buffer.length >= 12 && buffer.toString("ascii", 4, 8) === "ftyp" && HEIF_BRANDS.has(buffer.toString("ascii", 8, 12))) return "image/heic";
   return undefined;
 }
 
 function assertMatchingImageContentType(provided: string | undefined, detected: string): void {
   const normalized = mediaType(provided);
   if (!normalized) return;
-  const aliases: Record<string, string> = { "image/jpg": "image/jpeg", "image/pjpeg": "image/jpeg", "image/x-png": "image/png" };
+  const aliases: Record<string, string> = {
+    "image/jpg": "image/jpeg",
+    "image/pjpeg": "image/jpeg",
+    "image/x-png": "image/png",
+    "image/heif": "image/heic",
+    "image/heic-sequence": "image/heic",
+    "image/heif-sequence": "image/heic",
+  };
   if ((aliases[normalized] ?? normalized) !== detected) {
     throw new HomeboxMcpError("validation", `Image Content-Type ${normalized} does not match detected file type ${detected}`);
   }
@@ -997,6 +1662,14 @@ function pathIsWithin(root: string, candidate: string): boolean {
 
 function isRedirectStatus(status: number): boolean {
   return [301, 302, 303, 307, 308].includes(status);
+}
+
+function isReadOnlyAllowed(method: string, path: string): boolean {
+  const verb = method.toUpperCase();
+  if (verb === "GET" || verb === "HEAD" || verb === "OPTIONS") return true;
+  if (verb !== "POST") return false;
+  const pathname = path.split("?")[0];
+  return pathname === "/api/v1/users/login" || pathname === "/api/v1/users/logout" || pathname === "/api/v1/users/logout/all";
 }
 
 function headerValue(value: string | string[] | number | undefined): string | undefined {
@@ -1137,8 +1810,50 @@ function fileNameFromUrl(url: URL): string | undefined {
   return name || undefined;
 }
 
-function safeFileName(value: string): string {
-  return value.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim() || "photo";
+function multipartHeaderValue(value: string): string {
+  return value.replace(/[\r\n"]/g, "_");
+}
+
+const MIME_TYPE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?:\s*;\s*[!#$%&'*+.^_`|~0-9A-Za-z-]+=(?:[!#$%&'*+.^_`|~0-9A-Za-z-]+|"(?:[^"\\\r\n]|\\.)*"))*$/;
+
+function multipartContentType(value: string | undefined): string {
+  const normalized = value?.trim();
+  if (!normalized) return "application/octet-stream";
+  if (/[\u0000-\u001f\u007f]/.test(normalized) || !MIME_TYPE.test(normalized)) {
+    throw new HomeboxMcpError("validation", "contentType must be a valid MIME type without control characters");
+  }
+  return normalized;
+}
+
+function jpegFileName(value: string): string {
+  const extension = extname(value);
+  const stem = extension ? value.slice(0, -extension.length) : value;
+  return `${stem || "photo"}.jpg`;
+}
+
+function safeFileName(value: string, fallback = "photo"): string {
+  return value.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim() || fallback;
+}
+
+const MIME_EXTENSIONS: Record<string, string> = {
+  "application/json": ".json",
+  "application/pdf": ".pdf",
+  "application/xml": ".xml",
+  "application/zip": ".zip",
+  "image/gif": ".gif",
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/webp": ".webp",
+  "text/csv": ".csv",
+  "text/plain": ".txt",
+  "text/xml": ".xml",
+};
+
+function safeDownloadFileName(value: string, contentType?: string): string {
+  const sanitized = value.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim() || "attachment";
+  if (extname(sanitized)) return sanitized;
+  const extension = contentType ? MIME_EXTENSIONS[mediaType(contentType) ?? ""] : undefined;
+  return extension ? `${sanitized}${extension}` : sanitized;
 }
 
 function isBlockedIp(host: string): boolean {

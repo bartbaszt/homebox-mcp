@@ -12,8 +12,18 @@ import { isAbsolute, parse, relative, resolve, sep } from "node:path";
 
 import { HomeboxMcpError } from "./errors.js";
 
+export type TransportKind = "http" | "stdio";
+export type ToolProfile = "full" | "core" | "attachments";
+export type ResultMode = "structured" | "compatible";
+
 export interface AppConfig {
   homeboxBaseUrl: string;
+  /** MCP transport. Defaults to Streamable HTTP; stdio is selected with --stdio or HOMEBOX_MCP_TRANSPORT=stdio. */
+  transport?: TransportKind;
+  /** Optional Homebox token used as the default stdio session, so local harnesses need no login round-trip. */
+  homeboxToken?: string;
+  /** Optional display name for the HOMEBOX_TOKEN session. */
+  homeboxUsername?: string;
   host: string;
   port: number;
   mcpPath: string;
@@ -25,6 +35,23 @@ export interface AppConfig {
   tlsCertPath?: string;
   dataDir?: string;
   localFileRoot?: string;
+  readOnly?: boolean;
+  /** Allows saveTo/saveDirectory downloads to write beneath HOMEBOX_MCP_LOCAL_FILE_ROOT. Defaults to !readOnly. */
+  allowLocalWrites?: boolean;
+  /** Maximum decoded HEIC pixel count. Defaults to 40 megapixels. */
+  maxImagePixels?: number;
+  /** Maximum concurrent HEIC conversions. Defaults to 1. */
+  heicConcurrency?: number;
+  /** HEIC conversion timeout in milliseconds. Defaults to 30000. */
+  heicTimeoutMs?: number;
+  /** Pre-auth per-IP requests per minute for MCP routes. Defaults to 300. */
+  ipRateLimitPerMinute?: number;
+  /** Post-auth per-principal requests per minute for MCP routes. Defaults to 1200. */
+  principalRateLimitPerMinute?: number;
+  /** Tool result rendering. `compatible` duplicates structured data as JSON text. Defaults to structured. */
+  resultMode?: ResultMode;
+  /** Tool surface exposed over MCP. Defaults to full. */
+  toolProfile?: ToolProfile;
   timeoutMs: number;
   maxUploadBytes: number;
   maxDownloadBytes: number;
@@ -62,6 +89,27 @@ function readBool(env: NodeJS.ProcessEnv, key: string, fallback = false): boolea
   const raw = env[key];
   if (!raw) return fallback;
   return ["1", "true", "yes", "on"].includes(raw.trim().toLowerCase());
+}
+
+function readResultMode(env: NodeJS.ProcessEnv): ResultMode {
+  const value = env.HOMEBOX_MCP_RESULT_MODE?.trim().toLowerCase();
+  if (!value || value === "structured") return "structured";
+  if (value === "compatible") return "compatible";
+  throw new HomeboxMcpError("config", "HOMEBOX_MCP_RESULT_MODE must be 'structured' or 'compatible'");
+}
+
+function readToolProfile(env: NodeJS.ProcessEnv): ToolProfile {
+  const raw = env.HOMEBOX_MCP_TOOL_PROFILE?.trim().toLowerCase();
+  if (!raw || raw === "full") return "full";
+  if (raw === "core" || raw === "attachments") return raw;
+  throw new HomeboxMcpError("config", "HOMEBOX_MCP_TOOL_PROFILE must be 'full', 'core' or 'attachments'");
+}
+
+function readTransport(env: NodeJS.ProcessEnv): TransportKind {
+  const raw = env.HOMEBOX_MCP_TRANSPORT?.trim().toLowerCase();
+  if (!raw || raw === "http" || raw === "streamable-http") return "http";
+  if (raw === "stdio") return "stdio";
+  throw new HomeboxMcpError("config", "HOMEBOX_MCP_TRANSPORT must be 'http' or 'stdio'");
 }
 
 function readTrustProxy(env: NodeJS.ProcessEnv): string[] | undefined {
@@ -158,7 +206,8 @@ export function normalizeHomeboxUrl(raw: string): string {
   }
 }
 
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: { transport?: TransportKind } = {}): AppConfig {
+  const transport = options.transport ?? readTransport(env);
   const homeboxBaseUrl = normalizeHomeboxUrl(env.HOMEBOX_BASE_URL ?? env.HOMEBOX_URL ?? "");
   const mcpPath = env.HOMEBOX_MCP_PATH?.trim() || "/mcp";
   if (!mcpPath.startsWith("/")) throw new HomeboxMcpError("config", "HOMEBOX_MCP_PATH must start with '/'");
@@ -172,12 +221,33 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     allowInsecureHttp: readBool(env, "HOMEBOX_MCP_OAUTH_ALLOW_INSECURE_HTTP"),
     allowedRedirectOrigins: readAllowedRedirectOrigins(env),
   };
-  validateOAuthUrls(oauth);
+  if (transport === "stdio") {
+    if (oauth.enabled) {
+      throw new HomeboxMcpError("config", "HOMEBOX_MCP_OAUTH_ENABLED is not supported with the stdio transport; use the HTTP transport for OAuth");
+    }
+  } else {
+    validateOAuthUrls(oauth);
+  }
 
   const apiToken = env.HOMEBOX_MCP_API_TOKEN?.trim() || undefined;
   const host = env.HOMEBOX_MCP_HOST?.trim() || "127.0.0.1";
+  const readOnly = readBool(env, "HOMEBOX_MCP_READ_ONLY");
+  const maxImagePixels = readInt(env, "HOMEBOX_MCP_MAX_IMAGE_PIXELS", 40_000_000);
+  const heicConcurrency = readInt(env, "HOMEBOX_MCP_HEIC_CONCURRENCY", 1);
+  const heicTimeoutMs = readInt(env, "HOMEBOX_MCP_HEIC_TIMEOUT_MS", 30_000);
+  const ipRateLimitPerMinute = readInt(env, "HOMEBOX_MCP_IP_RATE_LIMIT_PER_MINUTE", 300);
+  const principalRateLimitPerMinute = readInt(env, "HOMEBOX_MCP_PRINCIPAL_RATE_LIMIT_PER_MINUTE", 1_200);
+  const resultMode = readResultMode(env);
+  if (maxImagePixels < 1) throw new HomeboxMcpError("config", "HOMEBOX_MCP_MAX_IMAGE_PIXELS must be at least 1");
+  if (heicConcurrency < 1 || heicConcurrency > 4) throw new HomeboxMcpError("config", "HOMEBOX_MCP_HEIC_CONCURRENCY must be between 1 and 4");
+  if (heicTimeoutMs < 1) throw new HomeboxMcpError("config", "HOMEBOX_MCP_HEIC_TIMEOUT_MS must be at least 1");
+  if (ipRateLimitPerMinute < 1) throw new HomeboxMcpError("config", "HOMEBOX_MCP_IP_RATE_LIMIT_PER_MINUTE must be at least 1");
+  if (principalRateLimitPerMinute < 1) throw new HomeboxMcpError("config", "HOMEBOX_MCP_PRINCIPAL_RATE_LIMIT_PER_MINUTE must be at least 1");
   const config: AppConfig = {
     homeboxBaseUrl,
+    transport,
+    homeboxToken: transport === "stdio" ? env.HOMEBOX_TOKEN?.trim() || undefined : undefined,
+    homeboxUsername: transport === "stdio" ? env.HOMEBOX_USERNAME?.trim() || undefined : undefined,
     host,
     port: readInt(env, "HOMEBOX_MCP_PORT", 3000),
     mcpPath,
@@ -189,6 +259,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     tlsCertPath: env.HOMEBOX_MCP_TLS_CERT?.trim() || undefined,
     dataDir: env.HOMEBOX_MCP_DATA_DIR?.trim() || undefined,
     localFileRoot: env.HOMEBOX_MCP_LOCAL_FILE_ROOT?.trim() || undefined,
+    readOnly,
+    allowLocalWrites: readBool(env, "HOMEBOX_MCP_ALLOW_LOCAL_WRITES", !readOnly),
+    maxImagePixels,
+    heicConcurrency,
+    heicTimeoutMs,
+    ipRateLimitPerMinute,
+    principalRateLimitPerMinute,
+    resultMode,
+    toolProfile: readToolProfile(env),
     timeoutMs: readInt(env, "HOMEBOX_API_TIMEOUT_MS", 30_000),
     maxUploadBytes: readInt(env, "HOMEBOX_MCP_MAX_UPLOAD_BYTES", 10 * 1024 * 1024),
     maxDownloadBytes: readInt(env, "HOMEBOX_MCP_MAX_DOWNLOAD_BYTES", 10 * 1024 * 1024),
@@ -200,6 +279,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
 export function validateConfigSecurity(config: AppConfig): void {
   config.homeboxBaseUrl = normalizeHomeboxUrl(config.homeboxBaseUrl);
+  if (config.transport === "stdio") {
+    // stdio has no listener, OAuth endpoints, TLS or CORS surface; only file access still needs guarding.
+    validateLocalFileRoot(config);
+    return;
+  }
   if (config.oauth?.enabled) validateOAuthUrls(config.oauth);
   validateOAuthResourceBinding(config);
   validateAllowedRedirectOrigins(config);

@@ -518,7 +518,7 @@ describe("Homebox client", () => {
 
     const limited = new HomeboxClient("http://127.0.0.1", 5_000, 4, 1024, root);
     await expect(limited.readLocalPhotoFile("photo.png")).rejects.toThrow(/MAX_UPLOAD_BYTES/);
-    expect(() => client.validateBase64Photo(Buffer.from("not-an-image").toString("base64"), "photo.jpg", "image/jpeg")).toThrow(/recognized JPEG/);
+    await expect(client.validateBase64Photo(Buffer.from("not-an-image").toString("base64"), "photo.jpg", "image/jpeg")).rejects.toThrow(/recognized JPEG/);
   });
 
   it("paginates locations and GET-merges safe location updates", async () => {

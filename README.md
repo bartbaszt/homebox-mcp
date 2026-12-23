@@ -2,13 +2,14 @@
 
 Unofficial third-party MCP server for Homebox. It is not affiliated with or endorsed by Homebox.
 
-The server exposes one configured Homebox instance to external agents over MCP Streamable HTTP. It supports many Homebox users through ChatGPT-compatible OAuth connections or in-memory `sessionKey` sessions, and exposes Homebox groups as collections.
+The server exposes one configured Homebox instance to external agents over MCP Streamable HTTP, or to local harnesses over stdio. It supports many Homebox users through ChatGPT-compatible OAuth connections or in-memory `sessionKey` sessions, and exposes Homebox groups as collections.
 
 This project was built with AI assistance.
 
 ## Features
 
 - Remote MCP endpoint over HTTP or direct HTTPS.
+- Native stdio transport for local MCP harnesses (`--stdio` or `HOMEBOX_MCP_TRANSPORT=stdio`), with an optional `HOMEBOX_TOKEN` default session.
 - MCP endpoint bearer-token guard or OAuth 2.1 authorization-code + PKCE for external access.
 - ChatGPT Apps/Connectors OAuth flow with DCR, protected resource metadata and bearer tokens stored by the MCP client.
 - Homebox username/password login tool; password is never stored.
@@ -21,6 +22,8 @@ This project was built with AI assistance.
 
 ## Setup
 
+From source:
+
 ```powershell
 npm install
 Copy-Item .env.example .env
@@ -28,6 +31,14 @@ Copy-Item .env.example .env
 npm run build
 npm start
 ```
+
+Or run the published package without a local checkout:
+
+```powershell
+npx -y @bartbaszt/homebox-mcp --stdio
+```
+
+The package is published on npm as `@bartbaszt/homebox-mcp` and listed in the official MCP Registry as `io.github.bartbaszt/homebox-mcp`.
 
 Required env:
 
@@ -43,6 +54,20 @@ http://127.0.0.1:3000/mcp
 ```
 
 The Node default listener is `127.0.0.1`. Docker sets `HOMEBOX_MCP_HOST=0.0.0.0`, and startup fails unless `HOMEBOX_MCP_API_TOKEN` is set or OAuth is enabled. Placeholder API tokens such as `change-me` are rejected.
+
+### Local stdio harnesses
+
+Claude Desktop and other stdio-only clients can launch the server directly, without `mcp-remote`:
+
+```powershell
+$env:HOMEBOX_BASE_URL = "https://homebox.example.com"
+$env:HOMEBOX_TOKEN = "<Homebox API token>" # optional default session
+npx -y @bartbaszt/homebox-mcp --stdio
+```
+
+From a local checkout, use `npm run build` and then `node dist/index.js --stdio`.
+
+`HOMEBOX_TOKEN` pre-registers a session named `default`, so tools can be called without `sessionKey`. Without it, call `homebox_login` first and pass the returned `sessionKey`. Stdout carries the MCP protocol; diagnostics go to stderr. See [docs/STDIO.md](docs/STDIO.md) for a client configuration example.
 
 External agents should connect to the public address and send:
 
@@ -146,7 +171,16 @@ Optional browser clients:
 
 Optional local photo access:
 
-- `HOMEBOX_MCP_LOCAL_FILE_ROOT`: optional root enabling workflow `filePath` photo uploads. Without it, `filePath` is disabled. Resolved files must remain beneath this root. Never point it at `HOMEBOX_MCP_DATA_DIR` or another directory containing OAuth data or secrets.
+- `HOMEBOX_MCP_LOCAL_FILE_ROOT`: optional root enabling workflow `filePath` photo uploads, attachment upload `filePath`, and attachment download `saveTo`/`saveDirectory`. Without it, these are disabled. Resolved files must remain beneath this root. Never point it at `HOMEBOX_MCP_DATA_DIR` or another directory containing OAuth data or secrets.
+
+Optional safety control:
+
+- `HOMEBOX_MCP_READ_ONLY`: set to `true` to reject every Homebox write at the client layer, including `homebox_api_request` and destructive actions. Reads, tool discovery, login and logout still work. `GET /health` reports `readOnly`. This is defense in depth, not a replacement for Homebox authorization.
+- `HOMEBOX_MCP_ALLOW_LOCAL_WRITES`: controls `saveTo`/`saveDirectory` downloads under `HOMEBOX_MCP_LOCAL_FILE_ROOT`. Unset defaults to the opposite of read-only, so read-only mode also blocks local saves. Set `true` to allow local saves while Homebox stays read-only, or `false` to block them in normal mode. `GET /health` reports `allowLocalWrites`.
+- `HOMEBOX_MCP_IP_RATE_LIMIT_PER_MINUTE` / `HOMEBOX_MCP_PRINCIPAL_RATE_LIMIT_PER_MINUTE`: pre-auth per-IP and post-auth per-principal MCP request limits. Defaults are `300` and `1200`.
+- `HOMEBOX_MCP_RESULT_MODE`: `structured` (default) keeps short text plus `structuredContent`; `compatible` also renders structured data as JSON text for older clients.
+- Destructive tools require `confirm=true` in the call: deletes, duplicate-photo cleanup, inventory wipe, time-field zeroing, member removal, and mutating `homebox_api_request` calls. This gate is independent of read-only mode.
+- `HOMEBOX_MCP_TOOL_PROFILE`: `full` (default), `core` or `attachments`. Profiles filter registration so harnesses with small tool limits see fewer tools: `core` keeps reads, auth and common inventory writes; `attachments` keeps attachment/photo tools plus auth. `GET /health` reports the active profile.
 
 ChatGPT connects to the public `/mcp` URL. On first auth, the browser form logs into Homebox once, the password is discarded, and ChatGPT stores the OAuth token pair in connector settings. Tool calls can then omit `sessionKey` and raw Homebox tokens.
 
@@ -173,6 +207,11 @@ With OAuth-enabled ChatGPT connectors:
 1. Connect the ChatGPT app to the public `/mcp` URL.
 2. Review the consent screen, then complete the OAuth login form with Homebox credentials and press Authorize.
 3. Call tools directly; `sessionKey` is not required.
+
+With stdio and `HOMEBOX_TOKEN`:
+
+1. Call tools directly; the token is the default session.
+2. Call `homebox_list_sessions` to see the `default` session, or `homebox_login` to create another one.
 
 With static MCP auth or local agents:
 
@@ -203,7 +242,7 @@ With static MCP auth or local agents:
 - Assets/barcode/QR: `homebox_get_asset_by_asset_id`, `homebox_search_from_barcode`, `homebox_create_qr_code`.
 - Workflows: `homebox_resolve_tags`, `homebox_resolve_location`, `homebox_find_or_create_location`, `homebox_create_item_full`, `homebox_upload_primary_photo_from_file`, `homebox_replace_primary_photo`, `homebox_ensure_primary_photo`, `homebox_cleanup_duplicate_photos`, `homebox_upsert_items_bulk`, `homebox_import_items_bulk`.
 
-Workflow photo tools prefer public `imageUrl`/`photoUrl` values. Server-local `filePath` is an explicit operator opt-in: it is disabled unless `HOMEBOX_MCP_LOCAL_FILE_ROOT` is configured, and resolved paths are confined beneath that root. Never expose `HOMEBOX_MCP_DATA_DIR` through this setting. Direct `base64` is the fallback.
+Workflow photo tools prefer public `imageUrl`/`photoUrl` values. Server-local `filePath` is an explicit operator opt-in: it is disabled unless `HOMEBOX_MCP_LOCAL_FILE_ROOT` is configured, and resolved paths are confined beneath that root. The same root enables `filePath` on attachment and photo uploads (streamed from disk in bounded chunks, except HEIC/HEIF which is decoded to JPEG in a guarded worker with pixel, concurrency and timeout limits) and `saveTo`/`saveDirectory` on attachment downloads (streamed to disk), so file content does not pass through the model context. Never expose `HOMEBOX_MCP_DATA_DIR` through this setting. Direct `base64` is the fallback. Temporary snapshots and `.part` files live under `HOMEBOX_MCP_LOCAL_FILE_ROOT/.homebox-mcp-tmp/<instance>/`; startup cleanup removes only stale instance directories, and saved files must be on the same filesystem because publication uses hard links.
 
 Homebox UI field mapping for item/entity tools:
 
@@ -272,6 +311,15 @@ $env:HOMEBOX_E2E = "1"
 $env:HOMEBOX_TEST_ACCESS_FILE = "C:\__program\HomeboxAiHelper\.test-access"
 npm run test:e2e
 ```
+
+Write E2E runs only with an explicit destructive flag, creates uniquely named test data, and deletes it afterwards. Use a dedicated test account:
+
+```powershell
+$env:HOMEBOX_E2E_DESTRUCTIVE = "1"
+npm run test:e2e
+```
+
+The same `HOMEBOX_E2E=1` run includes the real OAuth consent and PKCE flow.
 
 Do not commit `.env`, `.test-access`, tokens, credentials, or captured request bodies containing secrets.
 

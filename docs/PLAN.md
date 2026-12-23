@@ -20,7 +20,7 @@ Create a remote MCP server for one Homebox instance. External agents connect ove
 2. Transfer HomeboxAiHelper rules that matter for API auth, item updates, secrets, and tests.
 3. Implement Homebox API client and session store.
 4. Implement Streamable HTTP MCP server with API-token guard.
-5. Register Homebox tools with read-only/destructive annotations.
+5. Register Homebox tools with read-only/destructive annotations and confirmation gates.
 6. Add mocked integration tests for auth, client behavior, merge PUT, and MCP endpoint auth.
 7. Add real E2E test over HTTP MCP transport using HomeboxAiHelper `.test-access`.
 8. Run install, build, mocked tests, and real E2E.

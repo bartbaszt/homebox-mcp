@@ -8,6 +8,8 @@ For ChatGPT-compatible OAuth connectors, connect to the public `/mcp` URL and co
 
 Server operators should set `HOMEBOX_MCP_DATA_DIR` to persist OAuth client registrations and tokens. Without it, restarting Homebox MCP invalidates existing ChatGPT connector tokens and requires reconnecting.
 
+For the stdio transport in a local harness, the server may be started with `HOMEBOX_TOKEN`. That token is the default session, so tools can be called without `sessionKey`. Without `HOMEBOX_TOKEN`, use `homebox_login` as below. OAuth is HTTP-only.
+
 For static MCP auth or local clients:
 
 1. Call `homebox_status` to verify the target Homebox instance.
@@ -184,18 +186,34 @@ Use `homebox_resolve_tags` with `labels` or `names`. It dedupes names, prefers e
 
 ## Photos And Attachments
 
-Workflow photo tools prefer public `imageUrl` or `photoUrl` values. Server-local `filePath` is disabled unless the operator explicitly configures `HOMEBOX_MCP_LOCAL_FILE_ROOT`. The server confines resolved paths beneath that root, reads the file, base64-encodes it and uploads it. Never set this root to `HOMEBOX_MCP_DATA_DIR` or another directory containing OAuth data or secrets. Direct `base64` with `fileName` is the fallback.
+Workflow photo tools prefer public `imageUrl` or `photoUrl` values. Server-local `filePath` is disabled unless the operator explicitly configures `HOMEBOX_MCP_LOCAL_FILE_ROOT`. The server confines resolved paths beneath that root. Photo and attachment uploads stream from disk in bounded chunks; HEIC/HEIF photos are fully decoded and converted to JPEG in an isolated worker, with a decoded-pixel limit, concurrency limit and timeout. The same root lets attachment download tools stream saves with `saveTo` or `saveDirectory` to disk, so large files stay out of the model context. Never set this root to `HOMEBOX_MCP_DATA_DIR` or another directory containing OAuth data or secrets. Direct `base64` with `fileName` is the fallback. Temporary files stay in `.homebox-mcp-tmp/<instance>/` under this root, and saved files must be on the same filesystem because publication uses hard links.
 
 Use full-size product images for primary photos. Do not upload externally generated thumbnails as primary photos unless the user explicitly wants the small image.
 
-`homebox_upload_attachment` uploads base64 files as regular item attachments. If `primary=true` and `contentType` is `image/jpeg` or `image/png`, Homebox sets it as the primary item photo and may generate its own thumbnail.
+## Read-Only Mode
+
+Operators can set `HOMEBOX_MCP_READ_ONLY=true` to reject every Homebox write at the client layer. This includes create, update and delete tools, destructive actions, and `homebox_api_request`. Reads, tool discovery, login and logout still work. Check `GET /health` for the `readOnly` flag. This is defense in depth for demos and audits; it does not replace Homebox user permissions.
+
+Local file saves are separate. `HOMEBOX_MCP_ALLOW_LOCAL_WRITES` controls `saveTo`/`saveDirectory` downloads beneath `HOMEBOX_MCP_LOCAL_FILE_ROOT`. When unset it defaults to the opposite of read-only: read-only mode blocks local saves, and normal mode allows them. Set it to `true` to save files while Homebox stays read-only, or `false` to block saves in normal mode. `GET /health` reports `allowLocalWrites`.
+
+## Destructive Confirmations
+
+Destructive tools require `confirm=true` in the tool call. This covers explicit deletes, duplicate-photo cleanup, inventory wipe, time-field zeroing, group-member removal, `homebox_ensure_primary_photo` with `cleanupDuplicates=true`, `homebox_replace_primary_photo` unless `deletePreviousPrimary=false`, and `homebox_api_request` with POST, PUT, PATCH or DELETE. A call without confirmation returns an error and does not reach Homebox. The tools also keep their MCP `destructiveHint` annotations.
+
+## Tool Profiles
+
+`HOMEBOX_MCP_TOOL_PROFILE` limits which tools the server advertises. `full` is the default and exposes everything. `core` keeps read-only tools, authentication and common inventory writes. `attachments` keeps attachment and photo tools plus authentication. Use a smaller profile when a harness or model struggles with the full 119-tool surface. Check `GET /health` for the active profile.
+
+`HOMEBOX_MCP_RESULT_MODE=compatible` also renders structured tool data as JSON text. Use it only for clients that ignore `structuredContent`; the default `structured` mode avoids duplicating large payloads in the model context.
+
+`homebox_upload_attachment` uploads base64 or streams a confined `filePath` as regular item attachments. If `primary=true` and `contentType` is `image/jpeg` or `image/png`, Homebox sets it as the primary item photo and may generate its own thumbnail.
 
 Photo tools:
 
-- `homebox_ensure_primary_photo` (preferred for agents): idempotent. Reuses an existing photo attachment by title or content hash; only uploads a new one when no match exists. Pass `cleanupDuplicates=true` to also delete other duplicate photos. Because that option deletes attachments, the tool is marked destructive.
+- `homebox_ensure_primary_photo` (preferred for agents): idempotent. `dedupeMode` controls reuse: `name-and-hash` (default) narrows by title then confirms SHA-256, `name` trusts the title, `hash` checks every photo, `none` always uploads. Only uploads a new photo when no match exists. Pass `cleanupDuplicates=true` to also delete duplicate photos; deletion requires identical SHA-256 and unhashable photos are kept. Because that option deletes attachments, the tool is marked destructive and requires `confirm=true` when `cleanupDuplicates=true`.
 - `homebox_replace_primary_photo`: uploads a new primary photo and deletes the previous primary by default. Use when you want a fresh attachment and removal of the old one.
 - `homebox_upload_primary_photo_from_file`: always adds a new attachment. Does NOT replace or dedupe. Repeated calls produce duplicates — prefer `ensure_primary_photo` for set-primary operations.
-- `homebox_cleanup_duplicate_photos`: removes duplicate photo attachments and always keeps one per title+mimeType group. `keepPrimary=true` prefers the current primary as keeper; `false` only disables that preference and still keeps one.
+- `homebox_cleanup_duplicate_photos`: removes duplicate photo attachments only after SHA-256 confirmation. Title+mimeType narrows candidates; photos with different content are kept. `keepPrimary=true` prefers the current primary as keeper.
 
 `homebox_create_item_full` and `homebox_upsert_items_bulk` use the idempotent ensure path internally, so retries and duplicate workflow calls will not create duplicate photo attachments.
 
@@ -205,6 +223,6 @@ Photo tools:
 
 ## Low-Level API Requests
 
-`homebox_api_request` is a low-level escape hatch supporting GET, POST, PUT, PATCH and DELETE. It can mutate or delete data and is marked destructive. Prefer typed tools.
+`homebox_api_request` is a low-level escape hatch supporting GET, POST, PUT, PATCH and DELETE. It can mutate or delete data and is marked destructive. Mutating methods require `confirm=true`. Prefer typed tools.
 
 Use it only when a typed tool does not expose the required endpoint or field. The caller is responsible for full Homebox payload compatibility. Absolute URLs are rejected; only relative `/api/v1/...` paths on the configured Homebox instance are allowed.
