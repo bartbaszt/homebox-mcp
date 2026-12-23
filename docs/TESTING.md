@@ -13,7 +13,7 @@ Capture actual commands and results. A targeted PASS only covers its tested beha
 
 ## Pull Request Gate
 
-`master` accepts changes only through pull requests. The `Build and test` check (`.github/workflows/ci.yml`) must pass before a merge. It runs the same command as a local verification:
+`master` accepts changes only through pull requests. The `Build and test` and `Homebox E2E` checks (`.github/workflows/ci.yml`) must pass before a merge. `Build and test` runs the same command as a local verification:
 
 ```powershell
 npm run check
@@ -29,7 +29,7 @@ The command stops at the first failing step:
 | Unused code | `npm run unused` | Unused files, exports and dependencies (knip, `knip.json`) |
 | Tests | `npm run test` | Behavior covered by the mocked integration tests |
 
-The `Homebox E2E` job of the same workflow runs `npm run test:e2e` against a disposable Homebox v0.27.1 container. It covers behavior that a mock cannot prove, such as which request keys Homebox really stores.
+`Homebox E2E` runs `npm run test:e2e` against a disposable Homebox v0.27.1 container. It covers behavior that a mock cannot prove, such as which request keys Homebox really stores.
 
 ## Mocked Integration Tests
 
