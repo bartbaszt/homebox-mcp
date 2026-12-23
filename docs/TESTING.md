@@ -59,6 +59,7 @@ Coverage:
 - MCP endpoint API-token enforcement.
 - Browser CORS allowlist: preflight answered before authentication for listed origins, no headers for other origins or when unset, and rejection of `*`, non-origin entries and allowlists without MCP auth.
 - Fail-closed startup for non-local listeners without MCP auth and rejection of placeholder API tokens.
+- Strict boolean settings: accepted spellings, defaults for blank values, and startup failure for anything else.
 - Mandatory stable OAuth resource identifier: `HOMEBOX_MCP_PUBLIC_URL` enforced for non-loopback, proxied and direct-HTTPS setups, and its path checked against `HOMEBOX_MCP_PATH`.
 - ChatGPT-style OAuth DCR + PKCE connection flow.
 - OAuth-authenticated tool calls without `homebox_login` or `sessionKey`.

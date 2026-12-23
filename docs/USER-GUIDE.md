@@ -222,7 +222,7 @@ Use full-size product images for primary photos. Do not upload externally genera
 
 ## Read-Only Mode
 
-Operators can set `HOMEBOX_MCP_READ_ONLY=true` to reject every Homebox write at the client layer. This includes create, update and delete tools, destructive actions, and `homebox_api_request`. Reads, tool discovery, login and logout still work. Check `GET /health` for the `readOnly` flag. This is defense in depth for demos and audits; it does not replace Homebox user permissions.
+Operators can set `HOMEBOX_MCP_READ_ONLY=true` to reject every Homebox write at the client layer. This includes create, update and delete tools, destructive actions, and `homebox_api_request`. Reads, tool discovery, login and logout still work. Boolean settings accept `true`/`false`, `1`/`0`, `yes`/`no` and `on`/`off`; the server does not start with any other value, so a typo cannot leave read-only mode off. Check `GET /health` for the `readOnly` flag. This is defense in depth for demos and audits; it does not replace Homebox user permissions.
 
 Local file saves are separate. `HOMEBOX_MCP_ALLOW_LOCAL_WRITES` controls `saveTo`/`saveDirectory` downloads beneath `HOMEBOX_MCP_LOCAL_FILE_ROOT`. When unset it defaults to the opposite of read-only: read-only mode blocks local saves, and normal mode allows them. Set it to `true` to save files while Homebox stays read-only, or `false` to block saves in normal mode. `GET /health` reports `allowLocalWrites`.
 

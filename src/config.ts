@@ -86,9 +86,12 @@ function readInt(env: NodeJS.ProcessEnv, key: string, fallback: number): number 
 }
 
 function readBool(env: NodeJS.ProcessEnv, key: string, fallback = false): boolean {
-  const raw = env[key];
+  const raw = env[key]?.trim().toLowerCase();
   if (!raw) return fallback;
-  return ["1", "true", "yes", "on"].includes(raw.trim().toLowerCase());
+  if (["1", "true", "yes", "on"].includes(raw)) return true;
+  if (["0", "false", "no", "off"].includes(raw)) return false;
+  // A typo must not silently switch off a safeguard such as read-only mode.
+  throw new HomeboxMcpError("config", `${key} must be true or false (1/0, yes/no and on/off also work)`);
 }
 
 function readResultMode(env: NodeJS.ProcessEnv): ResultMode {
@@ -238,11 +241,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: { tran
   const ipRateLimitPerMinute = readInt(env, "HOMEBOX_MCP_IP_RATE_LIMIT_PER_MINUTE", 300);
   const principalRateLimitPerMinute = readInt(env, "HOMEBOX_MCP_PRINCIPAL_RATE_LIMIT_PER_MINUTE", 1_200);
   const resultMode = readResultMode(env);
-  if (maxImagePixels < 1) throw new HomeboxMcpError("config", "HOMEBOX_MCP_MAX_IMAGE_PIXELS must be at least 1");
-  if (heicConcurrency < 1 || heicConcurrency > 4) throw new HomeboxMcpError("config", "HOMEBOX_MCP_HEIC_CONCURRENCY must be between 1 and 4");
-  if (heicTimeoutMs < 1) throw new HomeboxMcpError("config", "HOMEBOX_MCP_HEIC_TIMEOUT_MS must be at least 1");
-  if (ipRateLimitPerMinute < 1) throw new HomeboxMcpError("config", "HOMEBOX_MCP_IP_RATE_LIMIT_PER_MINUTE must be at least 1");
-  if (principalRateLimitPerMinute < 1) throw new HomeboxMcpError("config", "HOMEBOX_MCP_PRINCIPAL_RATE_LIMIT_PER_MINUTE must be at least 1");
+  if (heicConcurrency > 4) throw new HomeboxMcpError("config", "HOMEBOX_MCP_HEIC_CONCURRENCY must be between 1 and 4");
   const config: AppConfig = {
     homeboxBaseUrl,
     transport,

@@ -24,6 +24,8 @@ contain breaking changes to configuration or tool contracts.
   created, instead of an error that led to duplicates on retry. Bulk tools report the same way.
 - Item workflows save `insured`, `archived`, `assetId` and `syncChildEntityLocations` on new items.
   Homebox drops these keys on create, so they are now sent with the follow-up update.
+- The server no longer starts when a boolean setting such as `HOMEBOX_MCP_READ_ONLY` has an unknown
+  value. Before, `enabled` or a typo silently meant `false`, so read-only mode stayed off.
 
 ### Added
 
