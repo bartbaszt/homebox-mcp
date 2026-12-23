@@ -27,7 +27,7 @@ export interface StartedStdioServer {
 export async function startStdioServer(config: AppConfig = loadConfig(process.env, { transport: "stdio" })): Promise<StartedStdioServer> {
   validateConfigSecurity(config);
   const state = createRuntime(config);
-  await state.homebox.cleanupStaleSnapshots();
+  await state.homebox.cleanupStaleTemporaryFiles();
   const server = createMcpServer(state);
   const transport = new StdioServerTransport();
   await server.connect(transport);

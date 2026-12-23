@@ -69,7 +69,9 @@ contain breaking changes to configuration or tool contracts.
   rollback.
 - Incoming photo hashes are computed lazily, only for dedupe modes that compare hashes.
 - HEIC-converted photo names are normalized to `.jpg`, and stale
-  `.homebox-mcp-snapshot-*` files older than 24 hours are removed at startup.
+  `.homebox-mcp-snapshot-*` plus `.homebox-mcp-*.part` files older than 24 hours are removed
+  at startup.
+- Download publication reports when the filesystem does not support hard links.
 
 ## [0.3.0] - 2026-12-23
 

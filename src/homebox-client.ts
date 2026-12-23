@@ -767,7 +767,7 @@ export class HomeboxClient {
     }
   }
 
-  async cleanupStaleSnapshots(maxAgeMs = 24 * 60 * 60 * 1000): Promise<number> {
+  async cleanupStaleTemporaryFiles(maxAgeMs = 24 * 60 * 60 * 1000): Promise<number> {
     if (!this.localFileRoot) return 0;
     const root = resolve(this.localFileRoot);
     let entries;
@@ -779,7 +779,8 @@ export class HomeboxClient {
     const cutoff = Date.now() - maxAgeMs;
     let removed = 0;
     for (const entry of entries) {
-      if (!entry.isFile() || !entry.name.startsWith(".homebox-mcp-snapshot-")) continue;
+      const isTemporary = entry.name.startsWith(".homebox-mcp-snapshot-") || (entry.name.startsWith(".homebox-mcp-") && entry.name.endsWith(".part"));
+      if (!entry.isFile() || !isTemporary) continue;
       const candidate = join(root, entry.name);
       try {
         const info = await lstat(candidate);
@@ -1124,6 +1125,9 @@ export class HomeboxClient {
         const code = (error as NodeJS.ErrnoException).code;
         if (target.unique && code === "EEXIST") continue;
         if (code === "EEXIST") throw new HomeboxMcpError("validation", "saveTo already exists; choose another path or use saveDirectory");
+        if (["EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"].includes(code ?? "")) {
+          throw new HomeboxMcpError("validation", `Could not publish the download file: hard links are not supported on this filesystem (${code}). Move HOMEBOX_MCP_LOCAL_FILE_ROOT to a supported filesystem.`);
+        }
         throw new HomeboxMcpError("validation", "Could not create the download file");
       }
       await unlink(tempPath).catch(() => undefined);

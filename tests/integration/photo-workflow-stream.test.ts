@@ -52,18 +52,25 @@ describe("photo workflow streaming", () => {
   it("removes stale snapshots at startup and keeps fresh ones", async () => {
     const stale = join(localRoot, ".homebox-mcp-snapshot-stale");
     const fresh = join(localRoot, ".homebox-mcp-snapshot-fresh");
+    const stalePart = join(localRoot, ".homebox-mcp-stale.part");
+    const freshPart = join(localRoot, ".homebox-mcp-fresh.part");
     const unrelated = join(localRoot, "keep.txt");
     await writeFile(stale, "old");
     await writeFile(fresh, "new");
+    await writeFile(stalePart, "old");
+    await writeFile(freshPart, "new");
     await writeFile(unrelated, "keep");
     const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
     await utimes(stale, old, old);
+    await utimes(stalePart, old, old);
 
     const { client } = await connectClient((req, res) => json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` }));
 
     const names = await readdir(localRoot);
     expect(names).not.toContain(".homebox-mcp-snapshot-stale");
     expect(names).toContain(".homebox-mcp-snapshot-fresh");
+    expect(names).not.toContain(".homebox-mcp-stale.part");
+    expect(names).toContain(".homebox-mcp-fresh.part");
     expect(names).toContain("keep.txt");
 
     await client.close();
