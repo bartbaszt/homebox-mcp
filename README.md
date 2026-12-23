@@ -238,7 +238,7 @@ This server targets Homebox v0.27.1 (Entity API). Items and locations are unifie
 | Attachments (`homebox_*_attachment`, `homebox_*_entity_attachment`) | `/api/v1/entities/{id}/attachments/*` |
 | `homebox_set_primary_attachment`                | `PUT /entities/{id}/attachments/{id}` with `{primary: true, type: "photo"}` |
 | `homebox_list_locations`                        | `/api/v1/entities?isLocation=true` |
-| `homebox_create_location`                       | `POST /api/v1/entities` with `isLocation=true` |
+| `homebox_create_location`                       | `POST /api/v1/entities` with the location `entityTypeId` |
 | `homebox_update_location` / `homebox_delete_location` | `/api/v1/entities/{id}`   |
 | `homebox_list_custom_fields(_values)` / `homebox_list_entity_field_names(_values)` | `/api/v1/entities/fields(/values)` |
 | `homebox_list_entities_tree`                    | `/api/v1/entities/tree`        |

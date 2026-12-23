@@ -8,6 +8,21 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+### Fixed
+
+- `homebox_create_location`, `homebox_find_or_create_location` and item workflows with a missing
+  `locationName` created an item instead of a location, because Homebox ignores `isLocation` on
+  create. They now send the location `entityTypeId`. To repair an entity created by an older version,
+  call `homebox_patch_entity` with the `entityTypeId` of a location type from
+  `homebox_list_entity_types`; its children keep their parent.
+- Bulk upsert and import no longer overwrite a different item. An item with another external asset ID
+  or order ID is never matched by a weaker key, an order ID match also needs the same name, and an
+  entry that repeats an earlier entry of the same call is reported in `errors`.
+- `homebox_create_item_full` returns `itemId` and `errors` when a step fails after the item was
+  created, instead of an error that led to duplicates on retry. Bulk tools report the same way.
+- Item workflows save `insured`, `archived`, `assetId` and `syncChildEntityLocations` on new items.
+  Homebox drops these keys on create, so they are now sent with the follow-up update.
+
 ### Added
 
 - CI workflow that builds, lints and tests every pull request (`Build and test`).

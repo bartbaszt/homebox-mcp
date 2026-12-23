@@ -36,8 +36,9 @@ describe("Homebox workflows", () => {
         expect(req.query.get("isLocation")).toBe("true");
         return json(res, 200, [{ id: "loc-garage", name: "Garage", parentId: undefined }]);
       }
+      if (req.method === "GET" && req.path === "/api/v1/entity-types") return json(res, 200, [{ id: "type-item", name: "Item", isLocation: false }, { id: "type-location", name: "Location", isLocation: true }]);
       if (req.method === "POST" && req.path === "/api/v1/entities") {
-        expect(req.body).toMatchObject({ name: "Shelf", isLocation: true, parentId: "loc-garage" });
+        expect(req.body).toEqual({ name: "Shelf", parentId: "loc-garage", entityTypeId: "type-location" });
         return json(res, 201, { id: "loc-shelf", name: "Shelf", parentId: "loc-garage" });
       }
       json(res, 404, { error: `${req.method} ${req.path}` });

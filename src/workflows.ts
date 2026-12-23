@@ -15,6 +15,9 @@ import { throwIfAborted } from "./request-context.js";
 
 type FieldValue = string | number | boolean | null | Array<string | number | boolean>;
 type DedupeKey = "externalAssetId" | "orderId" | "name";
+type ItemIdentity = Partial<Record<DedupeKey, string>>;
+
+const DEDUPE_KEYS_BY_STRENGTH: DedupeKey[] = ["externalAssetId", "orderId", "name"];
 
 export interface ResolveTagsInput {
   labels?: string[];
@@ -103,11 +106,24 @@ export interface PreparedItem {
   location?: LocationResult;
 }
 
+export interface CreateItemStepError {
+  stage: "details" | "photo";
+  error: ReturnType<typeof toSafeError>;
+}
+
 export interface CreateItemFullResult extends PreparedItem {
   dryRun: boolean;
   itemId?: string;
   item?: unknown;
   photo?: PhotoUploadResult;
+  /** Steps that failed after Homebox had already created the item. */
+  errors?: CreateItemStepError[];
+}
+
+interface CreatedEntity {
+  itemId: string;
+  item: unknown;
+  detailsError?: ReturnType<typeof toSafeError>;
 }
 
 export interface PhotoUploadInput {
@@ -258,7 +274,7 @@ export async function findOrCreateLocation(client: HomeboxClient, token: string,
     result.toCreate.push(part);
     if (dryRun) return result;
 
-    const body: JsonObject = { name: part, isLocation: true };
+    const body: JsonObject = { name: part };
     if (parentId) body.parentId = parentId;
     const created = toRecord(await client.createLocation(token, body));
     if (!created) throw new HomeboxMcpError("homebox", `Homebox did not return a location object after creating '${part}'`);
@@ -300,27 +316,40 @@ export async function createItemFull(client: HomeboxClient, token: string, input
   const prepared = await prepareItem(client, token, input);
   if (input.dryRun) return { ...prepared, dryRun: true };
 
-  const item = await createEntityWithExtras(client, token, prepared.payload);
-  const itemId = readId(toRecord(item));
-  const photo = itemId && input.photoUrl && input.photoIsPrimary !== false
-    ? await ensurePrimaryPhoto(client, token, { itemId, imageUrl: input.photoUrl, fileName: input.photoFileName, contentType: input.photoContentType })
-    : undefined;
+  const { itemId, item, detailsError } = await createEntityWithExtras(client, token, prepared.payload);
+  const errors: CreateItemStepError[] = detailsError ? [{ stage: "details", error: detailsError }] : [];
+  let photo: PhotoUploadResult | undefined;
+  if (input.photoUrl && input.photoIsPrimary !== false) {
+    try {
+      photo = await ensurePrimaryPhoto(client, token, { itemId, imageUrl: input.photoUrl, fileName: input.photoFileName, contentType: input.photoContentType });
+    } catch (error) {
+      throwIfAborted();
+      errors.push({ stage: "photo", error: toSafeError(error) });
+    }
+  }
 
-  return { ...prepared, dryRun: false, itemId, item, photo };
+  return { ...prepared, dryRun: false, itemId, item, photo, ...(errors.length > 0 ? { errors } : {}) };
 }
 
-async function createEntityWithExtras(client: HomeboxClient, token: string, payload: JsonObject): Promise<unknown> {
+/** Once the POST succeeds, later failures are returned with the item ID, because a blind retry would create a duplicate. */
+async function createEntityWithExtras(client: HomeboxClient, token: string, payload: JsonObject): Promise<CreatedEntity> {
   const { core, extra } = splitCreatePayload(payload);
   const item = await client.createItem(token, core);
   const itemId = readId(toRecord(item));
-  if (!itemId || Object.keys(extra).length === 0) return item;
-  const current = await client.getEntity(token, itemId);
-  const merged = mergeEntityForPut(current, extra);
-  return client.putEntity(token, itemId, merged);
+  if (!itemId) throw new HomeboxMcpError("homebox", "Homebox accepted the new item but returned no id. Look for the item before retrying to avoid a duplicate.");
+  if (Object.keys(extra).length === 0) return { itemId, item };
+  try {
+    const current = await client.getEntity(token, itemId);
+    return { itemId, item: await client.putEntity(token, itemId, mergeEntityForPut(current, extra)) };
+  } catch (error) {
+    throwIfAborted();
+    return { itemId, item, detailsError: toSafeError(error) };
+  }
 }
 
 function splitCreatePayload(payload: JsonObject): { core: JsonObject; extra: JsonObject } {
-  const coreKeys = new Set(["name", "description", "quantity", "parentId", "locationId", "manufacturer", "modelNumber", "entityTypeId", "tagIds", "insured", "archived", "assetId", "syncChildEntityLocations"]);
+  // Homebox silently ignores any other key on POST, so the rest must go through PUT.
+  const coreKeys = new Set(["name", "description", "quantity", "parentId", "locationId", "manufacturer", "modelNumber", "entityTypeId", "tagIds"]);
   const core: JsonObject = {};
   const extra: JsonObject = {};
   for (const [key, value] of Object.entries(payload)) {
@@ -561,7 +590,9 @@ export async function cleanupDuplicatePhotos(client: HomeboxClient, token: strin
 export async function upsertItemsBulk(client: HomeboxClient, token: string, input: BulkUpsertInput): Promise<BulkUpsertResult> {
   const dryRun = input.dryRun === true;
   const result: BulkUpsertResult = { dryRun, created: [], updated: [], skipped: [], errors: [] };
-  const dedupeBy: DedupeKey[] = input.dedupeBy?.length ? input.dedupeBy : ["externalAssetId", "orderId", "name"];
+  const dedupeBy = input.dedupeBy?.length ? input.dedupeBy : DEDUPE_KEYS_BY_STRENGTH;
+  const identities = input.items.map(itemIdentity);
+  const claimedIds = new Set<string>();
 
   for (const [index, item] of input.items.entries()) {
     throwIfAborted();
@@ -575,10 +606,17 @@ export async function upsertItemsBulk(client: HomeboxClient, token: string, inpu
       dryRun,
     };
     try {
-      const existing = await findExistingItem(client, token, fullItem, dedupeBy);
+      const duplicateOf = identities.slice(0, index).findIndex((earlier) => matchIdentity(identities[index], earlier, dedupeBy) !== undefined);
+      if (duplicateOf >= 0) {
+        throw new HomeboxMcpError("validation", `Entry ${index} describes the same item as entry ${duplicateOf} of this call, so nothing was written for it. Merge both entries or give each its own externalAssetId.`);
+      }
+
+      const { existing, warnings } = await findExistingItem(client, token, identities[index], dedupeBy, claimedIds);
+      if (existing) claimedIds.add(existing.itemId);
+      const warningOutput = warnings.length > 0 ? { warnings } : {};
       const prepared = await prepareItem(client, token, fullItem);
       if (dryRun) {
-        (existing ? result.updated : result.created).push({ index, matchedBy: existing?.matchedBy, itemId: existing?.itemId, payload: prepared.payload, tags: prepared.tags, location: prepared.location });
+        (existing ? result.updated : result.created).push({ index, matchedBy: existing?.matchedBy, itemId: existing?.itemId, payload: prepared.payload, tags: prepared.tags, location: prepared.location, ...warningOutput });
         continue;
       }
 
@@ -588,11 +626,12 @@ export async function upsertItemsBulk(client: HomeboxClient, token: string, inpu
         result.updated.push({ index, itemId: existing.itemId, matchedBy: existing.matchedBy, item: updated, ...photo });
         if (photo.photoStatus === "failed") result.errors.push({ index, name: item.name, stage: "photo", itemId: existing.itemId, error: photo.photoError });
       } else {
-        const item = await createEntityWithExtras(client, token, prepared.payload);
-        const itemId = readId(toRecord(item));
-        const photo = itemId ? await uploadBulkPhoto(client, token, itemId, fullItem) : { photoStatus: "skipped" as const };
-        result.created.push({ index, itemId, item, ...photo });
-        if (itemId && photo.photoStatus === "failed") result.errors.push({ index, name: fullItem.name, stage: "photo", itemId, error: photo.photoError });
+        const { itemId, item: created, detailsError } = await createEntityWithExtras(client, token, prepared.payload);
+        claimedIds.add(itemId);
+        const photo = await uploadBulkPhoto(client, token, itemId, fullItem);
+        result.created.push({ index, itemId, item: created, ...warningOutput, ...photo });
+        if (detailsError) result.errors.push({ index, name: fullItem.name, stage: "details", itemId, error: detailsError });
+        if (photo.photoStatus === "failed") result.errors.push({ index, name: fullItem.name, stage: "photo", itemId, error: photo.photoError });
       }
     } catch (error) {
       result.errors.push({ index, name: item.name, error: toSafeError(error) });
@@ -648,20 +687,64 @@ function buildItemPayload(input: ItemWorkflowInput, tagIds: string[]): JsonObjec
   return body;
 }
 
-async function findExistingItem(client: HomeboxClient, token: string, input: ItemWorkflowInput, dedupeBy: DedupeKey[]): Promise<{ itemId: string; item: JsonObject; matchedBy: DedupeKey } | undefined> {
-  for (const matchedBy of dedupeBy) {
-    const value = dedupeValue(input, matchedBy);
-    if (!value) continue;
-    const response = matchedBy === "name"
+async function findExistingItem(
+  client: HomeboxClient,
+  token: string,
+  identity: ItemIdentity,
+  dedupeBy: DedupeKey[],
+  claimedIds: Set<string>,
+): Promise<{ existing?: { itemId: string; matchedBy: DedupeKey }; warnings: string[] }> {
+  const warnings: string[] = [];
+  for (const searchBy of DEDUPE_KEYS_BY_STRENGTH) {
+    const value = identity[searchBy];
+    if (!value || !dedupeBy.includes(searchBy)) continue;
+    const response = searchBy === "name"
       ? await client.listItems(token, { pageSize: 100, query: { q: value } })
-      : await client.listEntities(token, { pageSize: 2, isLocation: false, includeArchived: true, fields: [`${externalFieldName(matchedBy)}=${value}`] });
-    const matches = asRecords(response).filter((item) => matchedBy !== "name" || key(readName(item)) === key(value));
-    if (matches.length > 1) throw new HomeboxMcpError("validation", `Multiple entities match ${externalFieldName(matchedBy)} '${value}'. Resolve duplicates before upserting.`);
-    const match = matches[0];
-    const itemId = match ? readId(match) : undefined;
-    if (match && itemId) return { itemId, item: match, matchedBy };
+      : await client.listEntities(token, { pageSize: searchBy === "orderId" ? 500 : 2, isLocation: false, includeArchived: true, fields: [`${externalFieldName(searchBy)}=${value}`] });
+
+    const matches: Array<{ itemId: string; matchedBy: DedupeKey }> = [];
+    for (const summary of asRecords(response)) {
+      const itemId = readId(summary);
+      if (!itemId || claimedIds.has(itemId)) continue;
+      if (searchBy !== "externalAssetId" && key(readName(summary)) !== key(identity.name)) {
+        if (searchBy === "orderId" && !identity.externalAssetId) {
+          warnings.push(`Order ID '${value}' is also used by '${readName(summary)}' (${itemId}). The name differs, so this entry is treated as a new item.`);
+        }
+        continue;
+      }
+      throwIfAborted();
+      // List results carry no custom fields, so identifiers can only be compared on the full entity.
+      const candidate = identity.externalAssetId || identity.orderId ? await client.getEntity(token, itemId) : summary;
+      const matchedBy = matchIdentity(identity, entityIdentity(candidate), dedupeBy);
+      if (matchedBy) matches.push({ itemId, matchedBy });
+    }
+    if (matches.length > 1) throw new HomeboxMcpError("validation", `Multiple entities match ${externalFieldName(searchBy)} '${value}'. Resolve duplicates before upserting.`);
+    if (matches[0]) return { existing: matches[0], warnings: [] };
   }
-  return undefined;
+  return { warnings };
+}
+
+/** Returns the strongest key shared by both identities. A contradicting stronger identifier always rules out a weaker match. */
+function matchIdentity(left: ItemIdentity, right: ItemIdentity, dedupeBy: DedupeKey[]): DedupeKey | undefined {
+  const same = (name: DedupeKey): boolean => left[name] !== undefined && left[name] === right[name];
+  const conflicting = (name: DedupeKey): boolean => left[name] !== undefined && right[name] !== undefined && left[name] !== right[name];
+
+  if (same("externalAssetId") && dedupeBy.includes("externalAssetId")) return "externalAssetId";
+  if (conflicting("externalAssetId") || key(left.name) !== key(right.name)) return undefined;
+  if (same("orderId") && dedupeBy.includes("orderId")) return "orderId";
+  if (conflicting("orderId") && !same("externalAssetId")) return undefined;
+  return dedupeBy.includes("name") ? "name" : undefined;
+}
+
+function itemIdentity(input: ItemWorkflowInput): ItemIdentity {
+  return { externalAssetId: clean(input.externalAssetId), orderId: clean(input.orderId), name: clean(input.name) };
+}
+
+function entityIdentity(entity: JsonObject): ItemIdentity {
+  const fields = asRecords(entity.fields);
+  const fieldText = (name: DedupeKey): string | undefined =>
+    clean(readString(fields.find((field) => key(readName(field)) === key(externalFieldName(name)))?.textValue));
+  return { externalAssetId: fieldText("externalAssetId"), orderId: fieldText("orderId"), name: clean(readName(entity)) };
 }
 
 function workflowFields(input: ItemWorkflowInput): JsonObject[] {
@@ -701,12 +784,6 @@ function valueToText(value: unknown): string | undefined {
   const text = Array.isArray(value) ? value.join("\n") : String(value);
   const trimmed = text.trim();
   return trimmed ? trimmed : undefined;
-}
-
-function dedupeValue(input: ItemWorkflowInput, keyName: DedupeKey): string | undefined {
-  if (keyName === "externalAssetId") return clean(input.externalAssetId);
-  if (keyName === "orderId") return clean(input.orderId);
-  return clean(input.name);
 }
 
 function externalFieldName(keyName: DedupeKey): string {

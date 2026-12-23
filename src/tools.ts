@@ -16,7 +16,7 @@ import type { HomeboxClient, JsonObject, QueryValue } from "./homebox-client.js"
 import type { ConnectionSessionRef, SessionStore } from "./session-store.js";
 import { HomeboxMcpError, toSafeError } from "./errors.js";
 import { currentResultMode, requestSignal, runWithRequestSignal, runWithResultMode } from "./request-context.js";
-import { cleanupDuplicatePhotos, createItemFull, ensurePrimaryPhoto, findOrCreateLocation, replacePrimaryPhoto, resolveTags, uploadPrimaryPhoto, upsertItemsBulk, type BulkUpsertInput, type ItemWorkflowInput } from "./workflows.js";
+import { cleanupDuplicatePhotos, createItemFull, ensurePrimaryPhoto, findOrCreateLocation, replacePrimaryPhoto, resolveTags, uploadPrimaryPhoto, upsertItemsBulk, type BulkUpsertInput, type BulkUpsertResult, type CreateItemFullResult, type ItemWorkflowInput } from "./workflows.js";
 
 export interface ToolState {
   homebox: HomeboxClient;
@@ -283,6 +283,7 @@ const createItemFullOutput = {
   itemId: z.string().optional(),
   item: z.unknown().optional(),
   photo: z.unknown().optional(),
+  errors: z.array(z.unknown()).optional(),
 };
 const bulkUpsertOutput = {
   dryRun: z.boolean(),
@@ -1302,6 +1303,7 @@ function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
       title: "Create Item Full",
       description: [
         "Workflow create: resolves tags/location, stores external refs as custom fields, creates item, then optionally uploads a primary photo from a public URL.",
+        "If a step fails after Homebox has created the item, the result still contains itemId plus errors[] with the failed stage. Do NOT call this tool again for that item, because that creates a duplicate. Finish it with homebox_update_item (stage details) or homebox_ensure_primary_photo (stage photo).",
         "Accepted item fields include name, description, quantity, purchaseTime, purchaseFrom, purchasePrice, manufacturer, modelNumber, serialNumber, notes, labels, externalAssetId, orderId, sourceUrls and photoUrl. photoUrl must be a direct image file URL (image/jpeg, image/png or image/webp) — do NOT pass product page URLs; store those in sourceUrls instead. Local photo paths are not supported.",
         itemUiApiMapping,
         v027Notes,
@@ -1311,7 +1313,7 @@ function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
       outputSchema: createItemFullOutput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    (args) => toolResult(() => createItemFull(state.homebox, tokenFrom(args, state), args as ItemWorkflowInput), "Item workflow completed"),
+    (args) => toolResult(() => createItemFull(state.homebox, tokenFrom(args, state), args as ItemWorkflowInput), createItemFullMessage),
   );
 
   server.registerTool(
@@ -1418,7 +1420,7 @@ function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Bulk Upsert Items",
       description: [
-        "Create/update many purchase/import items in one call. Dedupe defaults to External Asset ID, Order ID, then name. Resolves location/tags, stores external refs as custom fields, uploads direct image file URLs as photos, and returns a report.",
+        "Create/update many purchase/import items in one call. An entry updates an existing item when the External Asset ID matches, else when Order ID and name both match, else when the name matches; dedupeBy limits which keys are used. An item that carries a different External Asset ID or Order ID is never matched by a weaker key, so products of one order stay separate. An entry that repeats an earlier entry of the same call is reported in errors and not written. An errors entry with itemId means the item exists but the named stage (details or photo) failed. Resolves location/tags, stores external refs as custom fields, uploads direct image file URLs as photos, and returns a report.",
         "Each item accepts name, description, quantity, purchaseTime, purchaseFrom, purchasePrice, manufacturer, modelNumber, serialNumber, notes, labels, externalAssetId, orderId, sourceUrls and photoUrl. photoUrl must be a direct image file URL (image/jpeg, image/png or image/webp) — do NOT pass product page URLs; store those in sourceUrls instead. Local photo paths are not supported.",
         itemUiApiMapping,
         v027Notes,
@@ -1437,7 +1439,7 @@ function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
       outputSchema: bulkUpsertOutput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    (args) => toolResult(() => upsertItemsBulk(state.homebox, tokenFrom(args, state), args as BulkUpsertInput), "Bulk upsert completed"),
+    (args) => toolResult(() => upsertItemsBulk(state.homebox, tokenFrom(args, state), args as BulkUpsertInput), bulkMessage("Bulk upsert")),
   );
 
   server.registerTool(
@@ -1445,7 +1447,7 @@ function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Import Items Bulk",
       description: [
-        "Import many purchase items in one call, optimized for sources such as AliExpress orders. Alias for homebox_upsert_items_bulk; prefer this over manual orchestration.",
+        "Import many purchase items in one call, optimized for sources such as AliExpress orders. Alias for homebox_upsert_items_bulk with the same matching and error rules; prefer this over manual orchestration.",
         "Each item accepts name, description, quantity, purchaseTime, purchaseFrom, purchasePrice, manufacturer, modelNumber, serialNumber, notes, labels, externalAssetId, orderId, sourceUrls and photoUrl. photoUrl must be a direct image file URL (image/jpeg, image/png or image/webp) — do NOT pass product page URLs; store those in sourceUrls instead. Local photo paths are not supported.",
         itemUiApiMapping,
         v027Notes,
@@ -1464,7 +1466,7 @@ function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
       outputSchema: bulkUpsertOutput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    (args) => toolResult(() => upsertItemsBulk(state.homebox, tokenFrom(args, state), args as BulkUpsertInput), "Bulk import completed"),
+    (args) => toolResult(() => upsertItemsBulk(state.homebox, tokenFrom(args, state), args as BulkUpsertInput), bulkMessage("Bulk import")),
   );
 }
 
@@ -1484,7 +1486,7 @@ function registerLocationAndFieldTools(server: ToolRegistrar, state: ToolState):
     "homebox_create_location",
     {
       title: "Create Location",
-      description: "Create a Homebox location.",
+      description: "Create a Homebox location. Without body.entityTypeId the default location entity type of the collection is used.",
       inputSchema: { ...authInput, body: jsonObject },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
@@ -2200,7 +2202,20 @@ async function downloadWithOptionalSave<T extends DownloadResult>(
   return { ...metadata, ...saved };
 }
 
-async function toolResult<T>(action: () => T | Promise<T>, message: string): Promise<CallToolResult> {
+function createItemFullMessage(result: CreateItemFullResult): string {
+  if (!result.errors) return "Item workflow completed";
+  const failures = result.errors.map(({ stage, error }) => `${stage}: ${error.message}`).join("; ");
+  return `Item ${result.itemId} was created but is incomplete (${failures}). Do not create it again; finish it with homebox_update_item or homebox_ensure_primary_photo`;
+}
+
+function bulkMessage(label: string): (result: BulkUpsertResult) => string {
+  return ({ created, updated, errors }) =>
+    errors.length === 0
+      ? `${label} completed`
+      : `${label} finished with errors: ${errors.length} error(s), ${created.length} created, ${updated.length} updated. See errors in the structured result`;
+}
+
+async function toolResult<T>(action: () => T | Promise<T>, message: string | ((data: T) => string)): Promise<CallToolResult> {
   try {
     const data = await action();
     const content = downloadImageContent(data) ?? savedDownloadContent(data);
@@ -2208,7 +2223,7 @@ async function toolResult<T>(action: () => T | Promise<T>, message: string): Pro
       ? undefined
       : currentResultMode() === "compatible" && data !== undefined
         ? [{ type: "text" as const, text: compatibleText(data) }]
-        : [{ type: "text" as const, text: `${message}.` }];
+        : [{ type: "text" as const, text: `${typeof message === "function" ? message(data) : message}.` }];
     return {
       content: content ?? fallback as CallToolResult["content"],
       structuredContent: toStructuredContent(data),
