@@ -2,7 +2,7 @@
 
 > Unofficial third-party MCP server that exposes one Homebox instance to AI agents over MCP Streamable HTTP or stdio.
 
-Homebox MCP is a TypeScript/Node.js server published on npm and listed in the official MCP Registry. It supports multiple Homebox users through OAuth connectors or in-memory session keys, and exposes Homebox groups as collections. It targets Homebox v0.27.x (Entity API).
+Homebox MCP is a TypeScript/Node.js server published on npm and listed in the official MCP Registry. It supports multiple Homebox users through OAuth connectors or in-memory session keys, and exposes Homebox groups as collections (optional `collectionId` on each tool, default collection without it). It targets Homebox v0.27.x (Entity API).
 
 ## Docs
 

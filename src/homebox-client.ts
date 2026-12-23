@@ -20,7 +20,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 
 import { HomeboxMcpError } from "./errors.js";
 import { HeicConverter } from "./heic-converter.js";
-import { requestSignal, throwIfAborted } from "./request-context.js";
+import { currentCollection, requestSignal, throwIfAborted } from "./request-context.js";
 
 export type JsonObject = Record<string, unknown>;
 export type QueryValue = string | number | boolean | null | undefined | Array<string | number | boolean>;
@@ -369,11 +369,10 @@ export class HomeboxClient {
     return this.request("GET", "/api/v1/entities", { token, query });
   }
 
-  async listItems(token: string, input: { page?: number; pageSize?: number; collectionId?: string; query?: Record<string, QueryValue> }): Promise<unknown> {
+  async listItems(token: string, input: { page?: number; pageSize?: number; query?: Record<string, QueryValue> }): Promise<unknown> {
     const query: Record<string, QueryValue> = { ...input.query };
     if (input.page !== undefined) query.page = input.page;
     if (input.pageSize !== undefined) query.pageSize = input.pageSize;
-    if (input.collectionId) query.groupId = input.collectionId;
     return this.request("GET", "/api/v1/entities", { token, query });
   }
 
@@ -1259,7 +1258,9 @@ export class HomeboxClient {
       }
       if (externalSignal?.aborted) throw new HomeboxMcpError("network", "Homebox API request was cancelled");
       const headers = new Headers(options.headers);
+      const collectionId = options.token ? currentCollection() : undefined;
       if (options.token) headers.set("Authorization", authHeader(options.token));
+      if (collectionId) headers.set("X-Tenant", collectionId);
       const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
       const init: RequestInit & { duplex?: "half" } = { method: method.toUpperCase(), headers, signal, redirect: "manual" };
       if (options.body !== undefined) {
@@ -1277,7 +1278,7 @@ export class HomeboxClient {
       }
 
       const response = await fetch(this.url(path, options.query), init);
-      if (!response.ok && !(allowRedirect && isRedirectStatus(response.status))) await this.throwResponseError(response);
+      if (!response.ok && !(allowRedirect && isRedirectStatus(response.status))) await this.throwResponseError(response, collectionId);
       return await consume(response);
     } catch (error) {
       if (error instanceof HomeboxMcpError) throw error;
@@ -1290,8 +1291,11 @@ export class HomeboxClient {
     }
   }
 
-  private async throwResponseError(response: Response): Promise<never> {
+  private async throwResponseError(response: Response, collectionId?: string): Promise<never> {
     const text = await response.text().catch(() => "");
+    if (response.status === 403 && collectionId) {
+      throw new HomeboxMcpError("auth", `Homebox denied access to collection ${collectionId} (403). Check the ID with homebox_list_collections. Owner-only actions also need the owner role in that collection.`, response.status);
+    }
     if (response.status === 401 || response.status === 403) {
       throw new HomeboxMcpError("auth", `Homebox authorization failed (${response.status}). Login again or refresh the session.`, response.status);
     }

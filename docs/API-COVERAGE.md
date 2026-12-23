@@ -31,6 +31,8 @@ The legacy SSE transport authenticates both the stream (`GET /mcp/sse`) and ever
 
 ## Collections / Groups (v0.27)
 
+Every tool that works on collection data accepts an optional `collectionId` and sends it as the `X-Tenant` header on all its Homebox requests. Without it, Homebox uses the user's default collection. This includes the group tools below: update, delete, members and invitations act on the selected collection. Account tools, `homebox_list_collections`, `homebox_create_group`, `homebox_accept_group_invitation`, `homebox_list_currencies`, `homebox_search_from_barcode` and `homebox_create_qr_code` do not depend on a collection and do not accept it. The `homebox://attachments/{entityId}/{attachmentId}` resource reads the default collection only.
+
 - `homebox_list_collections`: `GET /api/v1/groups/all`.
 - `homebox_get_group`: `GET /api/v1/groups`.
 - `homebox_update_group`: `PUT /api/v1/groups`.
@@ -78,7 +80,7 @@ In v0.27, `PUT`/`DELETE /groups`, `DELETE /groups/members/{id}` and `POST`/`DELE
 
 Items and locations are unified as entities. Item tools (`homebox_list_items`, `homebox_get_item`, `homebox_create_item`, `homebox_update_item`, `homebox_put_item`, `homebox_patch_item`, `homebox_delete_item`) all route to `/api/v1/entities/*`.
 
-- `homebox_list_items`: `GET /api/v1/entities` with pagination and optional `groupId`.
+- `homebox_list_items`: `GET /api/v1/entities` with pagination.
 - `homebox_get_item`: `GET /api/v1/entities/{id}`.
 - `homebox_create_item`: strict `POST /api/v1/entities` contract limited to Homebox v0.27 core create fields: `name`, `description`, `quantity`, `parentId`, `locationId`, `manufacturer`, `modelNumber`, `entityTypeId`, `tagIds`, `insured`, `archived`, `assetId`, `syncChildEntityLocations`/`syncChildItemsLocations`. It does not accept purchase, serial, notes or custom fields; use `homebox_create_item_full` for those.
 - `homebox_update_item`: GET-merge-`PUT /api/v1/entities/{id}`. Preserves fields/tags, converts `parent` to `parentId`.

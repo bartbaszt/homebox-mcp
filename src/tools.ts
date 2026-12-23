@@ -15,7 +15,7 @@ import type { ResultMode, ToolProfile } from "./config.js";
 import type { HomeboxClient, JsonObject, QueryValue } from "./homebox-client.js";
 import type { ConnectionSessionRef, SessionStore } from "./session-store.js";
 import { HomeboxMcpError, toSafeError } from "./errors.js";
-import { currentResultMode, requestSignal, runWithRequestSignal, runWithResultMode } from "./request-context.js";
+import { currentResultMode, requestSignal, runWithCollection, runWithRequestSignal, runWithResultMode } from "./request-context.js";
 import { cleanupDuplicatePhotos, createItemFull, ensurePrimaryPhoto, findOrCreateLocation, replacePrimaryPhoto, resolveTags, uploadPrimaryPhoto, upsertItemsBulk, type BulkUpsertInput, type BulkUpsertResult, type CreateItemFullResult, type ItemWorkflowInput } from "./workflows.js";
 
 export interface ToolState {
@@ -35,6 +35,14 @@ type ToolRegistrar = Pick<McpServer, "registerTool">;
 const authInput = {
   sessionKey: z.string().min(1).optional().describe("Optional session key returned by homebox_login or homebox_register_token. Rejected when MCP OAuth is connected."),
   token: z.string().min(1).optional().describe("Optional raw Homebox token. Rejected when MCP OAuth is connected. Prefer MCP OAuth or sessionKey so tokens stay out of prompts."),
+};
+
+const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** Input of every tool whose data belongs to one collection. The registrar turns collectionId into the X-Tenant header. */
+const collectionInput = {
+  ...authInput,
+  collectionId: z.string().refine((value) => UUID_PATTERN.test(value), "collectionId must be a collection UUID from homebox_list_collections.").optional()
+    .describe("Collection ID from homebox_list_collections. Omit for the user's default collection."),
 };
 
 const itemId = z.string().min(1).describe("Homebox item ID.");
@@ -365,7 +373,8 @@ function createToolRegistrar(server: McpServer, profile: ToolProfile, resultMode
     const connectionSignal = requestSignal();
     const handlerSignal = (extra as { signal?: AbortSignal } | undefined)?.signal;
     const signal = connectionSignal && handlerSignal ? AbortSignal.any([connectionSignal, handlerSignal]) : handlerSignal ?? connectionSignal;
-    return runWithResultMode(resultMode, () => runWithRequestSignal(signal, () => handler(args, extra)));
+    const { collectionId, ...rest } = args;
+    return runWithResultMode(resultMode, () => runWithRequestSignal(signal, () => runWithCollection(collectionId as string | undefined, () => handler(rest, extra))));
   };
   const registerTool = (name: string, config: MinimalToolConfig, handler: MinimalToolHandler): unknown => {
     const readOnly = config.annotations?.readOnlyHint === true;
@@ -507,7 +516,7 @@ export function registerHomeboxTools(httpServer: McpServer, state: ToolState): v
     "homebox_list_collections",
     {
       title: "List Homebox Collections",
-      description: "List Homebox groups via /api/v1/groups/all. Groups are exposed as MCP collections.",
+      description: "List the collections (Homebox groups) of the user via /api/v1/groups/all. Pass an id as collectionId to other tools to read or change that collection. homebox_get_user_self returns the default one as defaultGroupId.",
       inputSchema: { ...authInput },
       outputSchema: arrayDataOutput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
@@ -519,19 +528,18 @@ export function registerHomeboxTools(httpServer: McpServer, state: ToolState): v
     "homebox_list_items",
     {
       title: "List Homebox Items",
-      description: "List Homebox items (non-location entities) via /api/v1/entities with pagination and optional collection/group filter. Accepts page, pageSize, collectionId (sent as groupId) and extra query parameters.",
+      description: "List Homebox items (non-location entities) via /api/v1/entities with pagination. Accepts page, pageSize, collectionId and extra query parameters.",
       inputSchema: {
-        ...authInput,
+        ...collectionInput,
         page: z.number().int().positive().optional(),
         pageSize: z.number().int().positive().max(500).optional(),
-        collectionId: z.string().min(1).optional().describe("Homebox group ID. Sent as groupId query parameter."),
         query: z.record(z.string(), queryValue).optional().describe("Additional Homebox query parameters."),
       },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) =>
       toolResult(
-        () => state.homebox.listItems(tokenFrom(args, state), args as { page?: number; pageSize?: number; collectionId?: string; query?: Record<string, QueryValue> }),
+        () => state.homebox.listItems(tokenFrom(args, state), args as { page?: number; pageSize?: number; query?: Record<string, QueryValue> }),
         "Items loaded",
       ),
   );
@@ -541,7 +549,7 @@ export function registerHomeboxTools(httpServer: McpServer, state: ToolState): v
     {
       title: "Get Homebox Item",
       description: "Get full Homebox entity detail by ID. Use this after create/update to verify important fields such as purchaseTime, purchaseFrom, manufacturer, modelNumber and notes.",
-      inputSchema: { ...authInput, itemId },
+      inputSchema: { ...collectionInput, itemId },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.getItem(tokenFrom(args, state), args.itemId), "Entity loaded"),
@@ -557,7 +565,7 @@ export function registerHomeboxTools(httpServer: McpServer, state: ToolState): v
         "Purchase, serial, notes and custom-field values are not accepted here. Use homebox_create_item_full, which creates core fields then applies detail fields through safe GET-merge-PUT.",
         v027Notes,
       ].join("\n\n"),
-      inputSchema: z.object({ ...authInput, body: itemCreateBody.describe("Strict Homebox v0.27 entity create payload.") }).strict(),
+      inputSchema: z.object({ ...collectionInput, body: itemCreateBody.describe("Strict Homebox v0.27 entity create payload.") }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.createItem(tokenFrom(args, state), args.body as JsonObject), "Entity created"),
@@ -575,7 +583,7 @@ export function registerHomeboxTools(httpServer: McpServer, state: ToolState): v
         itemUiApiMapping,
         v027Notes,
       ].join("\n\n"),
-      inputSchema: { ...authInput, itemId, patch: itemUpdateBody.describe("Partial entity fields to merge into current entity. Use purchaseTime, not purchaseDate. Use parentId for containment and locationId for the separate location override.") },
+      inputSchema: { ...collectionInput, itemId, patch: itemUpdateBody.describe("Partial entity fields to merge into current entity. Use purchaseTime, not purchaseDate. Use parentId for containment and locationId for the separate location override.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.updateItem(tokenFrom(args, state), args.itemId, args.patch as JsonObject), "Entity updated"),
@@ -590,7 +598,7 @@ export function registerHomeboxTools(httpServer: McpServer, state: ToolState): v
         "Partial PUT can drop fields/tags. Prefer homebox_update_item unless replacing the full object intentionally.",
         itemUiApiMapping,
       ].join("\n\n"),
-      inputSchema: { ...authInput, itemId, body: jsonObject.describe("Full Homebox entity payload.") },
+      inputSchema: { ...collectionInput, itemId, body: jsonObject.describe("Full Homebox entity payload.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.putItem(tokenFrom(args, state), args.itemId, args.body as JsonObject), "Entity replaced"),
@@ -601,7 +609,7 @@ export function registerHomeboxTools(httpServer: McpServer, state: ToolState): v
     {
       title: "Patch Homebox Item",
       description: "Direct strict PATCH /api/v1/entities/{id}. Requires at least one of entityTypeId, parentId/locationId, quantity or tagIds; no other fields are accepted. Purchase, manufacturer, model, serial, notes and custom-field updates require homebox_update_item GET-merge-PUT and must never use PATCH.",
-      inputSchema: z.object({ ...authInput, itemId, patch: directEntityPatchBody }).strict(),
+      inputSchema: z.object({ ...collectionInput, itemId, patch: directEntityPatchBody }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.patchItem(tokenFrom(args, state), args.itemId, args.patch as JsonObject), "Entity patched"),
@@ -612,7 +620,7 @@ export function registerHomeboxTools(httpServer: McpServer, state: ToolState): v
     {
       title: "Delete Homebox Item",
       description: "Delete a Homebox entity by ID.",
-      inputSchema: { ...authInput, itemId },
+      inputSchema: { ...collectionInput, itemId },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.deleteItem(tokenFrom(args, state), args.itemId), "Entity deleted"),
@@ -641,7 +649,7 @@ function registerMaintenanceTools(server: ToolRegistrar, state: ToolState): void
     {
       title: "List Maintenance",
       description: "Query maintenance log across all entities via GET /api/v1/maintenance. Defaults to status=both when not provided.",
-      inputSchema: { ...authInput, status: z.enum(["scheduled", "completed", "both"]).optional() },
+      inputSchema: { ...collectionInput, status: z.enum(["scheduled", "completed", "both"]).optional() },
       outputSchema: arrayDataOutput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
@@ -653,7 +661,7 @@ function registerMaintenanceTools(server: ToolRegistrar, state: ToolState): void
     {
       title: "Update Maintenance Entry",
       description: "Update maintenance entry via PUT /api/v1/maintenance/{id}. Payload: name, description, scheduledDate, completedDate, cost.",
-      inputSchema: { ...authInput, maintenanceId, body: jsonObject.describe("Maintenance entry update payload.") },
+      inputSchema: { ...collectionInput, maintenanceId, body: jsonObject.describe("Maintenance entry update payload.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.updateMaintenanceEntry(tokenFrom(args, state), args.maintenanceId, args.body as JsonObject), "Maintenance entry updated"),
@@ -664,7 +672,7 @@ function registerMaintenanceTools(server: ToolRegistrar, state: ToolState): void
     {
       title: "Delete Maintenance Entry",
       description: "Delete maintenance entry via DELETE /api/v1/maintenance/{id}.",
-      inputSchema: { ...authInput, maintenanceId },
+      inputSchema: { ...collectionInput, maintenanceId },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.deleteMaintenanceEntry(tokenFrom(args, state), args.maintenanceId), "Maintenance entry deleted"),
@@ -679,7 +687,7 @@ function registerNotifierTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "List Notifiers",
       description: "List notifiers via GET /api/v1/notifiers.",
-      inputSchema: { ...authInput },
+      inputSchema: { ...collectionInput },
       outputSchema: arrayDataOutput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
@@ -691,7 +699,7 @@ function registerNotifierTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Create Notifier",
       description: "Create notifier via POST /api/v1/notifiers. Payload: name, url, isActive.",
-      inputSchema: { ...authInput, body: jsonObject.describe("Notifier create payload.") },
+      inputSchema: { ...collectionInput, body: jsonObject.describe("Notifier create payload.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.createNotifier(tokenFrom(args, state), args.body as JsonObject), "Notifier created"),
@@ -702,7 +710,7 @@ function registerNotifierTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Test Notifier URL",
       description: "Test notifier URL via POST /api/v1/notifiers/test?url=<url>.",
-      inputSchema: { ...authInput, url: z.string().url().describe("Notifier URL to test.") },
+      inputSchema: { ...collectionInput, url: z.string().url().describe("Notifier URL to test.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.testNotifier(tokenFrom(args, state), args.url), "Notifier test sent"),
@@ -713,7 +721,7 @@ function registerNotifierTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Update Notifier",
       description: "Update notifier via PUT /api/v1/notifiers/{id}.",
-      inputSchema: { ...authInput, notifierId, body: jsonObject.describe("Notifier update payload.") },
+      inputSchema: { ...collectionInput, notifierId, body: jsonObject.describe("Notifier update payload.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.updateNotifier(tokenFrom(args, state), args.notifierId, args.body as JsonObject), "Notifier updated"),
@@ -724,7 +732,7 @@ function registerNotifierTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Delete Notifier",
       description: "Delete notifier via DELETE /api/v1/notifiers/{id}.",
-      inputSchema: { ...authInput, notifierId },
+      inputSchema: { ...collectionInput, notifierId },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.deleteNotifier(tokenFrom(args, state), args.notifierId), "Notifier deleted"),
@@ -738,7 +746,7 @@ function registerEntityTools(server: ToolRegistrar, state: ToolState): void {
       title: "List Entities",
       description: "Query Homebox entities via /api/v1/entities. Pass isLocation=true to list locations. Use parentIds to filter by effective location, not only direct parent. Supports q (names, descriptions, serial/model numbers, manufacturers, notes, purchase sources, tag names, custom field values; #assetId lookup; quoted exact phrases), tags, matchAllTags, negateTags, entityTypeIds, orderBy, orderDirection, includeArchived, fields filter.",
       inputSchema: {
-        ...authInput,
+        ...collectionInput,
         q: z.string().min(1).optional().describe("Search string."),
         page: z.number().int().positive().optional(),
         pageSize: z.number().int().positive().max(500).optional(),
@@ -769,7 +777,7 @@ function registerEntityTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Create Entity",
       description: "Create an entity via POST /api/v1/entities. For natural-language purchase/import workflows, prefer homebox_create_item_full or homebox_upsert_items_bulk.",
-      inputSchema: { ...authInput, body: jsonObject.describe("Entity create payload.") },
+      inputSchema: { ...collectionInput, body: jsonObject.describe("Entity create payload.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.createEntity(tokenFrom(args, state), args.body as JsonObject), "Entity created"),
@@ -780,7 +788,7 @@ function registerEntityTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Export Entities",
       description: "Export entities CSV via GET /api/v1/entities/export. Returns base64 and text when response is textual.",
-      inputSchema: { ...authInput },
+      inputSchema: { ...collectionInput },
       outputSchema: downloadedFileOutput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
@@ -792,7 +800,7 @@ function registerEntityTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Import Entities",
       description: "Import entities CSV via POST /api/v1/entities/import using multipart field csv.",
-      inputSchema: { ...authInput, ...base64FileInput },
+      inputSchema: { ...collectionInput, ...base64FileInput },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) =>
@@ -813,7 +821,7 @@ function registerEntityTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "List Entity Field Names",
       description: "List entity custom field names via GET /api/v1/entities/fields.",
-      inputSchema: { ...authInput },
+      inputSchema: { ...collectionInput },
       outputSchema: arrayDataOutput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
@@ -825,7 +833,7 @@ function registerEntityTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "List Entity Field Values",
       description: "List distinct values for one entity custom field via GET /api/v1/entities/fields/values?field=<name>.",
-      inputSchema: { ...authInput, field: z.string().min(1).describe("Entity custom field name.") },
+      inputSchema: { ...collectionInput, field: z.string().min(1).describe("Entity custom field name.") },
       outputSchema: arrayDataOutput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
@@ -837,7 +845,7 @@ function registerEntityTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "List Entity Tree",
       description: "Read location/entity tree via GET /api/v1/entities/tree.",
-      inputSchema: { ...authInput, withItems: z.boolean().optional().describe("Include items in response tree.") },
+      inputSchema: { ...collectionInput, withItems: z.boolean().optional().describe("Include items in response tree.") },
       outputSchema: arrayDataOutput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
@@ -849,7 +857,7 @@ function registerEntityTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Get Entity",
       description: "Get entity detail via GET /api/v1/entities/{id}.",
-      inputSchema: { ...authInput, entityId },
+      inputSchema: { ...collectionInput, entityId },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.getEntity(tokenFrom(args, state), args.entityId), "Entity loaded"),
@@ -860,7 +868,7 @@ function registerEntityTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Replace Entity",
       description: "Direct PUT /api/v1/entities/{id}. Caller must provide Homebox entity payload. Use homebox_update_item for safe partial updates.",
-      inputSchema: { ...authInput, entityId, body: jsonObject.describe("Entity update payload.") },
+      inputSchema: { ...collectionInput, entityId, body: jsonObject.describe("Entity update payload.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.putEntity(tokenFrom(args, state), args.entityId, args.body as JsonObject), "Entity replaced"),
@@ -871,7 +879,7 @@ function registerEntityTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Patch Entity",
       description: "Direct strict PATCH /api/v1/entities/{id}. Requires at least one of entityTypeId, parentId/locationId, quantity or tagIds; no other fields are accepted. Purchase, manufacturer, model, serial, notes and custom-field updates require homebox_update_item GET-merge-PUT and must never use PATCH.",
-      inputSchema: z.object({ ...authInput, entityId, patch: directEntityPatchBody.describe("Strict Homebox v0.27 entity patch payload.") }).strict(),
+      inputSchema: z.object({ ...collectionInput, entityId, patch: directEntityPatchBody.describe("Strict Homebox v0.27 entity patch payload.") }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.patchEntity(tokenFrom(args, state), args.entityId, args.patch as JsonObject), "Entity patched"),
@@ -882,7 +890,7 @@ function registerEntityTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Delete Entity",
       description: "Delete entity via DELETE /api/v1/entities/{id}.",
-      inputSchema: { ...authInput, entityId },
+      inputSchema: { ...collectionInput, entityId },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.deleteEntity(tokenFrom(args, state), args.entityId), "Entity deleted"),
@@ -893,7 +901,7 @@ function registerEntityTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Duplicate Entity",
       description: "Duplicate entity via POST /api/v1/entities/{id}/duplicate.",
-      inputSchema: { ...authInput, entityId, body: jsonObject.describe("Duplicate options: copyAttachments, copyCustomFields, copyMaintenance, copyPrefix.") },
+      inputSchema: { ...collectionInput, entityId, body: jsonObject.describe("Duplicate options: copyAttachments, copyCustomFields, copyMaintenance, copyPrefix.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.duplicateEntity(tokenFrom(args, state), args.entityId, args.body as JsonObject), "Entity duplicated"),
@@ -904,7 +912,7 @@ function registerEntityTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Get Entity Path",
       description: "Get full path for entity via GET /api/v1/entities/{id}/path.",
-      inputSchema: { ...authInput, entityId },
+      inputSchema: { ...collectionInput, entityId },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.getEntityPath(tokenFrom(args, state), args.entityId), "Entity path loaded"),
@@ -922,7 +930,7 @@ function registerEntityAttachmentTools(server: ToolRegistrar, state: ToolState):
     {
       title: "List Entity Attachments",
       description: "List attachments by reading GET /api/v1/entities/{id}.",
-      inputSchema: { ...authInput, entityId },
+      inputSchema: { ...collectionInput, entityId },
       outputSchema: arrayDataOutput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
@@ -934,7 +942,7 @@ function registerEntityAttachmentTools(server: ToolRegistrar, state: ToolState):
     {
       title: "Upload Entity Attachment",
       description: "Upload file attachment via POST /api/v1/entities/{id}/attachments using multipart field file. Pass base64 with fileName, or filePath confined to HOMEBOX_MCP_LOCAL_FILE_ROOT; filePath is streamed from disk and keeps file content out of the model context.",
-      inputSchema: { ...authInput, entityId, ...attachmentUploadInput, type: z.string().min(1).optional(), primary: z.boolean().optional() },
+      inputSchema: { ...collectionInput, entityId, ...attachmentUploadInput, type: z.string().min(1).optional(), primary: z.boolean().optional() },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) =>
@@ -961,7 +969,7 @@ function registerEntityAttachmentTools(server: ToolRegistrar, state: ToolState):
     {
       title: "Create External Entity Attachment",
       description: "Link external document or URL via POST /api/v1/entities/{id}/attachments/external.",
-      inputSchema: { ...authInput, entityId, body: jsonObject.describe("External reference payload: attachment_type, external_id, source_type, title.") },
+      inputSchema: { ...collectionInput, entityId, body: jsonObject.describe("External reference payload: attachment_type, external_id, source_type, title.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.createExternalEntityAttachment(tokenFrom(args, state), args.entityId, args.body as JsonObject), "External entity attachment created"),
@@ -972,7 +980,7 @@ function registerEntityAttachmentTools(server: ToolRegistrar, state: ToolState):
     {
       title: "Download Entity Attachment",
       description: "Download entity attachment via GET /api/v1/entities/{id}/attachments/{attachmentId}; returns base64 within configured size limit. For image content types, returns image content viewable by multimodal models. Set saveTo or saveDirectory to write the file beneath HOMEBOX_MCP_LOCAL_FILE_ROOT instead and keep base64 out of the model context.",
-      inputSchema: { ...authInput, entityId, attachmentId, ...saveDownloadInput },
+      inputSchema: { ...collectionInput, entityId, attachmentId, ...saveDownloadInput },
       outputSchema: downloadedEntityAttachmentOutput,
       annotations: { readOnlyHint: false, idempotentHint: true, openWorldHint: true },
     },
@@ -993,7 +1001,7 @@ function registerEntityAttachmentTools(server: ToolRegistrar, state: ToolState):
     {
       title: "Update Entity Attachment",
       description: "Update entity attachment metadata via PUT /api/v1/entities/{id}/attachments/{attachmentId}.",
-      inputSchema: { ...authInput, entityId, attachmentId, body: jsonObject.describe("Attachment update payload: primary, title, type.") },
+      inputSchema: { ...collectionInput, entityId, attachmentId, body: jsonObject.describe("Attachment update payload: primary, title, type.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.updateEntityAttachment(tokenFrom(args, state), args.entityId, args.attachmentId, args.body as JsonObject), "Entity attachment updated"),
@@ -1004,7 +1012,7 @@ function registerEntityAttachmentTools(server: ToolRegistrar, state: ToolState):
     {
       title: "Delete Entity Attachment",
       description: "Delete entity attachment via DELETE /api/v1/entities/{id}/attachments/{attachmentId}.",
-      inputSchema: { ...authInput, entityId, attachmentId },
+      inputSchema: { ...collectionInput, entityId, attachmentId },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.deleteEntityAttachment(tokenFrom(args, state), args.entityId, args.attachmentId), "Entity attachment deleted"),
@@ -1017,7 +1025,7 @@ function registerEntityMaintenanceTools(server: ToolRegistrar, state: ToolState)
     {
       title: "List Entity Maintenance",
       description: "List maintenance log for one entity via GET /api/v1/entities/{id}/maintenance.",
-      inputSchema: { ...authInput, entityId, status: z.enum(["scheduled", "completed", "both"]).optional() },
+      inputSchema: { ...collectionInput, entityId, status: z.enum(["scheduled", "completed", "both"]).optional() },
       outputSchema: arrayDataOutput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
@@ -1029,7 +1037,7 @@ function registerEntityMaintenanceTools(server: ToolRegistrar, state: ToolState)
     {
       title: "Create Entity Maintenance",
       description: "Create maintenance entry via POST /api/v1/entities/{id}/maintenance.",
-      inputSchema: { ...authInput, entityId, body: jsonObject.describe("Maintenance create payload.") },
+      inputSchema: { ...collectionInput, entityId, body: jsonObject.describe("Maintenance create payload.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.createEntityMaintenance(tokenFrom(args, state), args.entityId, args.body as JsonObject), "Entity maintenance created"),
@@ -1042,7 +1050,7 @@ function registerEntityTypeTools(server: ToolRegistrar, state: ToolState): void 
     {
       title: "List Entity Types",
       description: "List entity types via GET /api/v1/entity-types.",
-      inputSchema: { ...authInput },
+      inputSchema: { ...collectionInput },
       outputSchema: arrayDataOutput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
@@ -1054,7 +1062,7 @@ function registerEntityTypeTools(server: ToolRegistrar, state: ToolState): void 
     {
       title: "Create Entity Type",
       description: "Create entity type via POST /api/v1/entity-types.",
-      inputSchema: { ...authInput, body: jsonObject.describe("Entity type create payload.") },
+      inputSchema: { ...collectionInput, body: jsonObject.describe("Entity type create payload.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.createEntityType(tokenFrom(args, state), args.body as JsonObject), "Entity type created"),
@@ -1065,7 +1073,7 @@ function registerEntityTypeTools(server: ToolRegistrar, state: ToolState): void 
     {
       title: "Update Entity Type",
       description: "Update entity type via PUT /api/v1/entity-types/{id}.",
-      inputSchema: { ...authInput, entityTypeId, body: jsonObject.describe("Entity type update payload.") },
+      inputSchema: { ...collectionInput, entityTypeId, body: jsonObject.describe("Entity type update payload.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.updateEntityType(tokenFrom(args, state), args.entityTypeId, args.body as JsonObject), "Entity type updated"),
@@ -1076,7 +1084,7 @@ function registerEntityTypeTools(server: ToolRegistrar, state: ToolState): void 
     {
       title: "Delete Entity Type",
       description: "Delete entity type via DELETE /api/v1/entity-types/{id}.",
-      inputSchema: { ...authInput, entityTypeId },
+      inputSchema: { ...collectionInput, entityTypeId },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.deleteEntityType(tokenFrom(args, state), args.entityTypeId), "Entity type deleted"),
@@ -1089,7 +1097,7 @@ function registerEntityTemplateTools(server: ToolRegistrar, state: ToolState): v
     {
       title: "List Entity Templates",
       description: "List entity templates via GET /api/v1/templates.",
-      inputSchema: { ...authInput },
+      inputSchema: { ...collectionInput },
       outputSchema: arrayDataOutput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
@@ -1101,7 +1109,7 @@ function registerEntityTemplateTools(server: ToolRegistrar, state: ToolState): v
     {
       title: "Create Entity Template",
       description: "Create entity template via POST /api/v1/templates.",
-      inputSchema: { ...authInput, body: jsonObject.describe("Entity template create payload.") },
+      inputSchema: { ...collectionInput, body: jsonObject.describe("Entity template create payload.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.createEntityTemplate(tokenFrom(args, state), args.body as JsonObject), "Entity template created"),
@@ -1112,7 +1120,7 @@ function registerEntityTemplateTools(server: ToolRegistrar, state: ToolState): v
     {
       title: "Get Entity Template",
       description: "Get entity template via GET /api/v1/templates/{id}.",
-      inputSchema: { ...authInput, templateId },
+      inputSchema: { ...collectionInput, templateId },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.getEntityTemplate(tokenFrom(args, state), args.templateId), "Entity template loaded"),
@@ -1123,7 +1131,7 @@ function registerEntityTemplateTools(server: ToolRegistrar, state: ToolState): v
     {
       title: "Update Entity Template",
       description: "Update entity template via PUT /api/v1/templates/{id}.",
-      inputSchema: { ...authInput, templateId, body: jsonObject.describe("Entity template update payload.") },
+      inputSchema: { ...collectionInput, templateId, body: jsonObject.describe("Entity template update payload.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.updateEntityTemplate(tokenFrom(args, state), args.templateId, args.body as JsonObject), "Entity template updated"),
@@ -1134,7 +1142,7 @@ function registerEntityTemplateTools(server: ToolRegistrar, state: ToolState): v
     {
       title: "Delete Entity Template",
       description: "Delete entity template via DELETE /api/v1/templates/{id}.",
-      inputSchema: { ...authInput, templateId },
+      inputSchema: { ...collectionInput, templateId },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.deleteEntityTemplate(tokenFrom(args, state), args.templateId), "Entity template deleted"),
@@ -1145,7 +1153,7 @@ function registerEntityTemplateTools(server: ToolRegistrar, state: ToolState): v
     {
       title: "Create Entity From Template",
       description: "Create entity from template via POST /api/v1/templates/{id}/create-item.",
-      inputSchema: { ...authInput, templateId, body: jsonObject.describe("Create-from-template payload.") },
+      inputSchema: { ...collectionInput, templateId, body: jsonObject.describe("Create-from-template payload.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.createEntityFromTemplate(tokenFrom(args, state), args.templateId, args.body as JsonObject), "Entity created from template"),
@@ -1158,7 +1166,7 @@ function registerAttachmentTools(server: ToolRegistrar, state: ToolState): void 
     {
       title: "List Item Attachments",
       description: "List attachments for a Homebox item by reading item detail.",
-      inputSchema: { ...authInput, itemId },
+      inputSchema: { ...collectionInput, itemId },
       outputSchema: arrayDataOutput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
@@ -1170,7 +1178,7 @@ function registerAttachmentTools(server: ToolRegistrar, state: ToolState): void 
     {
       title: "Download Attachment",
       description: "Download an attachment and return base64 content within configured size limit. For image attachments, returns image content viewable by multimodal models. Set saveTo or saveDirectory to write the file beneath HOMEBOX_MCP_LOCAL_FILE_ROOT instead and keep base64 out of the model context.",
-      inputSchema: { ...authInput, itemId, attachmentId, ...saveDownloadInput },
+      inputSchema: { ...collectionInput, itemId, attachmentId, ...saveDownloadInput },
       outputSchema: downloadedAttachmentOutput,
       annotations: { readOnlyHint: false, idempotentHint: true, openWorldHint: true },
     },
@@ -1192,7 +1200,7 @@ function registerAttachmentTools(server: ToolRegistrar, state: ToolState): void 
       title: "Upload Attachment",
       description: "Upload a file as a Homebox item attachment. Pass base64 with fileName, or filePath confined to HOMEBOX_MCP_LOCAL_FILE_ROOT; filePath is streamed from disk and keeps file content out of the model context. If primary=true and contentType is image/jpeg or image/png, Homebox sets it as the primary item photo and may generate its own thumbnail. Do not upload externally generated thumbnails as primary photos unless the user explicitly wants the small image.",
       inputSchema: {
-        ...authInput,
+        ...collectionInput,
         itemId,
         ...attachmentUploadInput,
         primary: z.boolean().optional().describe("Set uploaded attachment as primary item photo when supported by Homebox."),
@@ -1222,7 +1230,7 @@ function registerAttachmentTools(server: ToolRegistrar, state: ToolState): void 
     {
       title: "Delete Attachment",
       description: "Delete a Homebox item attachment.",
-      inputSchema: { ...authInput, itemId, attachmentId },
+      inputSchema: { ...collectionInput, itemId, attachmentId },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.deleteAttachment(tokenFrom(args, state), args.itemId, args.attachmentId), "Attachment deleted"),
@@ -1233,7 +1241,7 @@ function registerAttachmentTools(server: ToolRegistrar, state: ToolState): void 
     {
       title: "Set Primary Attachment",
       description: "Set an attachment as the primary attachment/photo for an item.",
-      inputSchema: { ...authInput, itemId, attachmentId },
+      inputSchema: { ...collectionInput, itemId, attachmentId },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.setPrimaryAttachment(tokenFrom(args, state), args.itemId, args.attachmentId), "Primary attachment set"),
@@ -1249,7 +1257,7 @@ function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
       title: "Resolve Tags",
       description: "Resolve Homebox tag names into tagIds. Exact/case-sensitive names are preferred by Homebox; this tool dedupes and matches case-insensitively when needed. Can optionally create missing tags via /api/v1/tags.",
       inputSchema: {
-        ...authInput,
+        ...collectionInput,
         labels: z.array(z.string().min(1)).optional().default([]).describe("Tag names to resolve. Alias: names."),
         names: z.array(z.string().min(1)).optional().describe("Alias for labels."),
         createMissing: z.boolean().optional().default(false),
@@ -1267,7 +1275,7 @@ function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
       title: "Resolve Location",
       description: "Resolve a Homebox location name/path into locationId. Defaults to createMissing=false for lookup-only workflows. Use homebox_find_or_create_location when missing path segments should be created by default.",
       inputSchema: {
-        ...authInput,
+        ...collectionInput,
         name: z.string().min(1).describe("Location name or path like Garage/Shelf."),
         parentId: z.string().min(1).optional(),
         createMissing: z.boolean().optional().default(false),
@@ -1285,7 +1293,7 @@ function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
       title: "Find Or Create Location",
       description: "Find a Homebox location by name/path and optionally create missing path segments. Defaults to createMissing=true. Use homebox_resolve_location for lookup-only resolution.",
       inputSchema: {
-        ...authInput,
+        ...collectionInput,
         locationName: z.string().min(1).describe("Location name or path like Garage/Shelf."),
         parentId: z.string().min(1).optional(),
         createMissing: z.boolean().optional().default(true),
@@ -1309,7 +1317,7 @@ function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
         v027Notes,
         purchaseImportWorkflow,
       ].join("\n\n"),
-      inputSchema: { ...authInput, ...itemWorkflowInput },
+      inputSchema: { ...collectionInput, ...itemWorkflowInput },
       outputSchema: createItemFullOutput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
@@ -1322,7 +1330,7 @@ function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
       title: "Upload Primary Photo",
       description: "Upload a new attachment and set it as the primary item photo from a direct image file URL, opt-in local file path, or base64. filePath is disabled unless HOMEBOX_MCP_LOCAL_FILE_ROOT is configured and is confined beneath that root. imageUrl/photoUrl must point directly to an image file and return image/jpeg, image/png or image/webp. Do NOT pass HTML product pages such as Amazon /dp/... or AliExpress /item/... URLs — those belong in sourceUrls/notes, not as photoUrl. Use full-size product photo, not an externally generated thumbnail, unless the user explicitly wants the small image. IMPORTANT: this tool ALWAYS adds a new attachment — it does NOT replace existing primary photos. Repeated calls produce duplicate photo attachments. For idempotent set-primary use homebox_ensure_primary_photo. For replace-then-cleanup use homebox_replace_primary_photo (default deletes previous primary).",
       inputSchema: {
-        ...authInput,
+        ...collectionInput,
         itemId,
         imageUrl,
         photoUrl: imageUrl.describe("Alias for imageUrl. Must be a direct image file URL, not a product page."),
@@ -1347,7 +1355,7 @@ function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
       title: "Replace Primary Photo",
       description: "Upload a new primary item photo and delete the previous primary attachment by default. Accepts a direct image file URL, opt-in local filePath, or base64. filePath is disabled unless HOMEBOX_MCP_LOCAL_FILE_ROOT is configured and is confined beneath that root. imageUrl/photoUrl must point directly to an image file and return image/jpeg, image/png or image/webp. Do NOT pass HTML product pages such as Amazon /dp/... or AliExpress /item/... — store product page URLs in sourceUrls/notes instead. deletePreviousPrimary defaults to true (safer for agents); set to false to keep old primary as a regular attachment. For idempotent dedupe-by-URL/title/hash prefer homebox_ensure_primary_photo. Use a full-size product image, not a generated thumbnail, unless explicitly requested.",
       inputSchema: {
-        ...authInput,
+        ...collectionInput,
         itemId,
         imageUrl,
         photoUrl: imageUrl.describe("Alias for imageUrl. Must be a direct image file URL, not a product page."),
@@ -1373,7 +1381,7 @@ function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
       title: "Ensure Primary Photo",
       description: "Idempotent primary photo setter. Fetches existing attachments first and reuses a photo by dedupeMode: name-and-hash (default) narrows by title then confirms SHA-256, name trusts the title, hash checks every photo, none always uploads. Otherwise uploads one from imageUrl, opt-in local filePath, or base64. filePath is disabled unless HOMEBOX_MCP_LOCAL_FILE_ROOT is configured and is confined beneath that root. WARNING: cleanupDuplicates=true deletes other duplicate photo attachments after setting primary, so this tool is marked destructive. imageUrl/photoUrl must be a direct image file URL (image/jpeg, image/png or image/webp), not a product page.",
       inputSchema: {
-        ...authInput,
+        ...collectionInput,
         itemId,
         imageUrl,
         photoUrl: imageUrl.describe("Alias for imageUrl. Must be a direct image file URL, not a product page."),
@@ -1401,7 +1409,7 @@ function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
       title: "Cleanup Duplicate Photos",
       description: "Remove duplicate photo attachments for an entity. Groups photos by title+mimeType and always keeps one attachment per duplicate group. keepPrimary=true (default) prefers the current primary as that group's keeper; false only disables that preference and still keeps one. Useful after repeated homebox_upload_primary_photo_from_file calls.",
       inputSchema: {
-        ...authInput,
+        ...collectionInput,
         itemId,
         keepPrimary: z.boolean().optional().default(true).describe("Prefer the current primary as duplicate-group keeper. false still keeps one attachment per group; it only disables primary preference."),
       },
@@ -1426,7 +1434,7 @@ function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
         v027Notes,
       ].join("\n\n"),
       inputSchema: {
-        ...authInput,
+        ...collectionInput,
         locationId: locationId.optional(),
         locationOverrideId: z.string().min(1).optional().describe("Homebox v0.27 locationId override for items whose parent is another item."),
         locationName: z.string().min(1).optional(),
@@ -1453,7 +1461,7 @@ function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
         v027Notes,
       ].join("\n\n"),
       inputSchema: {
-        ...authInput,
+        ...collectionInput,
         locationId: locationId.optional(),
         locationOverrideId: z.string().min(1).optional().describe("Homebox v0.27 locationId override for items whose parent is another item."),
         locationName: z.string().min(1).optional(),
@@ -1476,7 +1484,7 @@ function registerLocationAndFieldTools(server: ToolRegistrar, state: ToolState):
     {
       title: "List Locations",
       description: "List Homebox locations.",
-      inputSchema: { ...authInput },
+      inputSchema: { ...collectionInput },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.listLocations(tokenFrom(args, state)), "Locations loaded"),
@@ -1487,7 +1495,7 @@ function registerLocationAndFieldTools(server: ToolRegistrar, state: ToolState):
     {
       title: "Create Location",
       description: "Create a Homebox location. Without body.entityTypeId the default location entity type of the collection is used.",
-      inputSchema: { ...authInput, body: jsonObject },
+      inputSchema: { ...collectionInput, body: jsonObject },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.createLocation(tokenFrom(args, state), args.body as JsonObject), "Location created"),
@@ -1498,7 +1506,7 @@ function registerLocationAndFieldTools(server: ToolRegistrar, state: ToolState):
     {
       title: "Update Location",
       description: "Safely update a Homebox location using GET-merge-PUT so parent, tags and custom fields are preserved.",
-      inputSchema: { ...authInput, locationId, body: jsonObject },
+      inputSchema: { ...collectionInput, locationId, body: jsonObject },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.updateLocation(tokenFrom(args, state), args.locationId, args.body as JsonObject), "Location updated"),
@@ -1509,7 +1517,7 @@ function registerLocationAndFieldTools(server: ToolRegistrar, state: ToolState):
     {
       title: "Delete Location",
       description: "Delete a Homebox location.",
-      inputSchema: { ...authInput, locationId },
+      inputSchema: { ...collectionInput, locationId },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.deleteLocation(tokenFrom(args, state), args.locationId), "Location deleted"),
@@ -1520,7 +1528,7 @@ function registerLocationAndFieldTools(server: ToolRegistrar, state: ToolState):
     {
       title: "List Tags",
       description: "List Homebox tags.",
-      inputSchema: { ...authInput },
+      inputSchema: { ...collectionInput },
       outputSchema: arrayDataOutput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
@@ -1532,7 +1540,7 @@ function registerLocationAndFieldTools(server: ToolRegistrar, state: ToolState):
     {
       title: "List Custom Fields",
       description: "List Homebox item custom field definitions.",
-      inputSchema: { ...authInput },
+      inputSchema: { ...collectionInput },
       outputSchema: arrayDataOutput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
@@ -1544,7 +1552,7 @@ function registerLocationAndFieldTools(server: ToolRegistrar, state: ToolState):
     {
       title: "List Custom Field Values",
       description: "List distinct values for one Homebox custom field. The field query parameter is required.",
-      inputSchema: { ...authInput, field: z.string().min(1).describe("Custom field name, e.g. one value from homebox_list_custom_fields.") },
+      inputSchema: { ...collectionInput, field: z.string().min(1).describe("Custom field name, e.g. one value from homebox_list_custom_fields.") },
       outputSchema: arrayDataOutput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
@@ -1560,7 +1568,7 @@ function registerTagTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Get Tag",
       description: "Get a Homebox tag by ID via GET /api/v1/tags/{id}.",
-      inputSchema: { ...authInput, tagId },
+      inputSchema: { ...collectionInput, tagId },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.getTag(tokenFrom(args, state), args.tagId), "Tag loaded"),
@@ -1571,7 +1579,7 @@ function registerTagTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Update Tag",
       description: "Update a Homebox tag via PUT /api/v1/tags/{id}. Payload may include name, color, icon, parentId.",
-      inputSchema: { ...authInput, tagId, body: jsonObject.describe("Tag update payload.") },
+      inputSchema: { ...collectionInput, tagId, body: jsonObject.describe("Tag update payload.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.updateTag(tokenFrom(args, state), args.tagId, args.body as JsonObject), "Tag updated"),
@@ -1582,7 +1590,7 @@ function registerTagTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Delete Tag",
       description: "Delete a Homebox tag by ID via DELETE /api/v1/tags/{id}.",
-      inputSchema: { ...authInput, tagId },
+      inputSchema: { ...collectionInput, tagId },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.deleteTag(tokenFrom(args, state), args.tagId), "Tag deleted"),
@@ -1597,8 +1605,8 @@ function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
     "homebox_get_group",
     {
       title: "Get Group",
-      description: "Get the current Homebox group/collection via GET /api/v1/groups.",
-      inputSchema: { ...authInput },
+      description: "Get a Homebox group/collection via GET /api/v1/groups.",
+      inputSchema: { ...collectionInput },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.getGroup(tokenFrom(args, state)), "Group loaded"),
@@ -1608,8 +1616,8 @@ function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
     "homebox_update_group",
     {
       title: "Update Group",
-      description: "Update the current Homebox group/collection via PUT /api/v1/groups. Requires the group owner role; members receive 403. Payload: name, currency, etc.",
-      inputSchema: { ...authInput, body: jsonObject.describe("Group update payload.") },
+      description: "Update a Homebox group/collection via PUT /api/v1/groups. Requires the group owner role; members receive 403. Payload: name, currency, etc.",
+      inputSchema: { ...collectionInput, body: jsonObject.describe("Group update payload.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.updateGroup(tokenFrom(args, state), args.body as JsonObject), "Group updated"),
@@ -1630,8 +1638,8 @@ function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
     "homebox_delete_group",
     {
       title: "Delete Group",
-      description: "Delete the current Homebox group/collection via DELETE /api/v1/groups. Irreversible. Requires the group owner role; members receive 403.",
-      inputSchema: { ...authInput },
+      description: "Delete a Homebox group/collection via DELETE /api/v1/groups. Irreversible. Pass collectionId: without it, the user's default collection is deleted. Requires the group owner role; members receive 403.",
+      inputSchema: { ...collectionInput },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.deleteGroup(tokenFrom(args, state)), "Group deleted"),
@@ -1641,8 +1649,8 @@ function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
     "homebox_list_group_invitations",
     {
       title: "List Group Invitations",
-      description: "List pending invitations for the current Homebox group via GET /api/v1/groups/invitations.",
-      inputSchema: { ...authInput },
+      description: "List pending invitations for a Homebox group via GET /api/v1/groups/invitations.",
+      inputSchema: { ...collectionInput },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.listGroupInvitations(tokenFrom(args, state)), "Group invitations loaded"),
@@ -1653,7 +1661,7 @@ function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Create Group Invitation",
       description: "Create a group invitation via POST /api/v1/groups/invitations. Requires the group owner role; members receive 403.",
-      inputSchema: { ...authInput, body: jsonObject.describe("Invitation payload.") },
+      inputSchema: { ...collectionInput, body: jsonObject.describe("Invitation payload.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.createGroupInvitation(tokenFrom(args, state), args.body as JsonObject), "Group invitation created"),
@@ -1675,7 +1683,7 @@ function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Delete Group Invitation",
       description: "Delete a group invitation via DELETE /api/v1/groups/invitations/{id}. Requires the group owner role; members receive 403.",
-      inputSchema: { ...authInput, invitationId },
+      inputSchema: { ...collectionInput, invitationId },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.deleteGroupInvitation(tokenFrom(args, state), args.invitationId), "Group invitation deleted"),
@@ -1685,8 +1693,8 @@ function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
     "homebox_list_group_members",
     {
       title: "List Group Members",
-      description: "List members of the current Homebox group via GET /api/v1/groups/members.",
-      inputSchema: { ...authInput },
+      description: "List members of a Homebox group via GET /api/v1/groups/members.",
+      inputSchema: { ...collectionInput },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.listGroupMembers(tokenFrom(args, state)), "Group members loaded"),
@@ -1696,8 +1704,8 @@ function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
     "homebox_remove_group_member",
     {
       title: "Remove Group Member",
-      description: "Remove a user from the current Homebox group via DELETE /api/v1/groups/members/{userId}. Requires the group owner role; members receive 403.",
-      inputSchema: { ...authInput, userId },
+      description: "Remove a user from a Homebox group via DELETE /api/v1/groups/members/{userId}. Requires the group owner role; members receive 403.",
+      inputSchema: { ...collectionInput, userId },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.removeGroupMember(tokenFrom(args, state), args.userId), "Group member removed"),
@@ -1707,8 +1715,8 @@ function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
     "homebox_list_group_statistics",
     {
       title: "List Group Statistics",
-      description: "Get statistics for the current Homebox group via GET /api/v1/groups/statistics.",
-      inputSchema: { ...authInput },
+      description: "Get statistics for a Homebox group via GET /api/v1/groups/statistics.",
+      inputSchema: { ...collectionInput },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.listGroupStatistics(tokenFrom(args, state)), "Group statistics loaded"),
@@ -1718,8 +1726,8 @@ function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
     "homebox_list_location_statistics",
     {
       title: "List Location Statistics",
-      description: "Get location statistics for the current Homebox group via GET /api/v1/groups/statistics/locations.",
-      inputSchema: { ...authInput },
+      description: "Get location statistics for a Homebox group via GET /api/v1/groups/statistics/locations.",
+      inputSchema: { ...collectionInput },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.listLocationStatistics(tokenFrom(args, state)), "Location statistics loaded"),
@@ -1729,8 +1737,8 @@ function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
     "homebox_list_purchase_price_statistics",
     {
       title: "List Purchase Price Statistics",
-      description: "Get purchase price statistics for the current Homebox group via GET /api/v1/groups/statistics/purchase-price.",
-      inputSchema: { ...authInput },
+      description: "Get purchase price statistics for a Homebox group via GET /api/v1/groups/statistics/purchase-price.",
+      inputSchema: { ...collectionInput },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.listPurchasePriceStatistics(tokenFrom(args, state)), "Purchase price statistics loaded"),
@@ -1740,8 +1748,8 @@ function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
     "homebox_list_tag_statistics",
     {
       title: "List Tag Statistics",
-      description: "Get tag statistics for the current Homebox group via GET /api/v1/groups/statistics/tags.",
-      inputSchema: { ...authInput },
+      description: "Get tag statistics for a Homebox group via GET /api/v1/groups/statistics/tags.",
+      inputSchema: { ...collectionInput },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.listTagStatistics(tokenFrom(args, state)), "Tag statistics loaded"),
@@ -1751,8 +1759,8 @@ function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
     "homebox_list_group_exports",
     {
       title: "List Group Exports",
-      description: "List collection export jobs for the current Homebox group via GET /api/v1/group/exports.",
-      inputSchema: { ...authInput },
+      description: "List collection export jobs for a Homebox group via GET /api/v1/group/exports.",
+      inputSchema: { ...collectionInput },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.listGroupExports(tokenFrom(args, state)), "Group exports loaded"),
@@ -1763,7 +1771,7 @@ function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Start Group Export",
       description: "Start a collection ZIP export job via POST /api/v1/group/exports. Includes attachments, tags and entities.",
-      inputSchema: { ...authInput, body: jsonObject.optional() },
+      inputSchema: { ...collectionInput, body: jsonObject.optional() },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.startGroupExport(tokenFrom(args, state), args.body as JsonObject | undefined), "Group export started"),
@@ -1774,7 +1782,7 @@ function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Get Group Export",
       description: "Get a collection export job status via GET /api/v1/group/exports/{id}.",
-      inputSchema: { ...authInput, exportId: z.string().min(1).describe("Homebox group export job ID.") },
+      inputSchema: { ...collectionInput, exportId: z.string().min(1).describe("Homebox group export job ID.") },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.getGroupExport(tokenFrom(args, state), args.exportId), "Group export loaded"),
@@ -1785,7 +1793,7 @@ function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Delete Group Export",
       description: "Delete a collection export job via DELETE /api/v1/group/exports/{id}.",
-      inputSchema: { ...authInput, exportId: z.string().min(1).describe("Homebox group export job ID.") },
+      inputSchema: { ...collectionInput, exportId: z.string().min(1).describe("Homebox group export job ID.") },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.deleteGroupExport(tokenFrom(args, state), args.exportId), "Group export deleted"),
@@ -1796,7 +1804,7 @@ function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Download Group Export Artifact",
       description: "Download a collection export ZIP artifact via GET /api/v1/group/exports/{id}/download. Returns base64 within configured size limit.",
-      inputSchema: { ...authInput, exportId: z.string().min(1).describe("Homebox group export job ID.") },
+      inputSchema: { ...collectionInput, exportId: z.string().min(1).describe("Homebox group export job ID.") },
       outputSchema: downloadedGroupExportOutput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
@@ -1807,8 +1815,8 @@ function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
     "homebox_import_group_zip",
     {
       title: "Import Group ZIP",
-      description: "Import a collection ZIP (entities, attachments, tags) into the current group via POST /api/v1/group/import. Receiving collection must be empty.",
-      inputSchema: { ...authInput, ...base64FileInput },
+      description: "Import a collection ZIP (entities, attachments, tags) into a group via POST /api/v1/group/import. Receiving collection must be empty.",
+      inputSchema: { ...collectionInput, ...base64FileInput },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) =>
@@ -1825,7 +1833,7 @@ function registerActionsTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Create Missing Thumbnails",
       description: "Trigger thumbnail generation for attachments missing them via POST /api/v1/actions/create-missing-thumbnails.",
-      inputSchema: { ...authInput },
+      inputSchema: { ...collectionInput },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.createMissingThumbnails(tokenFrom(args, state)), "Action completed"),
@@ -1836,7 +1844,7 @@ function registerActionsTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Ensure Asset IDs",
       description: "Assign asset IDs to entities that are missing them via POST /api/v1/actions/ensure-asset-ids.",
-      inputSchema: { ...authInput },
+      inputSchema: { ...collectionInput },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.ensureAssetIds(tokenFrom(args, state)), "Action completed"),
@@ -1847,7 +1855,7 @@ function registerActionsTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Ensure Import Refs",
       description: "Assign import refs to entities that are missing them via POST /api/v1/actions/ensure-import-refs.",
-      inputSchema: { ...authInput },
+      inputSchema: { ...collectionInput },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.ensureImportRefs(tokenFrom(args, state)), "Action completed"),
@@ -1858,7 +1866,7 @@ function registerActionsTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Set Primary Photos",
       description: "Promote the first photo attachment to primary when no primary is set, via POST /api/v1/actions/set-primary-photos.",
-      inputSchema: { ...authInput },
+      inputSchema: { ...collectionInput },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.setPrimaryPhotos(tokenFrom(args, state)), "Action completed"),
@@ -1868,8 +1876,8 @@ function registerActionsTools(server: ToolRegistrar, state: ToolState): void {
     "homebox_action_wipe_inventory",
     {
       title: "Wipe Inventory",
-      description: "DANGEROUS. Wipe the inventory of the current group via POST /api/v1/actions/wipe-inventory. Optionally wipe labels/locations/maintenance via the body. Irreversible.",
-      inputSchema: { ...authInput, body: jsonObject.optional().describe("Wipe options: wipeLabels, wipeLocations, wipeMaintenance (booleans).") },
+      description: "DANGEROUS. Wipe the inventory of a collection via POST /api/v1/actions/wipe-inventory. Without collectionId, the user's default collection is wiped. Optionally wipe labels/locations/maintenance via the body. Irreversible.",
+      inputSchema: { ...collectionInput, body: jsonObject.optional().describe("Wipe options: wipeLabels, wipeLocations, wipeMaintenance (booleans).") },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.wipeInventory(tokenFrom(args, state), args.body as JsonObject | undefined), "Inventory wiped"),
@@ -1880,7 +1888,7 @@ function registerActionsTools(server: ToolRegistrar, state: ToolState): void {
     {
       title: "Zero Out Time Fields",
       description: "Zero out empty time fields on entities via POST /api/v1/actions/zero-item-time-fields.",
-      inputSchema: { ...authInput },
+      inputSchema: { ...collectionInput },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.zeroItemTimeFields(tokenFrom(args, state)), "Action completed"),
@@ -1892,8 +1900,8 @@ function registerReportingTools(server: ToolRegistrar, state: ToolState): void {
     "homebox_bill_of_materials",
     {
       title: "Export Bill of Materials",
-      description: "Export the bill of materials for the current group via GET /api/v1/reporting/bill-of-materials. Returns base64 (and text when textual).",
-      inputSchema: { ...authInput },
+      description: "Export the bill of materials of a group via GET /api/v1/reporting/bill-of-materials. Returns base64 (and text when textual).",
+      inputSchema: { ...collectionInput },
       outputSchema: downloadedFileOutput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
@@ -2075,7 +2083,7 @@ function registerBarcodeAssetTools(server: ToolRegistrar, state: ToolState): voi
     {
       title: "Get Entity By Asset ID",
       description: "Get a Homebox entity by its asset ID via GET /api/v1/assets/{id}. Different from entity UUID.",
-      inputSchema: { ...authInput, assetId: assetIdParam },
+      inputSchema: { ...collectionInput, assetId: assetIdParam },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.getAssetByAssetId(tokenFrom(args, state), args.assetId), "Asset loaded"),
@@ -2109,7 +2117,7 @@ function registerBarcodeAssetTools(server: ToolRegistrar, state: ToolState): voi
       title: "Get Labelmaker Label",
       description: "Generate a Homebox labelmaker PNG via GET /api/v1/labelmaker/{kind}/{id}. kind=entity or item takes an entity UUID; kind=location takes a location UUID; kind=asset takes a numeric asset ID. Set print=true to send the label to the Homebox server's configured printer instead of returning the PNG; the response is then plain text such as Printed!.",
       inputSchema: {
-        ...authInput,
+        ...collectionInput,
         kind: z.enum(["entity", "item", "location", "asset"]).describe("Label target kind."),
         id: z.string().min(1).describe("Entity/location UUID, or numeric asset ID for kind=asset."),
         print: z.boolean().optional().default(false).describe("Physically print on the Homebox server printer instead of returning the PNG."),
@@ -2127,7 +2135,7 @@ function registerGenericRequestTool(server: ToolRegistrar, state: ToolState): vo
       title: "Homebox API Request",
       description: "Low-level escape hatch supporting GET, POST, PUT, PATCH and DELETE. It can mutate or delete Homebox data and is marked destructive. Prefer typed tools. Use only when a typed tool does not expose the required endpoint or field. Caller is responsible for full Homebox payload compatibility. Only relative /api/v1/... paths on the configured Homebox instance are allowed; absolute URLs are rejected.",
       inputSchema: {
-        ...authInput,
+        ...collectionInput,
         method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).default("GET"),
         path: z.string().min(1).describe("Relative path. Must start with /api/v1/. Absolute URLs are rejected."),
         query: z.record(z.string(), queryValue).optional(),
@@ -2292,7 +2300,7 @@ export function registerHomeboxResources(server: McpServer, state: ToolState): v
   server.registerResource(
     "homebox-attachment",
     attachmentTemplate,
-    { description: "Download a Homebox entity attachment. Returns image content for images, base64 blob for other file types. Requires OAuth or connection-authenticated session." },
+    { description: "Download a Homebox entity attachment. Returns image content for images, base64 blob for other file types. Reads the user's default collection only. Requires OAuth or connection-authenticated session." },
     async (uri, variables) => {
       const token = defaultSessionToken(state);
       if (!token) throw new HomeboxMcpError("auth", "No authenticated session for resource read. Use homebox_download_attachment or homebox_download_entity_attachment tool instead.");

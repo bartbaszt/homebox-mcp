@@ -9,7 +9,7 @@ Unofficial third-party MCP server for Homebox. It is not affiliated with or endo
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-listed-blue?style=flat-square)](https://registry.modelcontextprotocol.io/?q=homebox-mcp)
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 
-The server exposes one configured Homebox instance to external agents over MCP Streamable HTTP, or to local harnesses over stdio. It supports many Homebox users through ChatGPT-compatible OAuth connections or in-memory `sessionKey` sessions, and exposes Homebox groups as collections.
+The server exposes one configured Homebox instance to external agents over MCP Streamable HTTP, or to local harnesses over stdio. It supports many Homebox users through ChatGPT-compatible OAuth connections or in-memory `sessionKey` sessions, and exposes Homebox groups as collections: tools take an optional `collectionId` and use the user's default collection without it.
 
 This project was built with AI assistance.
 
@@ -272,6 +272,8 @@ npm run test:e2e
 ```
 
 The same `HOMEBOX_E2E=1` run includes the real OAuth consent and PKCE flow.
+
+CI runs all E2E suites against a disposable Homebox container. To do the same locally, set `HOMEBOX_E2E_URL` as described in [docs/TESTING.md](docs/TESTING.md#disposable-instance).
 
 Do not commit `.env`, `.test-access`, tokens, credentials, or captured request bodies containing secrets.
 
