@@ -8,6 +8,16 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-24
+
+This release changes some settings and tool contracts. Before upgrading, check that:
+
+- boolean settings are `true`/`false`, `1`/`0`, `yes`/`no` or `on`/`off`. Any other value now stops the
+  start;
+- imports do not rely on replacing tags. Labels are now added to the current tags of an existing item;
+  `tagMode: "replace"` restores the old behavior;
+- clients do not send `currency` for items or `dryRun` in single entries of a bulk call.
+
 ### Fixed
 
 - `homebox_list_items` ignored `collectionId` and always returned items of the default collection,
@@ -22,8 +32,9 @@ contain breaking changes to configuration or tool contracts.
   entry that repeats an earlier entry of the same call is reported in `errors`.
 - `homebox_create_item_full` returns `itemId` and `errors` when a step fails after the item was
   created, instead of an error that led to duplicates on retry. Bulk tools report the same way.
-- Item workflows save `insured`, `archived`, `assetId` and `syncChildEntityLocations` on new items.
-  Homebox drops these keys on create, so they are now sent with the follow-up update.
+- `homebox_create_item` and the item workflows save `insured`, `archived`, `assetId` and
+  `syncChildEntityLocations` on new items. Homebox drops these keys on create, so they are now sent
+  with a follow-up update.
 - The server no longer starts when a boolean setting such as `HOMEBOX_MCP_READ_ONLY` has an unknown
   value. Before, `enabled` or a typo silently meant `false`, so read-only mode stayed off.
 - Photo uploads from `filePath` work when `HOMEBOX_MCP_LOCAL_FILE_ROOT` is mounted read-only, as the
@@ -38,8 +49,6 @@ contain breaking changes to configuration or tool contracts.
   made `homebox_ensure_primary_photo` and repeated imports with a photo upload a duplicate. A photo that
   lost its title is now recognized by its content and gets the title back; duplicates that already
   exist have to be deleted with `homebox_delete_attachment`.
-- `homebox_create_item` saves `insured`, `archived`, `assetId` and `syncChildEntityLocations`, which
-  Homebox drops on create.
 - The sale date is saved. `soldTime` is now sent as `soldDate`, the only key that Homebox reads.
 - Bulk upsert and import apply `createMissingTags` and `createMissingLocation` of the call. Before, the
   defaults of each entry overrode them, so `createMissingTags: true` had no effect and labels were lost.
@@ -291,7 +300,8 @@ releases, `edge` follows `master`.
 - SSRF-safe public URL fetching with per-redirect address validation and hard byte limits.
 - Open SSE streams follow refresh-token rotation and close when the OAuth grant is revoked.
 
-[Unreleased]: https://github.com/bartbaszt/homebox-mcp/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/bartbaszt/homebox-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/bartbaszt/homebox-mcp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/bartbaszt/homebox-mcp/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/bartbaszt/homebox-mcp/compare/v0.2.0...v0.2.1
