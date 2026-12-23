@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="mark-title mark-desc">
+  <title id="mark-title">Homebox MCP mark</title>
+  <desc id="mark-desc">An open box outline with a connector node above it and three linked nodes inside.</desc>
+  <defs>
+    <linearGradient id="mark-gradient" x1="128" y1="168" x2="384" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#58a6ff"/>
+      <stop offset="1" stop-color="#7ee787"/>
+    </linearGradient>
+  </defs>
+  <g id="mark">
+    <circle cx="256" cy="104" r="52" fill="#7ee787" opacity=".14"/>
+    <path d="M 256 168 L 256 130" stroke="url(#mark-gradient)" stroke-width="20" stroke-linecap="round"/>
+    <circle cx="256" cy="104" r="26" fill="#7ee787"/>
+    <circle cx="256" cy="104" r="9" fill="#0d1117"/>
+    <path d="M 128 340 L 128 208 Q 128 168 168 168 L 224 168 M 288 168 L 344 168 Q 384 168 384 208 L 384 340 Q 384 380 344 380 L 168 380 Q 128 380 128 340" fill="none" stroke="url(#mark-gradient)" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 192 312 L 256 268 L 320 312" fill="none" stroke="#58a6ff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" opacity=".9"/>
+    <circle cx="192" cy="312" r="14" fill="#58a6ff"/>
+    <circle cx="256" cy="268" r="14" fill="#7ee787"/>
+    <circle cx="320" cy="312" r="14" fill="#58a6ff"/>
+  </g>
+</svg>

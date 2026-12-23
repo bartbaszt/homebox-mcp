@@ -1,10 +1,57 @@
+![Homebox MCP](assets/branding/readme-banner.svg)
+
 # Homebox MCP
 
 Unofficial third-party MCP server for Homebox. It is not affiliated with or endorsed by Homebox.
 
+[![CI](https://img.shields.io/github/actions/workflow/status/bartbaszt/homebox-mcp/docker.yml?branch=master&label=CI&style=flat-square)](https://github.com/bartbaszt/homebox-mcp/actions/workflows/docker.yml)
+[![npm](https://img.shields.io/npm/v/@bartbaszt/homebox-mcp?label=npm&style=flat-square)](https://www.npmjs.com/package/@bartbaszt/homebox-mcp)
+[![MCP Registry](https://img.shields.io/badge/MCP_Registry-listed-blue?style=flat-square)](https://registry.modelcontextprotocol.io/?q=homebox-mcp)
+[![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue?style=flat-square)](LICENSE)
+
 The server exposes one configured Homebox instance to external agents over MCP Streamable HTTP, or to local harnesses over stdio. It supports many Homebox users through ChatGPT-compatible OAuth connections or in-memory `sessionKey` sessions, and exposes Homebox groups as collections.
 
 This project was built with AI assistance.
+
+## Table of Contents
+
+- [Quick Start](#quick-start)
+- [Features](#features)
+- [Server Next To Homebox](#server-next-to-homebox)
+- [Local stdio](#local-stdio)
+- [For Agents](#for-agents)
+- [Tools](#tools)
+- [Update Rules](#update-rules)
+- [Homebox v0.27 Compatibility](#homebox-v027-compatibility)
+- [Tests](#tests)
+- [License](#license)
+
+## Quick Start
+
+Requires Node.js 24 or newer for the npm/stdio path, or Docker for the container path.
+
+Local stdio, for Claude Desktop, IDE agents and other stdio-only harnesses:
+
+```powershell
+$env:HOMEBOX_BASE_URL = "https://homebox.example.com"
+$env:HOMEBOX_TOKEN = "<Homebox API token>"   # optional default session
+npx -y @bartbaszt/homebox-mcp --stdio
+```
+
+Without `HOMEBOX_TOKEN`, call `homebox_login` first and pass the returned `sessionKey`.
+
+![Quick Start over stdio with HOMEBOX_TOKEN](assets/quick-start-stdio.gif)
+
+Server beside Homebox, for a shared HTTP deployment:
+
+```bash
+mkdir -p /srv/homebox-mcp && cd /srv/homebox-mcp
+# create compose.yml and .env (templates: docs/DEPLOYMENT.md)
+docker compose pull
+docker compose up -d
+```
+
+Then connect agents to `http://<host>:<port>/mcp`. Authenticate to the MCP endpoint with `HOMEBOX_MCP_API_TOKEN` or OAuth. With a static token, call `homebox_login` to get a Homebox `sessionKey`; OAuth connectors bind the Homebox session during consent.
 
 ## Features
 
@@ -20,9 +67,45 @@ This project was built with AI assistance.
 - Targets Homebox v0.27.1 (Entity API): items and locations are unified under `/api/v1/entities/*`. The legacy `/v1/items/*` and `/v1/locations/*` endpoints were removed in v0.26.0 and are not supported.
 - v0.27 coverage: tag CRUD, group CRUD + invitations + members, group statistics, group ZIP export/import, bill of materials, actions, API keys, user self/settings/password, user registration and password reset, logout-all, labelmaker labels, asset by asset ID, barcode lookup and QR code. Entity listing supports tag AND matching, entity-type filters and sort direction; `locationId` is a separate location override from `parentId`.
 
-## Setup
+## Server Next To Homebox
 
-From source:
+Shared HTTP deployment for remote agents and multiple Homebox users. Use it when Homebox runs on a server or NAS.
+
+`HOMEBOX_BASE_URL` is the Homebox address as seen from the MCP server. It can stay private, such as `http://homebox:3000` on a shared Docker network. Only the MCP endpoint needs a public HTTPS URL, and only when agents connect remotely or OAuth/ChatGPT is used.
+
+### Docker Compose
+
+Pre-built public images are on GitHub Container Registry, no login required:
+
+```bash
+mkdir -p /srv/homebox-mcp && cd /srv/homebox-mcp
+# create compose.yml and .env (templates: docs/DEPLOYMENT.md)
+docker compose pull
+docker compose up -d
+docker compose logs -f homebox-mcp
+```
+
+Image: `ghcr.io/bartbaszt/homebox-mcp`
+
+| Tag | Points to | Use for |
+|---|---|---|
+| `X.Y.Z` | one immutable release | production, reproducible deploys |
+| `X.Y` | newest patch in that minor line | production with automatic patches |
+| `latest` | newest release | casual deploys |
+| `edge` | current `master` | testing unreleased changes |
+| `sha-<commit>` | one commit | debugging |
+
+Pre-1.0 a minor bump may break configuration, so `X.Y` only tracks patches. The running version is reported by `GET /health` and in the MCP `serverInfo`.
+
+Healthcheck, with the example compose port mapping from [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md):
+
+```bash
+curl http://127.0.0.1:3101/health
+```
+
+Full deployment runbook: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+
+### From Source (HTTP)
 
 ```powershell
 npm install
@@ -31,14 +114,6 @@ Copy-Item .env.example .env
 npm run build
 npm start
 ```
-
-Or run the published package without a local checkout:
-
-```powershell
-npx -y @bartbaszt/homebox-mcp --stdio
-```
-
-The package is published on npm as `@bartbaszt/homebox-mcp` and listed in the official MCP Registry as `io.github.bartbaszt/homebox-mcp`.
 
 Required env:
 
@@ -55,61 +130,13 @@ http://127.0.0.1:3000/mcp
 
 The Node default listener is `127.0.0.1`. Docker sets `HOMEBOX_MCP_HOST=0.0.0.0`, and startup fails unless `HOMEBOX_MCP_API_TOKEN` is set or OAuth is enabled. Placeholder API tokens such as `change-me` are rejected.
 
-### Local stdio harnesses
-
-Claude Desktop and other stdio-only clients can launch the server directly, without `mcp-remote`:
-
-```powershell
-$env:HOMEBOX_BASE_URL = "https://homebox.example.com"
-$env:HOMEBOX_TOKEN = "<Homebox API token>" # optional default session
-npx -y @bartbaszt/homebox-mcp --stdio
-```
-
-From a local checkout, use `npm run build` and then `node dist/index.js --stdio`.
-
-`HOMEBOX_TOKEN` pre-registers a session named `default`, so tools can be called without `sessionKey`. Without it, call `homebox_login` first and pass the returned `sessionKey`. Stdout carries the MCP protocol; diagnostics go to stderr. See [docs/STDIO.md](docs/STDIO.md) for a client configuration example.
-
-External agents should connect to the public address and send:
+External agents connect to the public address and send:
 
 ```text
 Authorization: Bearer <HOMEBOX_MCP_API_TOKEN>
 ```
 
-## Docker Compose Deployment
-
-Pre-built public images are on GitHub Container Registry, no login required. On the target host:
-
-```bash
-mkdir -p /srv/homebox-mcp && cd /srv/homebox-mcp
-# create compose.yml and .env (see docs/DEPLOYMENT.md for templates)
-docker compose pull
-docker compose up -d
-docker compose logs -f homebox-mcp
-```
-
-Image: `ghcr.io/bartbaszt/homebox-mcp`
-
-| Tag | Points to | Use for |
-|---|---|---|
-| `0.1.0` | one immutable release | production, reproducible deploys |
-| `0.1` | newest patch in that minor line | production with automatic patches |
-| `latest` | newest release | casual deploys |
-| `edge` | current `master` | testing unreleased changes |
-| `sha-<commit>` | one commit | debugging |
-
-Pre-1.0 a minor bump may break configuration, so `0.1` only tracks patches. The running version is reported by `GET /health` and in the MCP `serverInfo`.
-
-Healthcheck:
-
-```bash
-curl http://127.0.0.1:3000/health
-```
-
-Full user guide: [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md).
-
-Full deployment runbook including ChatGPT setup: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
-
-## ChatGPT Setup
+### ChatGPT Setup
 
 In ChatGPT → Settings → Connectors (or MCP Apps):
 
@@ -121,7 +148,7 @@ In ChatGPT → Settings → Connectors (or MCP Apps):
 
 On first connection, ChatGPT opens a consent screen that names the requesting client and the host that will receive the authorization code, and a login form where you enter Homebox credentials once. The password is discarded; ChatGPT stores the OAuth token pair in connector settings. Subsequent tool calls work without `sessionKey`.
 
-## ChatGPT OAuth
+### OAuth (ChatGPT Connectors)
 
 For ChatGPT Apps/Connectors, enable OAuth instead of asking the model to call `homebox_login`:
 
@@ -133,62 +160,11 @@ $env:HOMEBOX_MCP_DATA_DIR = "C:\homebox-mcp-data" # persist OAuth clients/tokens
 npm start
 ```
 
-`HOMEBOX_MCP_PUBLIC_URL` is mandatory when OAuth is enabled and must point at the exact public MCP endpoint, including the `HOMEBOX_MCP_PATH` path (`/mcp` by default). OAuth access tokens are bound to that URL as their `resource` identifier; without it the identifier would be derived from the request `Host` header, which changes behind a reverse proxy or across DNS aliases and silently invalidates issued tokens. A startup error is raised if the value is missing or if its path does not match `HOMEBOX_MCP_PATH`.
+`HOMEBOX_MCP_PUBLIC_URL` is mandatory when OAuth is enabled and must point at the exact public MCP endpoint, including the `HOMEBOX_MCP_PATH` path (`/mcp` by default). OAuth access tokens are bound to that URL as their `resource` identifier.
 
-The only exception is local development: the public URL may be omitted when `HOMEBOX_MCP_HOST` is loopback, `HOMEBOX_MCP_OAUTH_ALLOW_INSECURE_HTTP=true` and `HOMEBOX_MCP_TRUST_PROXY` is unset. Production OAuth requires HTTPS.
+Consent screen behavior, redirect allowlist, token lifetimes, refresh rotation and persistence: see [OAuth Details in docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#oauth-details).
 
-The MCP server then exposes:
-
-- `GET /.well-known/oauth-protected-resource`
-- `GET /.well-known/oauth-authorization-server`
-- `POST /oauth/register` for dynamic client registration.
-- `GET/POST /oauth/authorize` with a consent screen and Homebox login form.
-- `POST /oauth/token` for authorization-code and refresh-token grants.
-
-### Consent screen
-
-Dynamic client registration is open by default, so any client can register a redirect URI. The consent screen is what keeps that from turning into silent delegated access: before any authorization code is issued it shows the requesting client name (as declared by the client, explicitly marked unverified), the host that will receive the authorization code, the requested scope, the MCP server `resource` and the client ID.
-
-- An authorization code is only issued when the user presses **Authorize**. `POST /oauth/authorize` requires `action=allow`; a request without a decision is answered with the consent screen again, never with a code.
-- **Cancel** sends `action=deny`, which redirects back to the client with `error=access_denied` and does not touch the submitted Homebox credentials.
-- The page is served with `Content-Security-Policy` (`default-src 'none'`, hashed inline stylesheet, `form-action 'self' <redirect-origin>`, `base-uri 'none'`, `frame-ancestors 'none'`), `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
-
-If you receive an `/oauth/authorize` link you did not start from your own client, press Cancel. The only field on that page that this server can verify is the redirect host.
-
-Optional OAuth env:
-
-- `HOMEBOX_MCP_OAUTH_ISSUER`: external issuer origin if different from `HOMEBOX_MCP_PUBLIC_URL` origin.
-- `HOMEBOX_MCP_OAUTH_ALLOWED_REDIRECT_ORIGINS`: comma-separated allowlist of exact OAuth client redirect origins (for example `https://chatgpt.com`), at most 16. Unset means dynamic client registration accepts any HTTPS redirect origin (plus loopback HTTP), which is what browser connectors need out of the box. **Recommended for self-hosted deployments**: setting it blocks registration and authorization for every other origin, which removes the consent-phishing vector entirely instead of relying on the user reading the consent screen. Entries must be bare origins without path, query, fragment or credentials; `*` is rejected. A loopback entry without a port (`http://127.0.0.1`) matches any port, because native clients bind a random loopback port per RFC 8252 section 7.3. The allowlist is enforced both at `POST /oauth/register` and at `/oauth/authorize`, so tightening it also invalidates clients already stored in `oauth-store.json`.
-- `HOMEBOX_MCP_OAUTH_AUTH_CODE_TTL_SECONDS`: authorization code lifetime, default `300`.
-- `HOMEBOX_MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS`: access token lifetime, default `3600`.
-- `HOMEBOX_MCP_OAUTH_REFRESH_TOKEN_TTL_SECONDS`: refresh token lifetime, default `2592000`.
-- `HOMEBOX_MCP_OAUTH_ALLOW_INSECURE_HTTP`: local/test escape hatch; do not use in production.
-- `HOMEBOX_MCP_DATA_DIR`: optional writable directory for `oauth-store.json`. Set this for ChatGPT connectors so OAuth client registrations and tokens survive restarts.
-
-Optional browser clients:
-
-- `HOMEBOX_MCP_ALLOWED_ORIGINS`: comma-separated list of exact browser origins (for example `https://app.example.com`) that may call the MCP endpoint cross-origin. Unset by default, which means no CORS headers are sent and browsers keep blocking cross-origin calls. `*` is rejected; so is any entry with a path, query, fragment or credentials. Setting it requires `HOMEBOX_MCP_API_TOKEN` or OAuth, because cross-origin access to an unauthenticated endpoint would hand the listed pages full control of the Homebox instance. Preflight `OPTIONS` requests are answered before authentication, `Mcp-Session-Id` and `WWW-Authenticate` are exposed to the client.
-
-Optional local photo access:
-
-- `HOMEBOX_MCP_LOCAL_FILE_ROOT`: optional root enabling workflow `filePath` photo uploads, attachment upload `filePath`, and attachment download `saveTo`/`saveDirectory`. Without it, these are disabled. Resolved files must remain beneath this root. Never point it at `HOMEBOX_MCP_DATA_DIR` or another directory containing OAuth data or secrets.
-
-Optional safety control:
-
-- `HOMEBOX_MCP_READ_ONLY`: set to `true` to reject every Homebox write at the client layer, including `homebox_api_request` and destructive actions. Reads, tool discovery, login and logout still work. `GET /health` reports `readOnly`. This is defense in depth, not a replacement for Homebox authorization.
-- `HOMEBOX_MCP_ALLOW_LOCAL_WRITES`: controls `saveTo`/`saveDirectory` downloads under `HOMEBOX_MCP_LOCAL_FILE_ROOT`. Unset defaults to the opposite of read-only, so read-only mode also blocks local saves. Set `true` to allow local saves while Homebox stays read-only, or `false` to block them in normal mode. `GET /health` reports `allowLocalWrites`.
-- `HOMEBOX_MCP_IP_RATE_LIMIT_PER_MINUTE` / `HOMEBOX_MCP_PRINCIPAL_RATE_LIMIT_PER_MINUTE`: pre-auth per-IP and post-auth per-principal MCP request limits. Defaults are `300` and `1200`.
-- `HOMEBOX_MCP_RESULT_MODE`: `structured` (default) keeps short text plus `structuredContent`; `compatible` also renders structured data as JSON text for older clients.
-- Destructive tools require `confirm=true` in the call: deletes, duplicate-photo cleanup, inventory wipe, time-field zeroing, member removal, and mutating `homebox_api_request` calls. This gate is independent of read-only mode.
-- `HOMEBOX_MCP_TOOL_PROFILE`: `full` (default), `core` or `attachments`. Profiles filter registration so harnesses with small tool limits see fewer tools: `core` keeps reads, auth and common inventory writes; `attachments` keeps attachment/photo tools plus auth. `GET /health` reports the active profile.
-
-ChatGPT connects to the public `/mcp` URL. On first auth, the browser form logs into Homebox once, the password is discarded, and ChatGPT stores the OAuth token pair in connector settings. Tool calls can then omit `sessionKey` and raw Homebox tokens.
-
-When using MCP OAuth, tool inputs `sessionKey` and raw `token` are rejected so one OAuth connector cannot use another user's in-memory session.
-
-OAuth client registrations, tokens and mapped Homebox sessions are in-memory unless `HOMEBOX_MCP_DATA_DIR` is set. Docker deployments should mount a private writable `/data` volume and set `HOMEBOX_MCP_DATA_DIR=/data` so restarts do not require reconnecting ChatGPT connectors.
-
-## HTTPS
+### HTTPS
 
 Preferred production setup: run this service on internal HTTP and terminate TLS in a reverse proxy.
 
@@ -200,77 +176,57 @@ $env:HOMEBOX_MCP_TLS_CERT = "C:\certs\homebox-mcp.crt"
 npm start
 ```
 
-## Basic Agent Flow
+## Local stdio
 
-With OAuth-enabled ChatGPT connectors:
+Claude Desktop and other stdio-only clients can launch the server directly, without `mcp-remote`:
 
-1. Connect the ChatGPT app to the public `/mcp` URL.
-2. Review the consent screen, then complete the OAuth login form with Homebox credentials and press Authorize.
-3. Call tools directly; `sessionKey` is not required.
+```powershell
+$env:HOMEBOX_BASE_URL = "https://homebox.example.com"
+$env:HOMEBOX_TOKEN = "<Homebox API token>" # optional default session
+npx -y @bartbaszt/homebox-mcp --stdio
+```
 
-With stdio and `HOMEBOX_TOKEN`:
+From a local checkout, use `npm run build` and then `node dist/index.js --stdio`.
 
-1. Call tools directly; the token is the default session.
-2. Call `homebox_list_sessions` to see the `default` session, or `homebox_login` to create another one.
+`HOMEBOX_TOKEN` pre-registers a session named `default`, so tools can be called without `sessionKey`. Without it, call `homebox_login` first and pass the returned `sessionKey`. Stdout carries the MCP protocol; diagnostics go to stderr.
 
-With static MCP auth or local agents:
+stdio is single-user: no HTTP listener, TLS, CORS or OAuth. Client configuration, CLI flags and auth details: [`docs/STDIO.md`](docs/STDIO.md).
 
-1. Call `homebox_status` to verify target instance.
-2. Call `homebox_login` with Homebox username/password.
-3. Store returned `sessionKey` in the agent conversation/session.
-4. Pass `sessionKey` to tools like `homebox_list_items`, `homebox_get_item`, `homebox_update_item`.
-5. Call `homebox_logout` when done.
+## For Agents
+
+![stdio compared with HTTP and OAuth](assets/transports.svg)
+
+| Connection | Authentication | `sessionKey` |
+|---|---|---|
+| OAuth connector (HTTP) | OAuth access token | Not needed; tool-level `sessionKey` and raw `token` are rejected |
+| HTTP with MCP API token | `Authorization: Bearer <HOMEBOX_MCP_API_TOKEN>` | From `homebox_login` |
+| stdio | `HOMEBOX_TOKEN` or `homebox_login` | Optional; `default` session exists when `HOMEBOX_TOKEN` is set |
+
+- `HOMEBOX_MCP_TOOL_PROFILE`: `full` (default), `core` or `attachments`.
+- `HOMEBOX_MCP_READ_ONLY=true` blocks Homebox writes. `HOMEBOX_MCP_ALLOW_LOCAL_WRITES` controls local saves.
+- `HOMEBOX_MCP_LOCAL_FILE_ROOT` enables `filePath` uploads and `saveTo` downloads. Never point it at secrets.
+- Destructive tools require `confirm=true`.
+
+Connection, auth, safety and update rules in full: [`docs/AGENT-GUIDE.md`](docs/AGENT-GUIDE.md).
 
 ## Tools
 
-- Auth: `homebox_login`, `homebox_register_token`, `homebox_refresh_session`, `homebox_logout`, `homebox_logout_homebox`.
-- Instance: `homebox_status`, `homebox_list_currencies`, `homebox_api_request`.
-- Collections / groups: `homebox_list_collections`, `homebox_get_group`, `homebox_update_group`, `homebox_create_group`, `homebox_delete_group`, `homebox_list_group_invitations`, `homebox_create_group_invitation`, `homebox_accept_group_invitation`, `homebox_delete_group_invitation`, `homebox_list_group_members`, `homebox_remove_group_member`.
-- Statistics: `homebox_list_group_statistics`, `homebox_list_location_statistics`, `homebox_list_purchase_price_statistics`, `homebox_list_tag_statistics`.
-- Group export/import: `homebox_list_group_exports`, `homebox_start_group_export`, `homebox_get_group_export`, `homebox_delete_group_export`, `homebox_download_group_export_artifact`, `homebox_import_group_zip`.
-- Reporting: `homebox_bill_of_materials`.
-- Actions: `homebox_action_create_missing_thumbnails`, `homebox_action_ensure_asset_ids`, `homebox_action_ensure_import_refs`, `homebox_action_set_primary_photos`, `homebox_action_wipe_inventory`, `homebox_action_zero_item_time_fields`.
-- Items (entities): `homebox_list_items`, `homebox_get_item`, `homebox_create_item`, `homebox_update_item`, `homebox_put_item`, `homebox_patch_item`, `homebox_delete_item`.
-- Entities: `homebox_list_entities`, `homebox_create_entity`, `homebox_export_entities`, `homebox_import_entities`, `homebox_get_entity`, `homebox_put_entity`, `homebox_patch_entity`, `homebox_delete_entity`, `homebox_duplicate_entity`, `homebox_get_entity_path`, `homebox_list_entities_tree`, `homebox_list_entity_field_names`, `homebox_list_entity_field_values`.
-- Entity attachments/maintenance: `homebox_list_entity_attachments`, `homebox_upload_entity_attachment`, `homebox_create_external_entity_attachment`, `homebox_download_entity_attachment`, `homebox_update_entity_attachment`, `homebox_delete_entity_attachment`, `homebox_list_entity_maintenance`, `homebox_create_entity_maintenance`.
-- Entity types/templates: `homebox_list_entity_types`, `homebox_create_entity_type`, `homebox_update_entity_type`, `homebox_delete_entity_type`, `homebox_list_entity_templates`, `homebox_create_entity_template`, `homebox_get_entity_template`, `homebox_update_entity_template`, `homebox_delete_entity_template`, `homebox_create_entity_from_template`.
-- Maintenance log: `homebox_list_maintenance` (defaults to `status=both`), `homebox_update_maintenance_entry`, `homebox_delete_maintenance_entry`.
-- Notifiers: `homebox_list_notifiers`, `homebox_create_notifier`, `homebox_test_notifier`, `homebox_update_notifier`, `homebox_delete_notifier`.
-- Attachments: `homebox_list_attachments`, `homebox_download_attachment`, `homebox_upload_attachment`, `homebox_delete_attachment`, `homebox_set_primary_attachment`.
-- Locations/tags/fields: `homebox_list_locations`, `homebox_create_location`, `homebox_update_location`, `homebox_delete_location`, `homebox_list_tags`, `homebox_get_tag`, `homebox_update_tag`, `homebox_delete_tag`, `homebox_list_custom_fields`, `homebox_list_custom_field_values` (requires `field`).
-- User/API keys: `homebox_get_user_self`, `homebox_update_user_self`, `homebox_delete_user_self`, `homebox_get_user_settings`, `homebox_update_user_settings`, `homebox_change_password`, `homebox_list_api_keys`, `homebox_create_api_key`, `homebox_delete_api_key`.
-- Assets/barcode/QR: `homebox_get_asset_by_asset_id`, `homebox_search_from_barcode`, `homebox_create_qr_code`.
-- Workflows: `homebox_resolve_tags`, `homebox_resolve_location`, `homebox_find_or_create_location`, `homebox_create_item_full`, `homebox_upload_primary_photo_from_file`, `homebox_replace_primary_photo`, `homebox_ensure_primary_photo`, `homebox_cleanup_duplicate_photos`, `homebox_upsert_items_bulk`, `homebox_import_items_bulk`.
+Named tools cover auth, collections/groups, statistics, entities (items and locations), attachments, maintenance, entity types and templates, notifiers, tags, custom fields, users, API keys, assets, barcode/QR and higher-level item workflows. `homebox_api_request` is the generic escape hatch for version-specific `/api/v1/...` endpoints.
 
-Workflow photo tools prefer public `imageUrl`/`photoUrl` values. Server-local `filePath` is an explicit operator opt-in: it is disabled unless `HOMEBOX_MCP_LOCAL_FILE_ROOT` is configured, and resolved paths are confined beneath that root. The same root enables `filePath` on attachment and photo uploads (streamed from disk in bounded chunks, except HEIC/HEIF which is decoded to JPEG in a guarded worker with pixel, concurrency and timeout limits) and `saveTo`/`saveDirectory` on attachment downloads (streamed to disk), so file content does not pass through the model context. Never expose `HOMEBOX_MCP_DATA_DIR` through this setting. Direct `base64` is the fallback. Temporary snapshots and `.part` files live under `HOMEBOX_MCP_LOCAL_FILE_ROOT/.homebox-mcp-tmp/<instance>/`; startup cleanup removes only stale instance directories, and saved files must be on the same filesystem because publication uses hard links.
+`HOMEBOX_MCP_TOOL_PROFILE` filters registration: `full` (default), `core` (reads, auth, common inventory writes) or `attachments` (attachment/photo tools plus auth).
 
-Homebox UI field mapping for item/entity tools:
+Full tool list, endpoints and version gaps: [docs/API-COVERAGE.md](docs/API-COVERAGE.md). Usage workflows: [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
 
-| Homebox UI | API field |
-|---|---|
-| Purchase date / Data zakupu | `purchaseTime` (emitted as `purchaseDate`) |
-| Purchased from / Zakupiono od | `purchaseFrom` |
-| Purchase price / Cena zakupu | `purchasePrice` |
-| Manufacturer / Producent | `manufacturer` |
-| Model | `modelNumber` |
-| Serial number / Numer seryjny | `serialNumber` |
-| Notes / Notatki | `notes` |
-| Location / Lokalizacja | `parentId` |
-| Tags / Tagi | `tagIds` |
-| Primary photo / thumbnail | primary attachment / `imageId` |
+## Update Rules
 
-Use `purchaseTime` (alias) or `purchaseDate` for the purchase date. Workflows emit `purchaseDate` because Homebox ignores `purchaseTime` on POST/PUT/PATCH. Purchase/serial/notes/custom-field updates require `homebox_update_item` GET-merge-PUT, never PATCH. Use `parentId` for containment and `locationId` for the separate v0.27 location override. `customFields` accepts a simple `{ name: value }` object; workflows emit Homebox `fields[]` with `type:"text"` (Homebox PUT 500s on `type:"number"`/`type:"boolean"`).
+> [!WARNING]
+> `PUT /entities/{id}` requires a full entity payload. GET the entity, merge your changes, then PUT (`homebox_update_item` does this). A partial PUT can drop fields and tags, and `fields: []` removes all custom fields. Convert the `parent` object from GET into `parentId`, strip full `parent`, `entityType` and `tags` objects, and preserve tags via `tagIds`.
 
-Recommended purchase/import workflow:
+> [!WARNING]
+> `parentId` is containment; `locationId` is the separate v0.27 location override. With no parent, Homebox makes `locationId` the parent location. A different location parent is rejected.
 
-1. Resolve location by name with `homebox_resolve_location` or `homebox_find_or_create_location`.
-2. Resolve or create tags with `homebox_resolve_tags`.
-3. Create an entity with stable fields: `name`, `description`, `quantity`, `parentId`, `tagIds`.
-4. Update `purchasePrice`, `purchaseTime`, `purchaseFrom`, `manufacturer`, `modelNumber`, `notes` with `homebox_update_item` (safe GET-merge-PUT), never PATCH.
-5. Upload the primary photo.
-6. Verify final fields with `homebox_get_entity`.
-
-For bulk imports, prefer `homebox_import_items_bulk` or `homebox_upsert_items_bulk` over manual orchestration.
+> [!WARNING]
+> PATCH accepts only `entityTypeId`, `parentId`, `locationId`, `quantity` and `tagIds`. Purchase, serial, notes and custom-field updates need GET-merge-PUT, never PATCH. Custom fields need `type` plus the matching value key; workflows emit `type:"text"`. Use `purchaseTime`/`purchaseDate` for the purchase date (workflows emit `purchaseDate`).
 
 ## Homebox v0.27 Compatibility
 
@@ -280,22 +236,18 @@ This server targets Homebox v0.27.1 (Entity API). Items and locations are unifie
 | ----------------------------------------------- | ------------------------------ |
 | Inventory CRUD (`homebox_*_item`, `homebox_*_entity`) | `/api/v1/entities/*`       |
 | Attachments (`homebox_*_attachment`, `homebox_*_entity_attachment`) | `/api/v1/entities/{id}/attachments/*` |
-| `homebox_set_primary_attachment`                | `PUT /entities/{id}/attachments/{id}` with `{primary: true}` |
+| `homebox_set_primary_attachment`                | `PUT /entities/{id}/attachments/{id}` with `{primary: true, type: "photo"}` |
 | `homebox_list_locations`                        | `/api/v1/entities?isLocation=true` |
-| `homebox_(create|update|delete)_location`        | `/api/v1/entities/{id}`        |
+| `homebox_create_location`                       | `POST /api/v1/entities` with `isLocation=true` |
+| `homebox_update_location` / `homebox_delete_location` | `/api/v1/entities/{id}`   |
 | `homebox_list_custom_fields(_values)` / `homebox_list_entity_field_names(_values)` | `/api/v1/entities/fields(/values)` |
 | `homebox_list_entities_tree`                    | `/api/v1/entities/tree`        |
-| `homebox_export_entities` / `homebox_import_entities` | `/api/v1/entities/(export|import)` |
+| `homebox_export_entities` / `homebox_import_entities` | `/api/v1/entities/(export\|import)` |
 | `homebox_list_entity_maintenance`               | `/api/v1/entities/{id}/maintenance` |
 
-Update rules:
+`homebox_create_item` uses Homebox's strict POST schema; use `homebox_create_item_full` when purchase, serial, notes or custom fields are needed. Homebox `assetId` may be auto-generated; external order IDs such as AliExpress `AE-*` belong in `notes` or custom fields unless overwriting `assetId` is explicitly intended.
 
-- `homebox_create_item` has a strict Homebox v0.27 POST schema limited to `name`, `description`, `quantity`, `parentId`, `locationId`, `manufacturer`, `modelNumber`, `entityTypeId`, `tagIds`, `insured`, `archived`, `assetId` and `syncChildEntityLocations`/`syncChildItemsLocations`. Use `homebox_create_item_full` when purchase, serial, notes or custom fields are needed.
-- `parentId` is containment and `locationId` is the separate location override. With no parent, Homebox makes `locationId` the parent location. With an item parent, it stores the override. A different location parent is rejected.
-- `homebox_patch_item` and `homebox_patch_entity` require at least one mutation and accept only `entityTypeId`, `parentId`, `locationId`, `quantity` and `tagIds`.
-- `homebox_update_item` reads the current entity, merges `patch`, preserves fields/tags and converts `parent` to `parentId`, then PUTs a full payload because partial PUT can drop fields.
-- Homebox purchase, serial, notes and custom-field updates require `homebox_update_item` GET-merge-PUT. Never send these fields through PATCH.
-- Homebox `assetId` may be auto-generated. External order IDs such as AliExpress `AE-*` should usually be stored in `notes` or custom fields unless overwriting `assetId` is known to work.
+Update rules: see [Update Rules](#update-rules).
 
 ## Tests
 
@@ -308,7 +260,7 @@ Real read-only E2E with HomeboxAiHelper credentials:
 
 ```powershell
 $env:HOMEBOX_E2E = "1"
-$env:HOMEBOX_TEST_ACCESS_FILE = "C:\__program\HomeboxAiHelper\.test-access"
+$env:HOMEBOX_TEST_ACCESS_FILE = "C:\path\to\HomeboxAiHelper\.test-access"
 npm run test:e2e
 ```
 

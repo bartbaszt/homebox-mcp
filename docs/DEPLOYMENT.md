@@ -228,6 +228,15 @@ Endpoints exposed when OAuth is enabled:
 
 Do not set `HOMEBOX_MCP_OAUTH_ALLOW_INSECURE_HTTP=true` in production.
 
+Token lifetimes and issuer:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HOMEBOX_MCP_OAUTH_AUTH_CODE_TTL_SECONDS` | `300` | authorization code lifetime |
+| `HOMEBOX_MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS` | `3600` | access token lifetime |
+| `HOMEBOX_MCP_OAUTH_REFRESH_TOKEN_TTL_SECONDS` | `2592000` | refresh token lifetime |
+| `HOMEBOX_MCP_OAUTH_ISSUER` | `HOMEBOX_MCP_PUBLIC_URL` origin | external issuer origin when it differs from the public URL |
+
 ### Consent And Redirect Allowlist
 
 Dynamic client registration accepts any HTTPS redirect origin by default, which is what browser connectors require. Two controls keep that from becoming silent delegated access:

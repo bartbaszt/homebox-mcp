@@ -1,0 +1,32 @@
+# Homebox MCP
+
+> Unofficial third-party MCP server that exposes one Homebox instance to AI agents over MCP Streamable HTTP or stdio.
+
+Homebox MCP is a TypeScript/Node.js server published on npm and listed in the official MCP Registry. It supports multiple Homebox users through OAuth connectors or in-memory session keys, and exposes Homebox groups as collections. It targets Homebox v0.27.x (Entity API).
+
+## Docs
+
+- [README](README.md): overview, quick start, setup and license.
+- [Agent Guide](docs/AGENT-GUIDE.md): connection modes, authentication, tool profiles, safety controls and update rules.
+- [API Coverage](docs/API-COVERAGE.md): named MCP tools mapped to Homebox endpoints.
+- [User Guide](docs/USER-GUIDE.md): field mapping, safe updates, purchase imports and photos.
+- [stdio](docs/STDIO.md): local transport and MCP client configuration.
+- [Deployment](docs/DEPLOYMENT.md): Docker Compose, OAuth, ChatGPT and HTTPS.
+- [Testing](docs/TESTING.md): mocked integration tests and real E2E.
+
+## Install
+
+- npm package: `@bartbaszt/homebox-mcp`
+- MCP Registry name: `io.github.bartbaszt/homebox-mcp`
+- Runtime: Node.js 24 or newer
+- stdio: `npx -y @bartbaszt/homebox-mcp --stdio`
+- HTTP image: `ghcr.io/bartbaszt/homebox-mcp`
+
+## Repository Development
+
+- [AGENTS.md](AGENTS.md): repository rules for coding agents.
+- Entry point: `src/index.ts`
+- Build: `npm run build`
+- Tests: `npm test`
+- Full check: `npm run check`
+- License: AGPL-3.0-or-later, see [LICENSE](LICENSE).

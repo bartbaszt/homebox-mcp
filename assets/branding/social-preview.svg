@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="social-title social-desc">
+  <title id="social-title">Homebox MCP social preview</title>
+  <desc id="social-desc">Dark preview card with the Homebox MCP icon, name, tagline and transport badges.</desc>
+  <defs>
+    <linearGradient id="social-mark-gradient" x1="128" y1="168" x2="384" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#58a6ff"/>
+      <stop offset="1" stop-color="#7ee787"/>
+    </linearGradient>
+    <radialGradient id="social-glow" cx=".18" cy=".35" r=".7">
+      <stop offset="0" stop-color="#1f6feb" stop-opacity=".38"/>
+      <stop offset="1" stop-color="#0d1117" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="social-glow2" cx=".9" cy=".9" r=".55">
+      <stop offset="0" stop-color="#7ee787" stop-opacity=".14"/>
+      <stop offset="1" stop-color="#0d1117" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="social-dots" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.2" fill="#8b949e" opacity=".13"/>
+    </pattern>
+    <g id="social-mark">
+      <circle cx="256" cy="104" r="52" fill="#7ee787" opacity=".14"/>
+      <path d="M 256 168 L 256 130" stroke="url(#social-mark-gradient)" stroke-width="20" stroke-linecap="round"/>
+      <circle cx="256" cy="104" r="26" fill="#7ee787"/>
+      <circle cx="256" cy="104" r="9" fill="#0d1117"/>
+      <path d="M 128 340 L 128 208 Q 128 168 168 168 L 224 168 M 288 168 L 344 168 Q 384 168 384 208 L 384 340 Q 384 380 344 380 L 168 380 Q 128 380 128 340" fill="none" stroke="url(#social-mark-gradient)" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 192 312 L 256 268 L 320 312" fill="none" stroke="#58a6ff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" opacity=".9"/>
+      <circle cx="192" cy="312" r="14" fill="#58a6ff"/>
+      <circle cx="256" cy="268" r="14" fill="#7ee787"/>
+      <circle cx="320" cy="312" r="14" fill="#58a6ff"/>
+    </g>
+  </defs>
+
+  <rect width="1280" height="640" fill="#0d1117"/>
+  <rect width="1280" height="640" fill="url(#social-glow)"/>
+  <rect width="1280" height="640" fill="url(#social-glow2)"/>
+  <rect width="1280" height="640" fill="url(#social-dots)"/>
+
+  <text x="80" y="98" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="16" font-weight="700" letter-spacing="3" fill="#8b949e">UNOFFICIAL THIRD-PARTY SERVER</text>
+
+  <rect x="80" y="210" width="200" height="200" rx="44" fill="#161b22" stroke="#30363d"/>
+  <use href="#social-mark" transform="translate(80 210) scale(0.390625)"/>
+
+  <text x="330" y="310" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="82" font-weight="700" fill="#e6edf3">Homebox <tspan fill="#7ee787">MCP</tspan></text>
+  <text x="332" y="374" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="29" fill="#8b949e">One Homebox instance, exposed to AI agents over MCP.</text>
+
+  <g font-family="Cascadia Mono, Consolas, monospace" font-size="16" fill="#c9d1d9">
+    <rect x="332" y="424" width="106" height="40" rx="20" fill="#161b22" stroke="#30363d"/>
+    <text x="385" y="449" text-anchor="middle">stdio</text>
+    <rect x="450" y="424" width="94" height="40" rx="20" fill="#161b22" stroke="#30363d"/>
+    <text x="497" y="449" text-anchor="middle">HTTP</text>
+    <rect x="556" y="424" width="140" height="40" rx="20" fill="#161b22" stroke="#30363d"/>
+    <text x="626" y="449" text-anchor="middle">OAuth 2.1</text>
+    <rect x="708" y="424" width="140" height="40" rx="20" fill="#161b22" stroke="#30363d"/>
+    <text x="778" y="449" text-anchor="middle">multi-user</text>
+    <rect x="860" y="424" width="180" height="40" rx="20" fill="#161b22" stroke="#30363d"/>
+    <text x="950" y="449" text-anchor="middle">Homebox v0.27</text>
+  </g>
+
+  <text x="80" y="586" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="16" fill="#57606a">AGPL-3.0-or-later</text>
+  <text x="1200" y="586" text-anchor="end" font-family="Cascadia Mono, Consolas, monospace" font-size="16" fill="#8b949e">github.com/bartbaszt/homebox-mcp</text>
+</svg>
