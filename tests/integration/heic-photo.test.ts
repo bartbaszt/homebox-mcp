@@ -29,6 +29,7 @@ describe("HEIC photo normalization", () => {
     const photo = await client().readLocalPhotoFile("flat-64.heic", "flat.heic", "image/heic");
 
     expect(photo.contentType).toBe("image/jpeg");
+    expect(photo.fileName).toBe("flat.jpg");
     expect(photo.contentLength).toBeGreaterThan(0);
     expectJpeg(photo.base64);
   });
@@ -38,7 +39,13 @@ describe("HEIC photo normalization", () => {
     const photo = await client().validateBase64Photo(heic.toString("base64"), "flat.heic", "image/heif");
 
     expect(photo.contentType).toBe("image/jpeg");
+    expect(photo.fileName).toBe("flat.jpg");
     expectJpeg(photo.base64);
+
+    const uppercase = await client().validateBase64Photo(heic.toString("base64"), "FLAT.HEIC", "image/heic");
+    expect(uppercase.fileName).toBe("FLAT.jpg");
+    const extensionless = await client().validateBase64Photo(heic.toString("base64"), "flat", "image/heic");
+    expect(extensionless.fileName).toBe("flat.jpg");
   });
 
   it("rejects a HEIC image over the pixel limit before decoding", async () => {

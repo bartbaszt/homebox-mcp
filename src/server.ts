@@ -284,6 +284,7 @@ export function createHttpApp(state: RuntimeState): express.Express {
 export async function startServer(config = loadConfig()): Promise<StartedServer> {
   validateConfigSecurity(config);
   const state = createRuntime(config);
+  await state.homebox.cleanupStaleSnapshots();
   const app = createHttpApp(state);
   const tls = loadTlsConfig(config);
   const server = tls ? createHttpsServer(tls, app) : createHttpServer(app);

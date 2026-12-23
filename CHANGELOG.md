@@ -64,6 +64,8 @@ contain breaking changes to configuration or tool contracts.
   during the hash.
 - Photo `filePath` workflows use one private snapshot under `HOMEBOX_MCP_LOCAL_FILE_ROOT`
   for MIME inspection, SHA-256 and upload, then remove it in `finally`.
+- HEIC-converted photo names are normalized to `.jpg`, and stale
+  `.homebox-mcp-snapshot-*` files older than 24 hours are removed at startup.
 
 ## [0.3.0] - 2026-12-23
 

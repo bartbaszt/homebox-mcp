@@ -1,6 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,6 +45,26 @@ describe("photo workflow streaming", () => {
     const upload = mock?.requests.find((request) => request.method === "POST" && request.path === "/api/v1/entities/item-1/attachments");
     expect(upload?.bodyText).toContain('filename="photo.png"');
     expect(upload?.bodyText).toContain("PNGDATA");
+
+    await client.close();
+  });
+
+  it("removes stale snapshots at startup and keeps fresh ones", async () => {
+    const stale = join(localRoot, ".homebox-mcp-snapshot-stale");
+    const fresh = join(localRoot, ".homebox-mcp-snapshot-fresh");
+    const unrelated = join(localRoot, "keep.txt");
+    await writeFile(stale, "old");
+    await writeFile(fresh, "new");
+    await writeFile(unrelated, "keep");
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    await utimes(stale, old, old);
+
+    const { client } = await connectClient((req, res) => json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` }));
+
+    const names = await readdir(localRoot);
+    expect(names).not.toContain(".homebox-mcp-snapshot-stale");
+    expect(names).toContain(".homebox-mcp-snapshot-fresh");
+    expect(names).toContain("keep.txt");
 
     await client.close();
   });
