@@ -64,6 +64,10 @@ contain breaking changes to configuration or tool contracts.
   during the hash.
 - Photo `filePath` workflows use one private snapshot under `HOMEBOX_MCP_LOCAL_FILE_ROOT`
   for MIME inspection, SHA-256 and upload, then remove it in `finally`.
+- MCP tool calls propagate the request abort signal to Homebox HTTP requests and HEIC
+  workers, and multi-step workflows check it between mutations. Cancellation is not a
+  rollback.
+- Incoming photo hashes are computed lazily, only for dedupe modes that compare hashes.
 - HEIC-converted photo names are normalized to `.jpg`, and stale
   `.homebox-mcp-snapshot-*` files older than 24 hours are removed at startup.
 

@@ -20,6 +20,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 
 import { HomeboxMcpError } from "./errors.js";
 import { HeicConverter } from "./heic-converter.js";
+import { requestSignal } from "./request-context.js";
 
 export type JsonObject = Record<string, unknown>;
 export type QueryValue = string | number | boolean | null | undefined | Array<string | number | boolean>;
@@ -921,7 +922,7 @@ export class HomeboxClient {
       throw new HomeboxMcpError("validation", `HEIC image exceeds HOMEBOX_MCP_MAX_IMAGE_PIXELS (${this.maxImagePixels})`);
     }
     try {
-      const converted = await this.heic.convert(buffer);
+      const converted = await this.heic.convert(buffer, requestSignal());
       if (converted.byteLength > this.maxUploadBytes) {
         throw new HomeboxMcpError("validation", `Converted HEIC image exceeds HOMEBOX_MCP_MAX_UPLOAD_BYTES (${this.maxUploadBytes})`);
       }
@@ -1189,13 +1190,16 @@ export class HomeboxClient {
       throw new HomeboxMcpError("validation", `Read-only mode (HOMEBOX_MCP_READ_ONLY) blocks ${method.toUpperCase()} ${path.split("?")[0]}. Disable read-only mode to make changes.`);
     }
     const streamedBody = options.body instanceof StreamedMultipartBody ? options.body : undefined;
+    const externalSignal = requestSignal();
+    if (externalSignal?.aborted) throw new HomeboxMcpError("network", "Homebox API request was cancelled");
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+    const signal = externalSignal ? AbortSignal.any([controller.signal, externalSignal]) : controller.signal;
     try {
       const headers = new Headers(options.headers);
       if (options.token) headers.set("Authorization", authHeader(options.token));
       const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
-      const init: RequestInit & { duplex?: "half" } = { method: method.toUpperCase(), headers, signal: controller.signal, redirect: "manual" };
+      const init: RequestInit & { duplex?: "half" } = { method: method.toUpperCase(), headers, signal, redirect: "manual" };
       if (options.body !== undefined) {
         if (isFormData) {
           init.body = options.body as BodyInit;
@@ -1215,6 +1219,7 @@ export class HomeboxClient {
       return await consume(response);
     } catch (error) {
       if (error instanceof HomeboxMcpError) throw error;
+      if (externalSignal?.aborted) throw new HomeboxMcpError("network", "Homebox API request was cancelled");
       if ((error as Error).name === "AbortError") throw new HomeboxMcpError("network", `Homebox API timed out after ${this.timeoutMs}ms`);
       throw new HomeboxMcpError("network", `Homebox API request failed: ${(error as Error).message}`);
     } finally {

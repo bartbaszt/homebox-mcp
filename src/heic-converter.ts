@@ -12,6 +12,7 @@ import { HomeboxMcpError } from "./errors.js";
 
 interface Waiter {
   resolve: () => void;
+  reject: (error: unknown) => void;
 }
 
 export class HeicConverter {
@@ -25,16 +26,18 @@ export class HeicConverter {
     this.queueLimit = Math.max(4, this.concurrency * 4);
   }
 
-  async convert(buffer: Buffer): Promise<Buffer> {
-    await this.acquire();
+  async convert(buffer: Buffer, signal?: AbortSignal): Promise<Buffer> {
+    if (signal?.aborted) throw new HomeboxMcpError("network", "HEIC conversion was cancelled");
+    await this.acquire(signal);
     try {
-      return await this.runWorker(buffer);
+      if (signal?.aborted) throw new HomeboxMcpError("network", "HEIC conversion was cancelled");
+      return await this.runWorker(buffer, signal);
     } finally {
       this.release();
     }
   }
 
-  private async acquire(): Promise<void> {
+  private async acquire(signal?: AbortSignal): Promise<void> {
     if (this.active < this.concurrency) {
       this.active += 1;
       return;
@@ -42,7 +45,26 @@ export class HeicConverter {
     if (this.waiters.length >= this.queueLimit) {
       throw new HomeboxMcpError("validation", "HEIC conversion queue is full; retry later");
     }
-    await new Promise<void>((resolve) => this.waiters.push({ resolve }));
+    await new Promise<void>((resolve, reject) => {
+      const cleanup = () => signal?.removeEventListener("abort", onAbort);
+      const waiter: Waiter = {
+        resolve: () => {
+          cleanup();
+          resolve();
+        },
+        reject: (error) => {
+          cleanup();
+          reject(error);
+        },
+      };
+      const onAbort = () => {
+        const index = this.waiters.indexOf(waiter);
+        if (index >= 0) this.waiters.splice(index, 1);
+        waiter.reject(new HomeboxMcpError("network", "HEIC conversion was cancelled"));
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.waiters.push(waiter);
+    });
     this.active += 1;
   }
 
@@ -51,7 +73,7 @@ export class HeicConverter {
     this.waiters.shift()?.resolve();
   }
 
-  private runWorker(buffer: Buffer): Promise<Buffer> {
+  private runWorker(buffer: Buffer, signal?: AbortSignal): Promise<Buffer> {
     const devSource = import.meta.url.endsWith(".ts");
     const workerUrl = new URL(devSource ? "./heic-worker.ts" : "./heic-worker.js", import.meta.url);
     const worker = new Worker(workerUrl, {
@@ -62,15 +84,22 @@ export class HeicConverter {
     return new Promise<Buffer>((resolve, reject) => {
       let settled = false;
       let timer: NodeJS.Timeout | undefined;
+      const onAbort = () => finish(new HomeboxMcpError("network", "HEIC conversion was cancelled"));
       const finish = (error?: Error, value?: Buffer) => {
         if (settled) return;
         settled = true;
+        signal?.removeEventListener("abort", onAbort);
         if (timer) clearTimeout(timer);
         void worker.terminate().catch(() => undefined);
         if (error) reject(error);
         else resolve(value as Buffer);
       };
 
+      if (signal?.aborted) {
+        finish(new HomeboxMcpError("network", "HEIC conversion was cancelled"));
+        return;
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
       timer = setTimeout(() => {
         finish(new HomeboxMcpError("validation", `HEIC conversion timed out after ${this.timeoutMs}ms`));
       }, this.timeoutMs);

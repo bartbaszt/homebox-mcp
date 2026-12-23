@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import type { HomeboxClient, JsonObject } from "./homebox-client.js";
 import { mergeEntityForPut } from "./homebox-client.js";
 import { HomeboxMcpError, toSafeError } from "./errors.js";
+import { throwIfAborted } from "./request-context.js";
 
 type FieldValue = string | number | boolean | null | Array<string | number | boolean>;
 type DedupeKey = "externalAssetId" | "orderId" | "name";
@@ -205,6 +206,7 @@ export async function resolveTags(client: HomeboxClient, token: string, input: R
   }
 
   for (const name of requested) {
+    throwIfAborted();
     const existing = exactByName.get(name) ?? byName.get(key(name));
     if (existing) {
       result.resolved.push({ name, id: readId(existing), created: false, tag: existing });
@@ -366,6 +368,7 @@ export async function uploadPrimaryPhoto(client: HomeboxClient, token: string, i
   const resolved = await resolveFileSource(input, client);
   try {
     assertImage(resolved);
+    throwIfAborted();
     const uploadResponse = resolved.filePath
       ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolved.fileName, contentType: resolved.contentType, primary: true })
       : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolved.fileName, base64: resolved.base64 as string, contentType: resolved.contentType, primary: true });
@@ -406,6 +409,7 @@ export async function replacePrimaryPhoto(client: HomeboxClient, token: string, 
 
   if (deletePrevious) {
     for (const id of previousPrimaryAttachmentIds) {
+      throwIfAborted();
       if (id === uploadedId) continue;
       await client.deleteAttachment(token, input.itemId, id);
       deletedPreviousPrimaryIds.push(id);
@@ -425,13 +429,18 @@ export async function ensurePrimaryPhoto(client: HomeboxClient, token: string, i
     assertImage({ contentType: resolved.contentType, fileName: resolved.fileName });
     const resolvedFile = { fileName: resolved.fileName, contentType: resolved.contentType, contentLength: resolved.contentLength, url: resolved.url };
 
-    const incomingHash = resolved.hash ?? (resolved.filePath ? await client.hashLocalFile(resolved.filePath) : sha256Hex(resolved.base64 ?? ""));
+    let incomingHash: string | undefined;
+    const ensureIncomingHash = async (): Promise<string> => {
+      incomingHash ??= resolved.hash ?? (resolved.filePath ? await client.hashLocalFile(resolved.filePath) : sha256Hex(resolved.base64 ?? ""));
+      return incomingHash;
+    };
     let existingId: string | undefined;
     if (dedupeMode !== "none") {
       const photos = attachments.filter(isPhotoAttachment);
       if (dedupeMode === "name" || dedupeMode === "name-and-hash") {
         const named = photos.filter((att) => readString(att.title) === resolvedFile.fileName);
         for (const att of named) {
+          throwIfAborted();
           const attId = readId(att);
           if (!attId) continue;
           if (dedupeMode === "name") {
@@ -440,7 +449,7 @@ export async function ensurePrimaryPhoto(client: HomeboxClient, token: string, i
             break;
           }
           const downloadedHash = await client.hashEntityAttachment(token, input.itemId, attId).catch(() => undefined);
-          if (downloadedHash === incomingHash) {
+          if (downloadedHash === await ensureIncomingHash()) {
             existingId = attId;
             warnings.push(`reused existing attachment by title and content hash: ${resolvedFile.fileName}`);
             break;
@@ -449,12 +458,14 @@ export async function ensurePrimaryPhoto(client: HomeboxClient, token: string, i
         }
       }
       if (!existingId && dedupeMode === "hash") {
+        const targetHash = await ensureIncomingHash();
         for (const att of photos) {
+          throwIfAborted();
           const attId = readId(att);
           if (!attId) continue;
           const downloadedHash = await client.hashEntityAttachment(token, input.itemId, attId).catch(() => undefined);
           if (!downloadedHash) continue;
-          if (downloadedHash === incomingHash) {
+          if (downloadedHash === targetHash) {
             existingId = attId;
             warnings.push(`reused existing attachment by content hash: ${att.title ?? attId}`);
             break;
@@ -466,6 +477,7 @@ export async function ensurePrimaryPhoto(client: HomeboxClient, token: string, i
     let resultAttachment: unknown;
     let primaryAttachmentId: string | undefined;
     if (existingId) {
+      throwIfAborted();
       await client.updateEntityAttachment(token, input.itemId, existingId, { primary: true, type: "photo" });
       resultAttachment = attachments.find((a) => readId(a) === existingId);
       primaryAttachmentId = existingId;
@@ -473,6 +485,7 @@ export async function ensurePrimaryPhoto(client: HomeboxClient, token: string, i
       return { itemId: input.itemId, primary: true, source: "existing", url: resolvedFile.url, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, contentLength: resolvedFile.contentLength, attachment: resultAttachment, warnings, reused: true, primaryAttachmentId };
     }
 
+    throwIfAborted();
     const uploadResponse = resolved.filePath
       ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, primary: true })
       : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolvedFile.fileName, base64: resolved.base64 as string, contentType: resolvedFile.contentType, primary: true });
@@ -535,6 +548,7 @@ export async function upsertItemsBulk(client: HomeboxClient, token: string, inpu
   const dedupeBy: DedupeKey[] = input.dedupeBy?.length ? input.dedupeBy : ["externalAssetId", "orderId", "name"];
 
   for (const [index, item] of input.items.entries()) {
+    throwIfAborted();
     const fullItem: ItemWorkflowInput = {
       ...item,
       locationId: item.locationId ?? input.locationId,

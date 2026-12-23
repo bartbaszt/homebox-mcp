@@ -15,6 +15,7 @@ import type { ToolProfile } from "./config.js";
 import type { HomeboxClient, JsonObject, QueryValue } from "./homebox-client.js";
 import type { ConnectionSessionRef, SessionStore } from "./session-store.js";
 import { HomeboxMcpError, toSafeError } from "./errors.js";
+import { runWithRequestSignal } from "./request-context.js";
 import { cleanupDuplicatePhotos, createItemFull, ensurePrimaryPhoto, findOrCreateLocation, replacePrimaryPhoto, resolveTags, uploadPrimaryPhoto, upsertItemsBulk, type BulkUpsertInput, type ItemWorkflowInput } from "./workflows.js";
 
 export interface ToolState {
@@ -358,6 +359,8 @@ function createToolRegistrar(server: McpServer, profile: ToolProfile): ToolRegis
     config: MinimalToolConfig,
     handler: MinimalToolHandler,
   ) => unknown;
+  const withRequestSignal = (handler: MinimalToolHandler): MinimalToolHandler => (args, extra) =>
+    runWithRequestSignal((extra as { signal?: AbortSignal } | undefined)?.signal, () => handler(args, extra));
   const registerTool = (name: string, config: MinimalToolConfig, handler: MinimalToolHandler): unknown => {
     const readOnly = config.annotations?.readOnlyHint === true;
     const allowed =
@@ -367,7 +370,7 @@ function createToolRegistrar(server: McpServer, profile: ToolProfile): ToolRegis
           ? readOnly || AUTH_TOOL_PATTERN.test(name) || CORE_WRITE_TOOLS.has(name)
           : AUTH_TOOL_PATTERN.test(name) || /attachment|photo/.test(name);
     if (!allowed) return undefined;
-    if (!needsConfirmationSchema(name)) return register(name, config, handler);
+    if (!needsConfirmationSchema(name)) return register(name, config, withRequestSignal(handler));
     const existingSchema =
       config.inputSchema && typeof config.inputSchema === "object"
         ? (config.inputSchema as Record<string, unknown>)
@@ -379,13 +382,13 @@ function createToolRegistrar(server: McpServer, profile: ToolProfile): ToolRegis
         confirm: z.boolean().optional().describe("Must be true for deletes and mutating homebox_api_request calls."),
       },
     };
-    return register(name, guardedConfig, (args, extra) => {
+    return register(name, guardedConfig, withRequestSignal((args, extra) => {
       if (requiresConfirmation(name, args) && args.confirm !== true) {
         return { isError: true, content: [{ type: "text", text: `${name} requires confirm=true for this destructive operation.` }] };
       }
       const { confirm: _confirm, ...rest } = args;
       return handler(rest, extra);
-    });
+    }));
   };
   return { registerTool: registerTool as unknown as ToolRegistrar["registerTool"] };
 }
