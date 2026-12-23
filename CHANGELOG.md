@@ -8,6 +8,15 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+### Added
+
+- Native stdio transport for local MCP harnesses: `--stdio`, `--http`, `--transport`, and
+  `HOMEBOX_MCP_TRANSPORT=http|stdio`. HTTP stays the default.
+- Optional `HOMEBOX_TOKEN` (with `HOMEBOX_USERNAME` label) pre-registers a `default` session in
+  stdio mode, so tools work without a `homebox_login` round-trip.
+- stdio integration test that launches the real CLI with the MCP SDK stdio client.
+- `docs/STDIO.md` with local harness setup, environment variables, and security notes.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

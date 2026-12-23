@@ -8,6 +8,8 @@ For ChatGPT-compatible OAuth connectors, connect to the public `/mcp` URL and co
 
 Server operators should set `HOMEBOX_MCP_DATA_DIR` to persist OAuth client registrations and tokens. Without it, restarting Homebox MCP invalidates existing ChatGPT connector tokens and requires reconnecting.
 
+For the stdio transport in a local harness, the server may be started with `HOMEBOX_TOKEN`. That token is the default session, so tools can be called without `sessionKey`. Without `HOMEBOX_TOKEN`, use `homebox_login` as below. OAuth is HTTP-only.
+
 For static MCP auth or local clients:
 
 1. Call `homebox_status` to verify the target Homebox instance.

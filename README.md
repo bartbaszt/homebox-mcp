@@ -2,13 +2,14 @@
 
 Unofficial third-party MCP server for Homebox. It is not affiliated with or endorsed by Homebox.
 
-The server exposes one configured Homebox instance to external agents over MCP Streamable HTTP. It supports many Homebox users through ChatGPT-compatible OAuth connections or in-memory `sessionKey` sessions, and exposes Homebox groups as collections.
+The server exposes one configured Homebox instance to external agents over MCP Streamable HTTP, or to local harnesses over stdio. It supports many Homebox users through ChatGPT-compatible OAuth connections or in-memory `sessionKey` sessions, and exposes Homebox groups as collections.
 
 This project was built with AI assistance.
 
 ## Features
 
 - Remote MCP endpoint over HTTP or direct HTTPS.
+- Native stdio transport for local MCP harnesses (`--stdio` or `HOMEBOX_MCP_TRANSPORT=stdio`), with an optional `HOMEBOX_TOKEN` default session.
 - MCP endpoint bearer-token guard or OAuth 2.1 authorization-code + PKCE for external access.
 - ChatGPT Apps/Connectors OAuth flow with DCR, protected resource metadata and bearer tokens stored by the MCP client.
 - Homebox username/password login tool; password is never stored.
@@ -43,6 +44,19 @@ http://127.0.0.1:3000/mcp
 ```
 
 The Node default listener is `127.0.0.1`. Docker sets `HOMEBOX_MCP_HOST=0.0.0.0`, and startup fails unless `HOMEBOX_MCP_API_TOKEN` is set or OAuth is enabled. Placeholder API tokens such as `change-me` are rejected.
+
+### Local stdio harnesses
+
+Claude Desktop and other stdio-only clients can launch the server directly, without `mcp-remote`:
+
+```powershell
+npm run build
+$env:HOMEBOX_BASE_URL = "https://homebox.example.com"
+$env:HOMEBOX_TOKEN = "<Homebox API token>" # optional default session
+node dist/index.js --stdio
+```
+
+`HOMEBOX_TOKEN` pre-registers a session named `default`, so tools can be called without `sessionKey`. Without it, call `homebox_login` first and pass the returned `sessionKey`. Stdout carries the MCP protocol; diagnostics go to stderr. See [docs/STDIO.md](docs/STDIO.md) for a client configuration example.
 
 External agents should connect to the public address and send:
 
@@ -173,6 +187,11 @@ With OAuth-enabled ChatGPT connectors:
 1. Connect the ChatGPT app to the public `/mcp` URL.
 2. Review the consent screen, then complete the OAuth login form with Homebox credentials and press Authorize.
 3. Call tools directly; `sessionKey` is not required.
+
+With stdio and `HOMEBOX_TOKEN`:
+
+1. Call tools directly; the token is the default session.
+2. Call `homebox_list_sessions` to see the `default` session, or `homebox_login` to create another one.
 
 With static MCP auth or local agents:
 

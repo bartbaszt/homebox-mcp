@@ -32,6 +32,8 @@ export interface RuntimeState {
   homebox: HomeboxClient;
   sessions: SessionStore;
   oauth: OAuthStore;
+  /** Session pre-registered from HOMEBOX_TOKEN for stdio harnesses. */
+  defaultSessionKey?: string;
 }
 
 export interface StartedServer {
@@ -85,6 +87,7 @@ export const SERVER_VERSION = resolveServerVersion();
 
 export function createRuntime(config = loadConfig()): RuntimeState {
   const oauth = oauthConfig(config);
+  const sessions = new SessionStore();
   const state: RuntimeState = {
     config,
     homebox: new HomeboxClient(
@@ -94,9 +97,21 @@ export function createRuntime(config = loadConfig()): RuntimeState {
       config.maxDownloadBytes,
       config.localFileRoot,
     ),
-    sessions: new SessionStore(),
-    oauth: new OAuthStore({ ...oauth, storagePath: config.dataDir ? join(config.dataDir, "oauth-store.json") : undefined }),
+    sessions,
+    oauth: new OAuthStore({
+      ...oauth,
+      // stdio never serves OAuth endpoints, so it must not read or rewrite the HTTP OAuth store.
+      storagePath: config.transport === "stdio" || !config.dataDir ? undefined : join(config.dataDir, "oauth-store.json"),
+    }),
   };
+  if (config.transport === "stdio" && config.homeboxToken) {
+    const session = sessions.set({
+      sessionKey: "default",
+      token: config.homeboxToken,
+      username: config.homeboxUsername,
+    });
+    state.defaultSessionKey = session.sessionKey;
+  }
   sseSessionsByRuntime.set(state, new Map());
   return state;
 }
@@ -105,12 +120,14 @@ export function createMcpServer(state: RuntimeState, connectionSession?: Connect
   const server = new McpServer(
     { name: "homebox-mcp", version: SERVER_VERSION },
     {
-      instructions:
-        "Use the OAuth-authorized MCP connection by default. If OAuth is not configured, use homebox_login and pass sessionKey to later tools. This server targets one configured Homebox instance. Collections are Homebox groups.",
+      instructions: state.defaultSessionKey
+        ? "A default Homebox session is configured from HOMEBOX_TOKEN; call tools without sessionKey. If it expires, use homebox_login. This server targets one configured Homebox instance. Collections are Homebox groups."
+        : "Use the OAuth-authorized MCP connection by default. If OAuth is not configured, use homebox_login and pass sessionKey to later tools. This server targets one configured Homebox instance. Collections are Homebox groups.",
     },
   );
-  registerHomeboxTools(server, { homebox: state.homebox, sessions: state.sessions, connectionSession });
-  registerHomeboxResources(server, { homebox: state.homebox, sessions: state.sessions, connectionSession });
+  const toolState = { homebox: state.homebox, sessions: state.sessions, connectionSession, defaultSessionKey: state.defaultSessionKey };
+  registerHomeboxTools(server, toolState);
+  registerHomeboxResources(server, toolState);
   return server;
 }
 

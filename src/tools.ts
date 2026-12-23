@@ -20,6 +20,8 @@ export interface ToolState {
   homebox: HomeboxClient;
   sessions: SessionStore;
   connectionSession?: ConnectionSessionRef;
+  /** Default stdio session registered from HOMEBOX_TOKEN. */
+  defaultSessionKey?: string;
 }
 
 const authInput = {
@@ -1995,6 +1997,8 @@ function tokenFrom(args: { sessionKey?: string; token?: string }, state: ToolSta
   }
   if (args.token) return args.token;
   if (args.sessionKey) return state.sessions.get(args.sessionKey).token;
+  const defaultToken = defaultSessionToken(state);
+  if (defaultToken) return defaultToken;
   throw new HomeboxMcpError("auth", "Provide sessionKey/token or connect to this MCP server with OAuth.");
 }
 
@@ -2005,7 +2009,13 @@ function optionalTokenFrom(args: { sessionKey?: string; token?: string }, state:
   }
   if (args.token) return args.token;
   if (args.sessionKey) return state.sessions.get(args.sessionKey).token;
-  return undefined;
+  return defaultSessionToken(state);
+}
+
+function defaultSessionToken(state: ToolState): string | undefined {
+  if (state.connectionSession) return state.connectionSession.current.token;
+  if (!state.defaultSessionKey) return undefined;
+  return state.sessions.get(state.defaultSessionKey).token;
 }
 
 function ensureSessionToolsAllowed(state: ToolState): void {
@@ -2047,7 +2057,7 @@ export function registerHomeboxResources(server: McpServer, state: ToolState): v
     list: undefined,
     complete: {
       entityId: async (value) => {
-        const token = state.connectionSession?.current.token;
+        const token = defaultSessionToken(state);
         if (!token) return [];
         try {
           const entities = await state.homebox.listEntities(token, { q: value, pageSize: 10 });
@@ -2064,7 +2074,7 @@ export function registerHomeboxResources(server: McpServer, state: ToolState): v
     attachmentTemplate,
     { description: "Download a Homebox entity attachment. Returns image content for images, base64 blob for other file types. Requires OAuth or connection-authenticated session." },
     async (uri, variables) => {
-      const token = state.connectionSession?.current.token;
+      const token = defaultSessionToken(state);
       if (!token) throw new HomeboxMcpError("auth", "No authenticated session for resource read. Use homebox_download_attachment or homebox_download_entity_attachment tool instead.");
       const { entityId, attachmentId } = variables as Record<string, string>;
       const file = await state.homebox.downloadEntityAttachment(token, entityId, attachmentId);

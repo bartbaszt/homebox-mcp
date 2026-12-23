@@ -1,0 +1,103 @@
+# stdio Transport
+
+Homebox MCP speaks MCP over stdin/stdout when started with `--stdio` or
+`HOMEBOX_MCP_TRANSPORT=stdio`. Use it for local, single-user harnesses such as Claude Desktop,
+IDE agents and CLI clients that launch MCP servers as child processes.
+
+Use the HTTP transport for remote access, OAuth, and multiple Homebox users. stdio has no HTTP
+listener, TLS, CORS or OAuth endpoints, so those settings are ignored in stdio mode.
+
+## Run
+
+```powershell
+npm install
+npm run build
+$env:HOMEBOX_BASE_URL = "https://homebox.example.com"
+$env:HOMEBOX_TOKEN = "<Homebox API token>" # optional
+node dist/index.js --stdio
+```
+
+During development:
+
+```powershell
+$env:HOMEBOX_BASE_URL = "https://homebox.example.com"
+npm run dev -- --stdio
+```
+
+CLI flags:
+
+```text
+--stdio               Serve MCP over stdin/stdout.
+--http                Serve MCP over Streamable HTTP (default).
+--transport <kind>    stdio or http.
+-h, --help            Show usage.
+```
+
+`HOMEBOX_MCP_TRANSPORT` selects the transport when no CLI flag is given. A CLI flag wins.
+
+## Authentication
+
+stdio is a single-user transport. Two options work:
+
+- `HOMEBOX_TOKEN` pre-registers a session named `default`. Tools can be called without
+  `sessionKey`. `HOMEBOX_USERNAME` is an optional display label for that session.
+- Without `HOMEBOX_TOKEN`, call `homebox_login` and pass the returned `sessionKey` to later tools.
+
+OAuth is not available over stdio. `HOMEBOX_MCP_OAUTH_ENABLED=true` is rejected when the stdio
+transport is selected. When OAuth is disabled, the HTTP OAuth store is neither read nor written.
+
+## Client Configuration
+
+Most stdio harnesses accept a command, arguments and environment:
+
+```json
+{
+  "mcpServers": {
+    "homebox": {
+      "command": "node",
+      "args": ["C:\\__program\\HomeboxMCP\\dist\\index.js", "--stdio"],
+      "env": {
+        "HOMEBOX_BASE_URL": "https://homebox.example.com",
+        "HOMEBOX_TOKEN": "<Homebox API token>"
+      }
+    }
+  }
+}
+```
+
+Adjust the script path and environment for the client. On POSIX systems use a normal absolute
+path such as `/opt/homebox-mcp/dist/index.js`.
+
+## Environment
+
+| Variable | Purpose |
+| --- | --- |
+| `HOMEBOX_BASE_URL` | Required. Homebox instance URL. `HOMEBOX_URL` is an alias. |
+| `HOMEBOX_TOKEN` | Optional Homebox token for the `default` session. |
+| `HOMEBOX_USERNAME` | Optional label for the `default` session. |
+| `HOMEBOX_MCP_TRANSPORT` | `stdio` or `http`. CLI flags override it. |
+| `HOMEBOX_MCP_LOCAL_FILE_ROOT` | Optional dedicated directory for `filePath` photo uploads. |
+| `HOMEBOX_API_TIMEOUT_MS` | Homebox request timeout. |
+| `HOMEBOX_MCP_MAX_UPLOAD_BYTES` | Upload size limit. |
+| `HOMEBOX_MCP_MAX_DOWNLOAD_BYTES` | Download size limit. |
+
+HTTP-only settings such as `HOMEBOX_MCP_HOST`, `HOMEBOX_MCP_PORT`, `HOMEBOX_MCP_API_TOKEN`,
+`HOMEBOX_MCP_ALLOWED_ORIGINS`, TLS paths and OAuth options are ignored in stdio mode.
+
+## Security Notes
+
+- Keep the token out of shell history and committed files. Prefer the harness secret store or a
+  protected environment file.
+- Never log to stdout in stdio mode. Stdout is the MCP protocol stream; write diagnostics to
+  stderr.
+- `HOMEBOX_MCP_LOCAL_FILE_ROOT` remains confined in stdio mode: file paths must resolve beneath
+  that directory, and it must not contain the OAuth data directory or TLS material.
+- Public URL downloads keep the same SSRF checks in both transports.
+
+## Tests
+
+The stdio integration test launches the real CLI against a mock Homebox:
+
+```powershell
+npx vitest run tests/integration/stdio.test.ts
+```

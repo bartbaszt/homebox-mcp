@@ -12,8 +12,16 @@ import { isAbsolute, parse, relative, resolve, sep } from "node:path";
 
 import { HomeboxMcpError } from "./errors.js";
 
+export type TransportKind = "http" | "stdio";
+
 export interface AppConfig {
   homeboxBaseUrl: string;
+  /** MCP transport. Defaults to Streamable HTTP; stdio is selected with --stdio or HOMEBOX_MCP_TRANSPORT=stdio. */
+  transport?: TransportKind;
+  /** Optional Homebox token used as the default stdio session, so local harnesses need no login round-trip. */
+  homeboxToken?: string;
+  /** Optional display name for the HOMEBOX_TOKEN session. */
+  homeboxUsername?: string;
   host: string;
   port: number;
   mcpPath: string;
@@ -62,6 +70,13 @@ function readBool(env: NodeJS.ProcessEnv, key: string, fallback = false): boolea
   const raw = env[key];
   if (!raw) return fallback;
   return ["1", "true", "yes", "on"].includes(raw.trim().toLowerCase());
+}
+
+function readTransport(env: NodeJS.ProcessEnv): TransportKind {
+  const raw = env.HOMEBOX_MCP_TRANSPORT?.trim().toLowerCase();
+  if (!raw || raw === "http" || raw === "streamable-http") return "http";
+  if (raw === "stdio") return "stdio";
+  throw new HomeboxMcpError("config", "HOMEBOX_MCP_TRANSPORT must be 'http' or 'stdio'");
 }
 
 function readTrustProxy(env: NodeJS.ProcessEnv): string[] | undefined {
@@ -158,7 +173,8 @@ export function normalizeHomeboxUrl(raw: string): string {
   }
 }
 
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: { transport?: TransportKind } = {}): AppConfig {
+  const transport = options.transport ?? readTransport(env);
   const homeboxBaseUrl = normalizeHomeboxUrl(env.HOMEBOX_BASE_URL ?? env.HOMEBOX_URL ?? "");
   const mcpPath = env.HOMEBOX_MCP_PATH?.trim() || "/mcp";
   if (!mcpPath.startsWith("/")) throw new HomeboxMcpError("config", "HOMEBOX_MCP_PATH must start with '/'");
@@ -172,12 +188,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     allowInsecureHttp: readBool(env, "HOMEBOX_MCP_OAUTH_ALLOW_INSECURE_HTTP"),
     allowedRedirectOrigins: readAllowedRedirectOrigins(env),
   };
-  validateOAuthUrls(oauth);
+  if (transport === "stdio") {
+    if (oauth.enabled) {
+      throw new HomeboxMcpError("config", "HOMEBOX_MCP_OAUTH_ENABLED is not supported with the stdio transport; use the HTTP transport for OAuth");
+    }
+  } else {
+    validateOAuthUrls(oauth);
+  }
 
   const apiToken = env.HOMEBOX_MCP_API_TOKEN?.trim() || undefined;
   const host = env.HOMEBOX_MCP_HOST?.trim() || "127.0.0.1";
   const config: AppConfig = {
     homeboxBaseUrl,
+    transport,
+    homeboxToken: transport === "stdio" ? env.HOMEBOX_TOKEN?.trim() || undefined : undefined,
+    homeboxUsername: transport === "stdio" ? env.HOMEBOX_USERNAME?.trim() || undefined : undefined,
     host,
     port: readInt(env, "HOMEBOX_MCP_PORT", 3000),
     mcpPath,
@@ -200,6 +225,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
 export function validateConfigSecurity(config: AppConfig): void {
   config.homeboxBaseUrl = normalizeHomeboxUrl(config.homeboxBaseUrl);
+  if (config.transport === "stdio") {
+    // stdio has no listener, OAuth endpoints, TLS or CORS surface; only file access still needs guarding.
+    validateLocalFileRoot(config);
+    return;
+  }
   if (config.oauth?.enabled) validateOAuthUrls(config.oauth);
   validateOAuthResourceBinding(config);
   validateAllowedRedirectOrigins(config);
