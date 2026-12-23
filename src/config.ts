@@ -37,6 +37,12 @@ export interface AppConfig {
   readOnly?: boolean;
   /** Allows saveTo/saveDirectory downloads to write beneath HOMEBOX_MCP_LOCAL_FILE_ROOT. Defaults to !readOnly. */
   allowLocalWrites?: boolean;
+  /** Maximum decoded HEIC pixel count. Defaults to 40 megapixels. */
+  maxImagePixels?: number;
+  /** Maximum concurrent HEIC conversions. Defaults to 1. */
+  heicConcurrency?: number;
+  /** HEIC conversion timeout in milliseconds. Defaults to 30000. */
+  heicTimeoutMs?: number;
   /** Tool surface exposed over MCP. Defaults to full. */
   toolProfile?: ToolProfile;
   timeoutMs: number;
@@ -212,6 +218,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: { tran
   const apiToken = env.HOMEBOX_MCP_API_TOKEN?.trim() || undefined;
   const host = env.HOMEBOX_MCP_HOST?.trim() || "127.0.0.1";
   const readOnly = readBool(env, "HOMEBOX_MCP_READ_ONLY");
+  const maxImagePixels = readInt(env, "HOMEBOX_MCP_MAX_IMAGE_PIXELS", 40_000_000);
+  const heicConcurrency = readInt(env, "HOMEBOX_MCP_HEIC_CONCURRENCY", 1);
+  const heicTimeoutMs = readInt(env, "HOMEBOX_MCP_HEIC_TIMEOUT_MS", 30_000);
+  if (maxImagePixels < 1) throw new HomeboxMcpError("config", "HOMEBOX_MCP_MAX_IMAGE_PIXELS must be at least 1");
+  if (heicConcurrency < 1 || heicConcurrency > 4) throw new HomeboxMcpError("config", "HOMEBOX_MCP_HEIC_CONCURRENCY must be between 1 and 4");
+  if (heicTimeoutMs < 1) throw new HomeboxMcpError("config", "HOMEBOX_MCP_HEIC_TIMEOUT_MS must be at least 1");
   const config: AppConfig = {
     homeboxBaseUrl,
     transport,
@@ -230,6 +242,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: { tran
     localFileRoot: env.HOMEBOX_MCP_LOCAL_FILE_ROOT?.trim() || undefined,
     readOnly,
     allowLocalWrites: readBool(env, "HOMEBOX_MCP_ALLOW_LOCAL_WRITES", !readOnly),
+    maxImagePixels,
+    heicConcurrency,
+    heicTimeoutMs,
     toolProfile: readToolProfile(env),
     timeoutMs: readInt(env, "HOMEBOX_API_TIMEOUT_MS", 30_000),
     maxUploadBytes: readInt(env, "HOMEBOX_MCP_MAX_UPLOAD_BYTES", 10 * 1024 * 1024),

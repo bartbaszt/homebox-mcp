@@ -98,6 +98,9 @@ export function createRuntime(config = loadConfig()): RuntimeState {
       config.localFileRoot,
       config.readOnly ?? false,
       config.allowLocalWrites ?? !(config.readOnly ?? false),
+      config.maxImagePixels ?? 40_000_000,
+      config.heicConcurrency ?? 1,
+      config.heicTimeoutMs ?? 30_000,
     ),
     sessions,
     oauth: new OAuthStore({

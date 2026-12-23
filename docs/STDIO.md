@@ -77,6 +77,9 @@ path such as `/opt/homebox-mcp/dist/index.js`.
 | `HOMEBOX_USERNAME` | Optional label for the `default` session. |
 | `HOMEBOX_MCP_TRANSPORT` | `stdio` or `http`. CLI flags override it. |
 | `HOMEBOX_MCP_LOCAL_FILE_ROOT` | Optional dedicated directory for `filePath` photo and attachment uploads plus `saveTo`/`saveDirectory` attachment downloads. |
+| `HOMEBOX_MCP_MAX_IMAGE_PIXELS` | Maximum decoded HEIC pixels. Default `40000000`. |
+| `HOMEBOX_MCP_HEIC_CONCURRENCY` | Concurrent HEIC workers, 1–4. Default `1`. |
+| `HOMEBOX_MCP_HEIC_TIMEOUT_MS` | HEIC worker timeout. Default `30000`. |
 | `HOMEBOX_MCP_READ_ONLY` | `true` blocks every Homebox write except login/logout. Reads still work. |
 | `HOMEBOX_MCP_ALLOW_LOCAL_WRITES` | Allows `saveTo`/`saveDirectory` downloads. Defaults to `!HOMEBOX_MCP_READ_ONLY`. |
 | `HOMEBOX_MCP_TOOL_PROFILE` | `full` (default), `core` or `attachments`. Limits the tool list for harnesses with small tool budgets. |

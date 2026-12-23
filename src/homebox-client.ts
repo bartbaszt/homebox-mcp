@@ -7,7 +7,6 @@
 // (at your option) any later version.
 
 import { createHash, randomUUID } from "node:crypto";
-import convertHeic from "heic-convert";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { constants as fsConstants } from "node:fs";
 import { open, realpath, stat, unlink, type FileHandle } from "node:fs/promises";
@@ -20,6 +19,7 @@ import type { IncomingMessage } from "node:http";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { HomeboxMcpError } from "./errors.js";
+import { HeicConverter } from "./heic-converter.js";
 
 export type JsonObject = Record<string, unknown>;
 export type QueryValue = string | number | boolean | null | undefined | Array<string | number | boolean>;
@@ -123,6 +123,8 @@ class StreamedMultipartBody {
 }
 
 export class HomeboxClient {
+  private readonly heic: HeicConverter;
+
   constructor(
     private readonly baseUrl: string,
     private readonly timeoutMs: number,
@@ -131,7 +133,12 @@ export class HomeboxClient {
     private readonly localFileRoot?: string,
     private readonly readOnly = false,
     private readonly allowLocalWrites = true,
-  ) {}
+    private readonly maxImagePixels = 40_000_000,
+    heicConcurrency = 1,
+    heicTimeoutMs = 30_000,
+  ) {
+    this.heic = new HeicConverter(heicConcurrency, heicTimeoutMs);
+  }
 
   async status(): Promise<unknown> {
     return this.request("GET", "/api/v1/status");
@@ -828,8 +835,13 @@ export class HomeboxClient {
     if (!detectedType) throw new HomeboxMcpError("validation", invalidMessage);
     assertMatchingImageContentType(providedContentType, detectedType);
     if (detectedType !== "image/heic") return { buffer, contentType: detectedType };
+    const pixels = heifPixelCount(buffer);
+    if (pixels === undefined) throw new HomeboxMcpError("validation", "HEIC image dimensions could not be read");
+    if (pixels > this.maxImagePixels) {
+      throw new HomeboxMcpError("validation", `HEIC image exceeds HOMEBOX_MCP_MAX_IMAGE_PIXELS (${this.maxImagePixels})`);
+    }
     try {
-      const converted = Buffer.from(await convertHeic({ buffer, format: "JPEG", quality: 0.92 }));
+      const converted = await this.heic.convert(buffer);
       if (converted.byteLength > this.maxUploadBytes) {
         throw new HomeboxMcpError("validation", `Converted HEIC image exceeds HOMEBOX_MCP_MAX_UPLOAD_BYTES (${this.maxUploadBytes})`);
       }
@@ -1408,6 +1420,40 @@ function mediaType(value: string | undefined): string | undefined {
 }
 
 const HEIF_BRANDS = new Set(["heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1"]);
+const HEIF_CONTAINERS = new Set(["meta", "iprp", "ipco"]);
+
+function heifPixelCount(buffer: Buffer): number | undefined {
+  let maxPixels = 0;
+  let found = false;
+
+  const walk = (start: number, end: number): void => {
+    let offset = start;
+    while (offset + 8 <= end) {
+      const size = buffer.readUInt32BE(offset);
+      const type = buffer.toString("ascii", offset + 4, offset + 8);
+      const header = size === 1 ? 16 : 8;
+      const boxSize = size === 1 ? Number(buffer.readBigUInt64BE(offset + 8)) : size === 0 ? end - offset : size;
+      if (boxSize < header || offset + boxSize > end) return;
+      const body = offset + header;
+      const bodyEnd = offset + boxSize;
+
+      if (type === "ispe" && bodyEnd - body >= 12) {
+        const width = buffer.readUInt32BE(body + 4);
+        const height = buffer.readUInt32BE(body + 8);
+        if (width > 0 && height > 0) {
+          found = true;
+          maxPixels = Math.max(maxPixels, width * height);
+        }
+      } else if (HEIF_CONTAINERS.has(type)) {
+        walk(body + (type === "meta" ? 4 : 0), bodyEnd);
+      }
+      offset += boxSize;
+    }
+  };
+
+  walk(0, buffer.length);
+  return found ? maxPixels : undefined;
+}
 
 function detectImageContentType(buffer: Buffer): string | undefined {
   if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return "image/jpeg";

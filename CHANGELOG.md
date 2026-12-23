@@ -34,6 +34,8 @@ contain breaking changes to configuration or tool contracts.
   cannot reach Homebox titles.
 - HEIC/HEIF photo input is decoded and normalized to JPEG for `filePath`, `base64` and
   public URL sources, using `heic-convert`.
+- HEIC decode guards: `HOMEBOX_MCP_MAX_IMAGE_PIXELS`, `HOMEBOX_MCP_HEIC_CONCURRENCY`,
+  `HOMEBOX_MCP_HEIC_TIMEOUT_MS`, worker isolation and a bounded conversion queue.
 - Photo workflow `filePath` uploads stream JPEG/PNG/WebP from disk and deduplicate by a
   streamed SHA-256 hash. HEIC/HEIF is still decoded to JPEG because the converter needs the
   whole image.
