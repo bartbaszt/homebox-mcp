@@ -60,6 +60,8 @@ contain breaking changes to configuration or tool contracts.
 - Streamed file saves retry partial `FileHandle.write` calls, report the actually written
   byte count, and publish a temporary `.part` file only after closing the handle. Failed
   downloads remove the temporary file.
+- Local file hashing reads at most the initial file size and fails if the file changes
+  during the hash.
 
 ## [0.3.0] - 2026-12-23
 

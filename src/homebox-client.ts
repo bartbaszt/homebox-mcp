@@ -717,17 +717,21 @@ export class HomeboxClient {
   }
 
   async hashLocalFile(filePath: string): Promise<string> {
-    const { handle } = await this.openLocalFile(filePath);
+    const { handle, size } = await this.openLocalFile(filePath);
     const hash = createHash("sha256");
     let position = 0;
+    let remaining = size;
     try {
-      while (true) {
-        const chunk = Buffer.allocUnsafe(64 * 1024);
+      while (remaining > 0) {
+        const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, remaining));
         const { bytesRead } = await handle.read(chunk, 0, chunk.byteLength, position);
-        if (bytesRead === 0) break;
+        if (bytesRead === 0) throw new HomeboxMcpError("validation", "Local file changed while it was being hashed");
         hash.update(chunk.subarray(0, bytesRead));
         position += bytesRead;
+        remaining -= bytesRead;
       }
+      const info = await handle.stat();
+      if (info.size !== size) throw new HomeboxMcpError("validation", "Local file changed while it was being hashed");
       return hash.digest("hex");
     } finally {
       await handle.close().catch(() => undefined);
