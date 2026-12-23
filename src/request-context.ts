@@ -8,9 +8,11 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 
+import type { ResultMode } from "./config.js";
 import { HomeboxMcpError } from "./errors.js";
 
 const storage = new AsyncLocalStorage<AbortSignal | undefined>();
+const resultModeStorage = new AsyncLocalStorage<ResultMode>();
 
 export function runWithRequestSignal<T>(signal: AbortSignal | undefined, fn: () => T): T {
   return storage.run(signal, fn);
@@ -22,4 +24,12 @@ export function requestSignal(): AbortSignal | undefined {
 
 export function throwIfAborted(): void {
   if (storage.getStore()?.aborted) throw new HomeboxMcpError("network", "Operation was cancelled");
+}
+
+export function runWithResultMode<T>(mode: ResultMode | undefined, fn: () => T): T {
+  return resultModeStorage.run(mode ?? "structured", fn);
+}
+
+export function currentResultMode(): ResultMode {
+  return resultModeStorage.getStore() ?? "structured";
 }

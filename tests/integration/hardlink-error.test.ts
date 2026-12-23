@@ -3,13 +3,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const linkState = vi.hoisted(() => ({ code: "ENOTSUP" }));
+
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
     ...actual,
     link: async () => {
-      const error = new Error("hard links are not supported") as NodeJS.ErrnoException;
-      error.code = "EPERM";
+      const error = new Error("link failed") as NodeJS.ErrnoException;
+      error.code = linkState.code;
       throw error;
     },
   };
@@ -39,7 +41,11 @@ afterEach(async () => {
 });
 
 describe("download publication", () => {
-  it("reports a filesystem without hard link support", async () => {
+  it.each([
+    { code: "ENOTSUP", expected: "hard links are not supported on this filesystem (ENOTSUP)" },
+    { code: "EPERM", expected: "permission denied (EPERM)" },
+  ])("reports link failure $code", async ({ code, expected }) => {
+    linkState.code = code;
     mock = await startMockHomebox((req, res) => {
       if (req.method === "GET" && req.path === "/api/v1/entities/entity-1/attachments/att-1") {
         res.writeHead(200, { "content-type": "application/pdf", "content-length": "7" });
@@ -58,7 +64,7 @@ describe("download publication", () => {
     });
 
     expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.content)).toContain("hard links are not supported on this filesystem (EPERM)");
+    expect(JSON.stringify(result.content)).toContain(expected);
 
     await client.close();
   });

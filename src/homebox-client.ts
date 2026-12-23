@@ -973,9 +973,14 @@ export class HomeboxClient {
         throw new HomeboxMcpError("validation", `Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES (${this.maxDownloadBytes})`);
       }
 
-      const target = await this.prepareSaveTarget(options, contentType);
-      const { savedPath, contentLength } = await this.writeChunksToTarget(target, responseChunks(response), this.maxDownloadBytes);
-      return this.savedDownloadResult(savedPath, contentType, contentLength);
+      try {
+        const target = await this.prepareSaveTarget(options, contentType);
+        const { savedPath, contentLength } = await this.writeChunksToTarget(target, responseChunks(response), this.maxDownloadBytes);
+        return this.savedDownloadResult(savedPath, contentType, contentLength);
+      } catch (error) {
+        await response.body?.cancel().catch(() => undefined);
+        throw error;
+      }
     });
   }
 
@@ -987,14 +992,14 @@ export class HomeboxClient {
       for (let redirects = 0; redirects <= 5; redirects += 1) {
         const response = await requestPublicUrl(current, signal);
         if (isRedirectStatus(response.statusCode ?? 0)) {
-          response.resume();
+          response.destroy();
           const location = headerValue(response.headers.location);
           if (!location) throw new HomeboxMcpError("validation", "Public URL redirect did not include Location header");
           current = publicHttpUrl(new URL(location, current).toString());
           continue;
         }
         if ((response.statusCode ?? 0) < 200 || (response.statusCode ?? 0) >= 300) {
-          response.resume();
+          response.destroy();
           throw new HomeboxMcpError("network", `Public URL fetch failed (${response.statusCode})`);
         }
 
@@ -1006,9 +1011,14 @@ export class HomeboxClient {
           throw new HomeboxMcpError("validation", `Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES (${this.maxDownloadBytes})`);
         }
 
-        const target = await this.prepareSaveTarget(options, contentType);
-        const { savedPath, contentLength } = await this.writeChunksToTarget(target, response as AsyncIterable<Uint8Array>, this.maxDownloadBytes);
-        return this.savedDownloadResult(savedPath, contentType, contentLength);
+        try {
+          const target = await this.prepareSaveTarget(options, contentType);
+          const { savedPath, contentLength } = await this.writeChunksToTarget(target, response as AsyncIterable<Uint8Array>, this.maxDownloadBytes);
+          return this.savedDownloadResult(savedPath, contentType, contentLength);
+        } catch (error) {
+          response.destroy();
+          throw error;
+        }
       }
       throw new HomeboxMcpError("validation", "Public URL redirect limit exceeded");
     } catch (error) {
@@ -1138,7 +1148,10 @@ export class HomeboxClient {
         const code = (error as NodeJS.ErrnoException).code;
         if (target.unique && code === "EEXIST") continue;
         if (code === "EEXIST") throw new HomeboxMcpError("validation", "saveTo already exists; choose another path or use saveDirectory");
-        if (["EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"].includes(code ?? "")) {
+        if (code === "EPERM" || code === "EACCES") {
+          throw new HomeboxMcpError("validation", `Could not publish the download file: permission denied (${code}). Check HOMEBOX_MCP_LOCAL_FILE_ROOT permissions.`);
+        }
+        if (["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"].includes(code ?? "")) {
           throw new HomeboxMcpError("validation", `Could not publish the download file: hard links are not supported on this filesystem (${code}). Move HOMEBOX_MCP_LOCAL_FILE_ROOT to a supported filesystem.`);
         }
         throw new HomeboxMcpError("validation", "Could not create the download file");
@@ -1438,14 +1451,14 @@ async function fetchPublicUrlLimited(rawUrl: string, timeoutMs: number, limit: n
     for (let redirects = 0; redirects <= 5; redirects += 1) {
       const response = await requestPublicUrl(current, signal);
       if (isRedirectStatus(response.statusCode ?? 0)) {
-        response.resume();
+        response.destroy();
         const location = headerValue(response.headers.location);
         if (!location) throw new HomeboxMcpError("validation", "Public URL redirect did not include Location header");
         current = publicHttpUrl(new URL(location, current).toString());
         continue;
       }
       if ((response.statusCode ?? 0) < 200 || (response.statusCode ?? 0) >= 300) {
-        response.resume();
+        response.destroy();
         throw new HomeboxMcpError("network", `Public URL fetch failed (${response.statusCode})`);
       }
       const contentLengthHeader = headerValue(response.headers["content-length"]);

@@ -10,9 +10,12 @@ contain breaking changes to configuration or tool contracts.
 
 ### Added
 
-- Per-IP rate limits on `/health`, OAuth metadata, the authorize page, `/mcp`, `/mcp/sse`
-  and `/mcp/messages`. Limits are in-memory per process; multi-replica deployments also need
-  proxy/WAF limits.
+- Per-IP and per-principal rate limits on `/health`, OAuth metadata, the authorize page,
+  `/mcp`, `/mcp/sse` and `/mcp/messages`, configurable with
+  `HOMEBOX_MCP_IP_RATE_LIMIT_PER_MINUTE` and `HOMEBOX_MCP_PRINCIPAL_RATE_LIMIT_PER_MINUTE`.
+  Limits are in-memory per process; multi-replica deployments also need proxy/WAF limits.
+- `HOMEBOX_MCP_RESULT_MODE=compatible` duplicates structured tool data as JSON text for
+  clients that ignore `structuredContent`. The default `structured` mode keeps text short.
 - Workflow-level `contents: read` permission for the Docker GitHub Actions workflow.
 - Native stdio transport for local MCP harnesses: `--stdio`, `--http`, `--transport`, and
   `HOMEBOX_MCP_TRANSPORT=http|stdio`. HTTP stays the default.
@@ -82,6 +85,14 @@ contain breaking changes to configuration or tool contracts.
 - Photo hashing is computed only when a dedupe mode compares hashes.
 - HEIC concurrency slots are released after the worker terminates.
 - Startup temporary-file cleanup recurses into subdirectories without following symlinks.
+- Duplicate-photo cleanup uses title/MIME only as candidates and deletes only after SHA-256
+  confirmation. Unhashable photos are kept with a warning.
+- Bulk upsert records item success separately from photo failure: `itemId`, `photoStatus` and
+  `photoError` stay in the result, and the error entry carries `stage: "photo"`.
+- `Retry-After` considers only the rate limit buckets that are actually exhausted.
+- Redirect and error HTTP responses are destroyed instead of drained, and download
+  responses are closed when save setup fails.
+- Hardlink diagnostics distinguish permission errors from unsupported filesystems.
 
 ## [0.3.0] - 2026-12-23
 

@@ -166,6 +166,8 @@ Optional safety control:
 
 - `HOMEBOX_MCP_READ_ONLY`: set to `true` to reject every Homebox write at the client layer, including `homebox_api_request` and destructive actions. Reads, tool discovery, login and logout still work. `GET /health` reports `readOnly`. This is defense in depth, not a replacement for Homebox authorization.
 - `HOMEBOX_MCP_ALLOW_LOCAL_WRITES`: controls `saveTo`/`saveDirectory` downloads under `HOMEBOX_MCP_LOCAL_FILE_ROOT`. Unset defaults to the opposite of read-only, so read-only mode also blocks local saves. Set `true` to allow local saves while Homebox stays read-only, or `false` to block them in normal mode. `GET /health` reports `allowLocalWrites`.
+- `HOMEBOX_MCP_IP_RATE_LIMIT_PER_MINUTE` / `HOMEBOX_MCP_PRINCIPAL_RATE_LIMIT_PER_MINUTE`: pre-auth per-IP and post-auth per-principal MCP request limits. Defaults are `300` and `1200`.
+- `HOMEBOX_MCP_RESULT_MODE`: `structured` (default) keeps short text plus `structuredContent`; `compatible` also renders structured data as JSON text for older clients.
 - Destructive tools require `confirm=true` in the call: deletes, duplicate-photo cleanup, inventory wipe, time-field zeroing, member removal, and mutating `homebox_api_request` calls. This gate is independent of read-only mode.
 - `HOMEBOX_MCP_TOOL_PROFILE`: `full` (default), `core` or `attachments`. Profiles filter registration so harnesses with small tool limits see fewer tools: `core` keeps reads, auth and common inventory writes; `attachments` keeps attachment/photo tools plus auth. `GET /health` reports the active profile.
 

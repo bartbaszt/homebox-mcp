@@ -204,14 +204,16 @@ Destructive tools require `confirm=true` in the tool call. This covers explicit 
 
 `HOMEBOX_MCP_TOOL_PROFILE` limits which tools the server advertises. `full` is the default and exposes everything. `core` keeps read-only tools, authentication and common inventory writes. `attachments` keeps attachment and photo tools plus authentication. Use a smaller profile when a harness or model struggles with the full 119-tool surface. Check `GET /health` for the active profile.
 
+`HOMEBOX_MCP_RESULT_MODE=compatible` also renders structured tool data as JSON text. Use it only for clients that ignore `structuredContent`; the default `structured` mode avoids duplicating large payloads in the model context.
+
 `homebox_upload_attachment` uploads base64 or streams a confined `filePath` as regular item attachments. If `primary=true` and `contentType` is `image/jpeg` or `image/png`, Homebox sets it as the primary item photo and may generate its own thumbnail.
 
 Photo tools:
 
-- `homebox_ensure_primary_photo` (preferred for agents): idempotent. `dedupeMode` controls reuse: `name-and-hash` (default) narrows by title then confirms SHA-256, `name` trusts the title, `hash` checks every photo, `none` always uploads. Only uploads a new photo when no match exists. Pass `cleanupDuplicates=true` to also delete other duplicate photos. Because that option deletes attachments, the tool is marked destructive and requires `confirm=true` when `cleanupDuplicates=true`.
+- `homebox_ensure_primary_photo` (preferred for agents): idempotent. `dedupeMode` controls reuse: `name-and-hash` (default) narrows by title then confirms SHA-256, `name` trusts the title, `hash` checks every photo, `none` always uploads. Only uploads a new photo when no match exists. Pass `cleanupDuplicates=true` to also delete duplicate photos; deletion requires identical SHA-256 and unhashable photos are kept. Because that option deletes attachments, the tool is marked destructive and requires `confirm=true` when `cleanupDuplicates=true`.
 - `homebox_replace_primary_photo`: uploads a new primary photo and deletes the previous primary by default. Use when you want a fresh attachment and removal of the old one.
 - `homebox_upload_primary_photo_from_file`: always adds a new attachment. Does NOT replace or dedupe. Repeated calls produce duplicates — prefer `ensure_primary_photo` for set-primary operations.
-- `homebox_cleanup_duplicate_photos`: removes duplicate photo attachments and always keeps one per title+mimeType group. `keepPrimary=true` prefers the current primary as keeper; `false` only disables that preference and still keeps one.
+- `homebox_cleanup_duplicate_photos`: removes duplicate photo attachments only after SHA-256 confirmation. Title+mimeType narrows candidates; photos with different content are kept. `keepPrimary=true` prefers the current primary as keeper.
 
 `homebox_create_item_full` and `homebox_upsert_items_bulk` use the idempotent ensure path internally, so retries and duplicate workflow calls will not create duplicate photo attachments.
 

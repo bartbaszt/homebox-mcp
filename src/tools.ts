@@ -11,11 +11,11 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
-import type { ToolProfile } from "./config.js";
+import type { ResultMode, ToolProfile } from "./config.js";
 import type { HomeboxClient, JsonObject, QueryValue } from "./homebox-client.js";
 import type { ConnectionSessionRef, SessionStore } from "./session-store.js";
 import { HomeboxMcpError, toSafeError } from "./errors.js";
-import { requestSignal, runWithRequestSignal } from "./request-context.js";
+import { currentResultMode, requestSignal, runWithRequestSignal, runWithResultMode } from "./request-context.js";
 import { cleanupDuplicatePhotos, createItemFull, ensurePrimaryPhoto, findOrCreateLocation, replacePrimaryPhoto, resolveTags, uploadPrimaryPhoto, upsertItemsBulk, type BulkUpsertInput, type ItemWorkflowInput } from "./workflows.js";
 
 export interface ToolState {
@@ -26,6 +26,8 @@ export interface ToolState {
   defaultSessionKey?: string;
   /** Tool surface to expose. Defaults to full. */
   toolProfile?: ToolProfile;
+  /** Result rendering mode. Defaults to structured. */
+  resultMode?: ResultMode;
 }
 
 type ToolRegistrar = Pick<McpServer, "registerTool">;
@@ -348,7 +350,7 @@ function requiresConfirmation(name: string, args: Record<string, unknown>): bool
  * cost no schema tokens. `full` is the default. Destructive tools get a `confirm`
  * gate on top of the MCP destructive annotation.
  */
-function createToolRegistrar(server: McpServer, profile: ToolProfile): ToolRegistrar {
+function createToolRegistrar(server: McpServer, profile: ToolProfile, resultMode: ResultMode): ToolRegistrar {
   interface MinimalToolConfig {
     annotations?: { readOnlyHint?: boolean };
     inputSchema?: unknown;
@@ -363,7 +365,7 @@ function createToolRegistrar(server: McpServer, profile: ToolProfile): ToolRegis
     const connectionSignal = requestSignal();
     const handlerSignal = (extra as { signal?: AbortSignal } | undefined)?.signal;
     const signal = connectionSignal && handlerSignal ? AbortSignal.any([connectionSignal, handlerSignal]) : handlerSignal ?? connectionSignal;
-    return runWithRequestSignal(signal, () => handler(args, extra));
+    return runWithResultMode(resultMode, () => runWithRequestSignal(signal, () => handler(args, extra)));
   };
   const registerTool = (name: string, config: MinimalToolConfig, handler: MinimalToolHandler): unknown => {
     const readOnly = config.annotations?.readOnlyHint === true;
@@ -398,7 +400,7 @@ function createToolRegistrar(server: McpServer, profile: ToolProfile): ToolRegis
 }
 
 export function registerHomeboxTools(httpServer: McpServer, state: ToolState): void {
-  const server = createToolRegistrar(httpServer, state.toolProfile ?? "full");
+  const server = createToolRegistrar(httpServer, state.toolProfile ?? "full", state.resultMode ?? "structured");
   server.registerTool(
     "homebox_status",
     {
@@ -2204,8 +2206,11 @@ async function toolResult<T>(action: () => T | Promise<T>, message: string): Pro
   try {
     const data = await action();
     const content = downloadImageContent(data) ?? savedDownloadContent(data);
+    const fallback = currentResultMode() === "compatible" && data !== undefined
+      ? [{ type: "text" as const, text: JSON.stringify(data) }]
+      : [{ type: "text" as const, text: `${message}.` }];
     return {
-      content: content ?? [{ type: "text", text: `${message}.` }],
+      content: content ?? fallback,
       structuredContent: toStructuredContent(data),
     };
   } catch (error) {

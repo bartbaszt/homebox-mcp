@@ -14,6 +14,7 @@ import { HomeboxMcpError } from "./errors.js";
 
 export type TransportKind = "http" | "stdio";
 export type ToolProfile = "full" | "core" | "attachments";
+export type ResultMode = "structured" | "compatible";
 
 export interface AppConfig {
   homeboxBaseUrl: string;
@@ -43,6 +44,12 @@ export interface AppConfig {
   heicConcurrency?: number;
   /** HEIC conversion timeout in milliseconds. Defaults to 30000. */
   heicTimeoutMs?: number;
+  /** Pre-auth per-IP requests per minute for MCP routes. Defaults to 300. */
+  ipRateLimitPerMinute?: number;
+  /** Post-auth per-principal requests per minute for MCP routes. Defaults to 1200. */
+  principalRateLimitPerMinute?: number;
+  /** Tool result rendering. `compatible` duplicates structured data as JSON text. Defaults to structured. */
+  resultMode?: ResultMode;
   /** Tool surface exposed over MCP. Defaults to full. */
   toolProfile?: ToolProfile;
   timeoutMs: number;
@@ -82,6 +89,13 @@ function readBool(env: NodeJS.ProcessEnv, key: string, fallback = false): boolea
   const raw = env[key];
   if (!raw) return fallback;
   return ["1", "true", "yes", "on"].includes(raw.trim().toLowerCase());
+}
+
+function readResultMode(env: NodeJS.ProcessEnv): ResultMode {
+  const value = env.HOMEBOX_MCP_RESULT_MODE?.trim().toLowerCase();
+  if (!value || value === "structured") return "structured";
+  if (value === "compatible") return "compatible";
+  throw new HomeboxMcpError("config", "HOMEBOX_MCP_RESULT_MODE must be 'structured' or 'compatible'");
 }
 
 function readToolProfile(env: NodeJS.ProcessEnv): ToolProfile {
@@ -221,9 +235,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: { tran
   const maxImagePixels = readInt(env, "HOMEBOX_MCP_MAX_IMAGE_PIXELS", 40_000_000);
   const heicConcurrency = readInt(env, "HOMEBOX_MCP_HEIC_CONCURRENCY", 1);
   const heicTimeoutMs = readInt(env, "HOMEBOX_MCP_HEIC_TIMEOUT_MS", 30_000);
+  const ipRateLimitPerMinute = readInt(env, "HOMEBOX_MCP_IP_RATE_LIMIT_PER_MINUTE", 300);
+  const principalRateLimitPerMinute = readInt(env, "HOMEBOX_MCP_PRINCIPAL_RATE_LIMIT_PER_MINUTE", 1_200);
+  const resultMode = readResultMode(env);
   if (maxImagePixels < 1) throw new HomeboxMcpError("config", "HOMEBOX_MCP_MAX_IMAGE_PIXELS must be at least 1");
   if (heicConcurrency < 1 || heicConcurrency > 4) throw new HomeboxMcpError("config", "HOMEBOX_MCP_HEIC_CONCURRENCY must be between 1 and 4");
   if (heicTimeoutMs < 1) throw new HomeboxMcpError("config", "HOMEBOX_MCP_HEIC_TIMEOUT_MS must be at least 1");
+  if (ipRateLimitPerMinute < 1) throw new HomeboxMcpError("config", "HOMEBOX_MCP_IP_RATE_LIMIT_PER_MINUTE must be at least 1");
+  if (principalRateLimitPerMinute < 1) throw new HomeboxMcpError("config", "HOMEBOX_MCP_PRINCIPAL_RATE_LIMIT_PER_MINUTE must be at least 1");
   const config: AppConfig = {
     homeboxBaseUrl,
     transport,
@@ -245,6 +264,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: { tran
     maxImagePixels,
     heicConcurrency,
     heicTimeoutMs,
+    ipRateLimitPerMinute,
+    principalRateLimitPerMinute,
+    resultMode,
     toolProfile: readToolProfile(env),
     timeoutMs: readInt(env, "HOMEBOX_API_TIMEOUT_MS", 30_000),
     maxUploadBytes: readInt(env, "HOMEBOX_MCP_MAX_UPLOAD_BYTES", 10 * 1024 * 1024),

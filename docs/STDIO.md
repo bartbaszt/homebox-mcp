@@ -82,6 +82,9 @@ path such as `/opt/homebox-mcp/dist/index.js`.
 | `HOMEBOX_MCP_HEIC_TIMEOUT_MS` | HEIC worker timeout. Default `30000`. |
 | `HOMEBOX_MCP_READ_ONLY` | `true` blocks every Homebox write except login/logout. Reads still work. |
 | `HOMEBOX_MCP_ALLOW_LOCAL_WRITES` | Allows `saveTo`/`saveDirectory` downloads. Defaults to `!HOMEBOX_MCP_READ_ONLY`. |
+| `HOMEBOX_MCP_RESULT_MODE` | `structured` (default) or `compatible` (structured data also as JSON text). |
+| `HOMEBOX_MCP_IP_RATE_LIMIT_PER_MINUTE` | Pre-auth per-IP MCP limit. Default `300`. |
+| `HOMEBOX_MCP_PRINCIPAL_RATE_LIMIT_PER_MINUTE` | Post-auth per-principal MCP limit. Default `1200`. |
 | `HOMEBOX_MCP_TOOL_PROFILE` | `full` (default), `core` or `attachments`. Limits the tool list for harnesses with small tool budgets. |
 | `HOMEBOX_API_TIMEOUT_MS` | Homebox request timeout. |
 | `HOMEBOX_MCP_MAX_UPLOAD_BYTES` | Upload size limit. |

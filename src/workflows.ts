@@ -514,22 +514,40 @@ export async function cleanupDuplicatePhotos(client: HomeboxClient, token: strin
     groups.set(key, list);
   }
 
+  const primaryIds = photos.filter((p) => isPrimaryAttachment(p)).map(readId).filter((id): id is string => Boolean(id));
   let duplicateGroups = 0;
   for (const [, list] of groups) {
     if (list.length < 2) continue;
-    duplicateGroups += 1;
-    const primaryIds = photos.filter((p) => isPrimaryAttachment(p)).map(readId).filter((id): id is string => Boolean(id));
-    const sorted = keepPrimary ? [...list].sort((a, b) => {
-      const aPrimary = primaryIds.includes(a.id ?? "");
-      const bPrimary = primaryIds.includes(b.id ?? "");
-      if (aPrimary && !bPrimary) return -1;
-      if (!aPrimary && bPrimary) return 1;
-      return 0;
-    }) : [...list];
-    for (const entry of sorted.slice(1)) {
+    const byHash = new Map<string, Array<{ id?: string; title?: string }>>();
+    for (const entry of list) {
       if (!entry.id) continue;
-      await client.deleteAttachment(token, input.itemId, entry.id);
-      deletedAttachmentIds.push(entry.id);
+      throwIfAborted();
+      const hash = await client.hashEntityAttachment(token, input.itemId, entry.id).catch(() => undefined);
+      if (!hash) {
+        warnings.push(`could not hash attachment ${entry.id}; keeping it`);
+        continue;
+      }
+      const matches = byHash.get(hash) ?? [];
+      matches.push(entry);
+      byHash.set(hash, matches);
+    }
+
+    for (const [hash, matches] of byHash) {
+      if (matches.length < 2) continue;
+      duplicateGroups += 1;
+      const sorted = keepPrimary ? [...matches].sort((a, b) => {
+        const aPrimary = primaryIds.includes(a.id ?? "");
+        const bPrimary = primaryIds.includes(b.id ?? "");
+        if (aPrimary && !bPrimary) return -1;
+        if (!aPrimary && bPrimary) return 1;
+        return 0;
+      }) : [...matches];
+      for (const entry of sorted.slice(1)) {
+        if (!entry.id) continue;
+        await client.deleteAttachment(token, input.itemId, entry.id);
+        deletedAttachmentIds.push(entry.id);
+      }
+      if (matches.length > 1) warnings.push(`confirmed duplicate photo hash ${hash.slice(0, 12)}… in group`);
     }
   }
   if (duplicateGroups > 0) warnings.push(`found ${duplicateGroups} duplicate photo group(s); deleted ${deletedAttachmentIds.length} duplicate attachment(s)`);
@@ -566,17 +584,15 @@ export async function upsertItemsBulk(client: HomeboxClient, token: string, inpu
 
       if (existing) {
         const updated = await client.updateItem(token, existing.itemId, prepared.payload);
-        const photo = fullItem.photoUrl && fullItem.photoIsPrimary !== false
-          ? await ensurePrimaryPhoto(client, token, { itemId: existing.itemId, imageUrl: fullItem.photoUrl, fileName: fullItem.photoFileName, contentType: fullItem.photoContentType })
-          : undefined;
-        result.updated.push({ index, itemId: existing.itemId, matchedBy: existing.matchedBy, item: updated, photo });
+        const photo = await uploadBulkPhoto(client, token, existing.itemId, fullItem);
+        result.updated.push({ index, itemId: existing.itemId, matchedBy: existing.matchedBy, item: updated, ...photo });
+        if (photo.photoStatus === "failed") result.errors.push({ index, name: item.name, stage: "photo", itemId: existing.itemId, error: photo.photoError });
       } else {
         const item = await createEntityWithExtras(client, token, prepared.payload);
         const itemId = readId(toRecord(item));
-        const photo = itemId && fullItem.photoUrl && fullItem.photoIsPrimary !== false
-          ? await ensurePrimaryPhoto(client, token, { itemId, imageUrl: fullItem.photoUrl, fileName: fullItem.photoFileName, contentType: fullItem.photoContentType })
-          : undefined;
-        result.created.push({ index, itemId, item, photo });
+        const photo = itemId ? await uploadBulkPhoto(client, token, itemId, fullItem) : { photoStatus: "skipped" as const };
+        result.created.push({ index, itemId, item, ...photo });
+        if (itemId && photo.photoStatus === "failed") result.errors.push({ index, name: fullItem.name, stage: "photo", itemId, error: photo.photoError });
       }
     } catch (error) {
       result.errors.push({ index, name: item.name, error: toSafeError(error) });
@@ -584,6 +600,21 @@ export async function upsertItemsBulk(client: HomeboxClient, token: string, inpu
   }
 
   return result;
+}
+
+async function uploadBulkPhoto(
+  client: HomeboxClient,
+  token: string,
+  itemId: string,
+  item: ItemWorkflowInput,
+): Promise<{ photo?: unknown; photoStatus: "uploaded" | "failed" | "skipped"; photoError?: unknown }> {
+  if (!item.photoUrl || item.photoIsPrimary === false) return { photoStatus: "skipped" };
+  try {
+    const photo = await ensurePrimaryPhoto(client, token, { itemId, imageUrl: item.photoUrl, fileName: item.photoFileName, contentType: item.photoContentType });
+    return { photo, photoStatus: "uploaded" };
+  } catch (error) {
+    return { photoStatus: "failed", photoError: toSafeError(error) };
+  }
 }
 
 function buildItemPayload(input: ItemWorkflowInput, tagIds: string[]): JsonObject {
