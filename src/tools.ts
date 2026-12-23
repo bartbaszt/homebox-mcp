@@ -27,6 +27,8 @@ export interface ToolState {
   toolProfile?: ToolProfile;
 }
 
+type ToolRegistrar = Pick<McpServer, "registerTool">;
+
 const authInput = {
   sessionKey: z.string().min(1).optional().describe("Optional session key returned by homebox_login or homebox_register_token. Rejected when MCP OAuth is connected."),
   token: z.string().min(1).optional().describe("Optional raw Homebox token. Rejected when MCP OAuth is connected. Prefer MCP OAuth or sessionKey so tokens stay out of prompts."),
@@ -345,18 +347,18 @@ function requiresConfirmation(name: string, args: Record<string, unknown>): bool
  * cost no schema tokens. `full` is the default. Destructive tools get a `confirm`
  * gate on top of the MCP destructive annotation.
  */
-function applyToolSurface(server: McpServer, profile: ToolProfile): void {
+function createToolRegistrar(server: McpServer, profile: ToolProfile): ToolRegistrar {
   interface MinimalToolConfig {
     annotations?: { readOnlyHint?: boolean };
     inputSchema?: unknown;
   }
   type MinimalToolHandler = (args: Record<string, unknown>, extra: unknown) => unknown;
-  const original = server.registerTool.bind(server) as unknown as (
+  const register = server.registerTool.bind(server) as unknown as (
     name: string,
     config: MinimalToolConfig,
     handler: MinimalToolHandler,
   ) => unknown;
-  server.registerTool = ((name, config, handler) => {
+  const registerTool = (name: string, config: MinimalToolConfig, handler: MinimalToolHandler): unknown => {
     const readOnly = config.annotations?.readOnlyHint === true;
     const allowed =
       profile === "full"
@@ -365,7 +367,7 @@ function applyToolSurface(server: McpServer, profile: ToolProfile): void {
           ? readOnly || AUTH_TOOL_PATTERN.test(name) || CORE_WRITE_TOOLS.has(name)
           : AUTH_TOOL_PATTERN.test(name) || /attachment|photo/.test(name);
     if (!allowed) return undefined;
-    if (!needsConfirmationSchema(name)) return original(name, config, handler as unknown as MinimalToolHandler);
+    if (!needsConfirmationSchema(name)) return register(name, config, handler);
     const existingSchema =
       config.inputSchema && typeof config.inputSchema === "object"
         ? (config.inputSchema as Record<string, unknown>)
@@ -377,18 +379,19 @@ function applyToolSurface(server: McpServer, profile: ToolProfile): void {
         confirm: z.boolean().optional().describe("Must be true for deletes and mutating homebox_api_request calls."),
       },
     };
-    return original(name, guardedConfig, (args, extra) => {
+    return register(name, guardedConfig, (args, extra) => {
       if (requiresConfirmation(name, args) && args.confirm !== true) {
         return { isError: true, content: [{ type: "text", text: `${name} requires confirm=true for this destructive operation.` }] };
       }
       const { confirm: _confirm, ...rest } = args;
-      return (handler as unknown as MinimalToolHandler)(rest, extra);
+      return handler(rest, extra);
     });
-  }) as typeof server.registerTool;
+  };
+  return { registerTool: registerTool as unknown as ToolRegistrar["registerTool"] };
 }
 
-export function registerHomeboxTools(server: McpServer, state: ToolState): void {
-  applyToolSurface(server, state.toolProfile ?? "full");
+export function registerHomeboxTools(httpServer: McpServer, state: ToolState): void {
+  const server = createToolRegistrar(httpServer, state.toolProfile ?? "full");
   server.registerTool(
     "homebox_status",
     {
@@ -621,7 +624,7 @@ export function registerHomeboxTools(server: McpServer, state: ToolState): void 
   registerGenericRequestTool(server, state);
 }
 
-function registerMaintenanceTools(server: McpServer, state: ToolState): void {
+function registerMaintenanceTools(server: ToolRegistrar, state: ToolState): void {
   const maintenanceId = z.string().min(1).describe("Homebox maintenance entry ID.");
 
   server.registerTool(
@@ -659,7 +662,7 @@ function registerMaintenanceTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerNotifierTools(server: McpServer, state: ToolState): void {
+function registerNotifierTools(server: ToolRegistrar, state: ToolState): void {
   const notifierId = z.string().min(1).describe("Homebox notifier ID.");
 
   server.registerTool(
@@ -719,7 +722,7 @@ function registerNotifierTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerEntityTools(server: McpServer, state: ToolState): void {
+function registerEntityTools(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_list_entities",
     {
@@ -904,7 +907,7 @@ function registerEntityTools(server: McpServer, state: ToolState): void {
   registerEntityTemplateTools(server, state);
 }
 
-function registerEntityAttachmentTools(server: McpServer, state: ToolState): void {
+function registerEntityAttachmentTools(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_list_entity_attachments",
     {
@@ -999,7 +1002,7 @@ function registerEntityAttachmentTools(server: McpServer, state: ToolState): voi
   );
 }
 
-function registerEntityMaintenanceTools(server: McpServer, state: ToolState): void {
+function registerEntityMaintenanceTools(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_list_entity_maintenance",
     {
@@ -1024,7 +1027,7 @@ function registerEntityMaintenanceTools(server: McpServer, state: ToolState): vo
   );
 }
 
-function registerEntityTypeTools(server: McpServer, state: ToolState): void {
+function registerEntityTypeTools(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_list_entity_types",
     {
@@ -1071,7 +1074,7 @@ function registerEntityTypeTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerEntityTemplateTools(server: McpServer, state: ToolState): void {
+function registerEntityTemplateTools(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_list_entity_templates",
     {
@@ -1140,7 +1143,7 @@ function registerEntityTemplateTools(server: McpServer, state: ToolState): void 
   );
 }
 
-function registerAttachmentTools(server: McpServer, state: ToolState): void {
+function registerAttachmentTools(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_list_attachments",
     {
@@ -1228,7 +1231,7 @@ function registerAttachmentTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerWorkflowTools(server: McpServer, state: ToolState): void {
+function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
   const imageUrl = z.string().url().optional().describe("Direct image file URL only. Must return image/jpeg, image/png or image/webp. Do NOT pass product page URLs (Amazon /dp/..., AliExpress /item/...) — store those in sourceUrls/notes instead. This URL field does not accept local paths; use opt-in filePath when HOMEBOX_MCP_LOCAL_FILE_ROOT is configured.");
 
   server.registerTool(
@@ -1457,7 +1460,7 @@ function registerWorkflowTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerLocationAndFieldTools(server: McpServer, state: ToolState): void {
+function registerLocationAndFieldTools(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_list_locations",
     {
@@ -1539,7 +1542,7 @@ function registerLocationAndFieldTools(server: McpServer, state: ToolState): voi
   );
 }
 
-function registerTagTools(server: McpServer, state: ToolState): void {
+function registerTagTools(server: ToolRegistrar, state: ToolState): void {
   const tagId = z.string().min(1).describe("Homebox tag ID.");
 
   server.registerTool(
@@ -1576,7 +1579,7 @@ function registerTagTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerGroupTools(server: McpServer, state: ToolState): void {
+function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
   const groupId = z.string().min(1).describe("Homebox group/collection ID.");
   const invitationId = z.string().min(1).describe("Homebox group invitation ID.");
   const userId = z.string().min(1).describe("Homebox user ID.");
@@ -1807,7 +1810,7 @@ function registerGroupTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerActionsTools(server: McpServer, state: ToolState): void {
+function registerActionsTools(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_action_create_missing_thumbnails",
     {
@@ -1875,7 +1878,7 @@ function registerActionsTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerReportingTools(server: McpServer, state: ToolState): void {
+function registerReportingTools(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_bill_of_materials",
     {
@@ -1889,7 +1892,7 @@ function registerReportingTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerUserTools(server: McpServer, state: ToolState): void {
+function registerUserTools(server: ToolRegistrar, state: ToolState): void {
   const apiKeyId = z.string().min(1).describe("Homebox API key ID.");
 
   server.registerTool(
@@ -2055,7 +2058,7 @@ function registerUserTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerBarcodeAssetTools(server: McpServer, state: ToolState): void {
+function registerBarcodeAssetTools(server: ToolRegistrar, state: ToolState): void {
   const assetIdParam = z.string().min(1).describe("Homebox asset ID (not entity UUID).");
 
   server.registerTool(
@@ -2108,7 +2111,7 @@ function registerBarcodeAssetTools(server: McpServer, state: ToolState): void {
   );
 }
 
-function registerGenericRequestTool(server: McpServer, state: ToolState): void {
+function registerGenericRequestTool(server: ToolRegistrar, state: ToolState): void {
   server.registerTool(
     "homebox_api_request",
     {
