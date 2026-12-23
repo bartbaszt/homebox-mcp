@@ -165,6 +165,7 @@ Optional local photo access:
 Optional safety control:
 
 - `HOMEBOX_MCP_READ_ONLY`: set to `true` to reject every Homebox write at the client layer, including `homebox_api_request` and destructive actions. Reads, tool discovery, login and logout still work. `GET /health` reports `readOnly`. This is defense in depth, not a replacement for Homebox authorization.
+- Destructive tools require `confirm=true` in the call: deletes, duplicate-photo cleanup, inventory wipe, time-field zeroing, member removal, and mutating `homebox_api_request` calls. This gate is independent of read-only mode.
 - `HOMEBOX_MCP_TOOL_PROFILE`: `full` (default), `core` or `attachments`. Profiles filter registration so harnesses with small tool limits see fewer tools: `core` keeps reads, auth and common inventory writes; `attachments` keeps attachment/photo tools plus auth. `GET /health` reports the active profile.
 
 ChatGPT connects to the public `/mcp` URL. On first auth, the browser form logs into Homebox once, the password is discarded, and ChatGPT stores the OAuth token pair in connector settings. Tool calls can then omit `sessionKey` and raw Homebox tokens.

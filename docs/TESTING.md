@@ -46,6 +46,7 @@ Coverage:
 - Atomic refresh token rotation: replay protection, rejection of concurrent rotations, rollback and retryable `503` on transient Homebox failures, grant revocation on Homebox `401`, and expiry of abandoned rotation locks.
 - Tool calls through Streamable HTTP client.
 - Tool-contract discovery checks for strict v0.27 create/patch schemas and destructive annotations.
+- Confirmation gate: destructive tools reject calls without `confirm=true` before any Homebox request, and `homebox_api_request` gates only mutating methods.
 - Runtime rejection of unsupported create fields, unsupported PATCH fields and empty PATCH mutations before any Homebox request.
 - Safe filesystem/internal error mapping without absolute-path or arbitrary error-message leakage.
 - Local photo root containment, size bounds, and JPEG/PNG/WebP magic-byte validation for file/base64 sources.

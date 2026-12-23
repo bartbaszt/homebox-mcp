@@ -304,35 +304,92 @@ const CORE_WRITE_TOOLS = new Set([
   "homebox_upload_entity_attachment",
   "homebox_ensure_primary_photo",
 ]);
+const CONFIRM_REQUIRED_TOOLS = new Set([
+  "homebox_delete_item",
+  "homebox_delete_maintenance_entry",
+  "homebox_delete_notifier",
+  "homebox_delete_entity",
+  "homebox_delete_entity_attachment",
+  "homebox_delete_entity_type",
+  "homebox_delete_entity_template",
+  "homebox_delete_attachment",
+  "homebox_cleanup_duplicate_photos",
+  "homebox_delete_location",
+  "homebox_delete_tag",
+  "homebox_delete_group",
+  "homebox_delete_group_invitation",
+  "homebox_delete_group_export",
+  "homebox_delete_user_self",
+  "homebox_delete_api_key",
+  "homebox_action_wipe_inventory",
+  "homebox_action_zero_item_time_fields",
+  "homebox_remove_group_member",
+]);
+const MUTATING_API_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+function needsConfirmationSchema(name: string): boolean {
+  return CONFIRM_REQUIRED_TOOLS.has(name) || name === "homebox_api_request" || name === "homebox_ensure_primary_photo" || name === "homebox_replace_primary_photo";
+}
+
+function requiresConfirmation(name: string, args: Record<string, unknown>): boolean {
+  if (CONFIRM_REQUIRED_TOOLS.has(name)) return true;
+  if (name === "homebox_ensure_primary_photo") return args.cleanupDuplicates === true;
+  if (name === "homebox_replace_primary_photo") return args.deletePreviousPrimary !== false;
+  if (name !== "homebox_api_request") return false;
+  const method = typeof args.method === "string" ? args.method.toUpperCase() : "GET";
+  return MUTATING_API_METHODS.has(method);
+}
 
 /**
  * Harnesses differ in how many tools they can present to a model. Profiles filter
  * registration before the MCP server advertises its capabilities, so hidden tools
- * cost no schema tokens. `full` is the default.
+ * cost no schema tokens. `full` is the default. Destructive tools get a `confirm`
+ * gate on top of the MCP destructive annotation.
  */
-function applyToolProfile(server: McpServer, profile: ToolProfile): void {
-  if (profile === "full") return;
+function applyToolSurface(server: McpServer, profile: ToolProfile): void {
   interface MinimalToolConfig {
     annotations?: { readOnlyHint?: boolean };
+    inputSchema?: unknown;
   }
+  type MinimalToolHandler = (args: Record<string, unknown>, extra: unknown) => unknown;
   const original = server.registerTool.bind(server) as unknown as (
     name: string,
     config: MinimalToolConfig,
-    handler: (...args: never[]) => unknown,
+    handler: MinimalToolHandler,
   ) => unknown;
   server.registerTool = ((name, config, handler) => {
     const readOnly = config.annotations?.readOnlyHint === true;
     const allowed =
-      profile === "core"
-        ? readOnly || AUTH_TOOL_PATTERN.test(name) || CORE_WRITE_TOOLS.has(name)
-        : AUTH_TOOL_PATTERN.test(name) || /attachment|photo/.test(name);
+      profile === "full"
+        ? true
+        : profile === "core"
+          ? readOnly || AUTH_TOOL_PATTERN.test(name) || CORE_WRITE_TOOLS.has(name)
+          : AUTH_TOOL_PATTERN.test(name) || /attachment|photo/.test(name);
     if (!allowed) return undefined;
-    return original(name, config, handler);
+    if (!needsConfirmationSchema(name)) return original(name, config, handler as unknown as MinimalToolHandler);
+    const existingSchema =
+      config.inputSchema && typeof config.inputSchema === "object"
+        ? (config.inputSchema as Record<string, unknown>)
+        : {};
+    const guardedConfig: MinimalToolConfig = {
+      ...config,
+      inputSchema: {
+        ...existingSchema,
+        confirm: z.boolean().optional().describe("Must be true for deletes and mutating homebox_api_request calls."),
+      },
+    };
+    return original(name, guardedConfig, (args, extra) => {
+      if (requiresConfirmation(name, args) && args.confirm !== true) {
+        return { isError: true, content: [{ type: "text", text: `${name} requires confirm=true for this destructive operation.` }] };
+      }
+      const { confirm: _confirm, ...rest } = args;
+      return (handler as unknown as MinimalToolHandler)(rest, extra);
+    });
   }) as typeof server.registerTool;
 }
 
 export function registerHomeboxTools(server: McpServer, state: ToolState): void {
-  applyToolProfile(server, state.toolProfile ?? "full");
+  applyToolSurface(server, state.toolProfile ?? "full");
   server.registerTool(
     "homebox_status",
     {

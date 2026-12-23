@@ -27,7 +27,7 @@ The legacy SSE transport authenticates both the stream (`GET /mcp/sse`) and ever
 
 - `homebox_status`: `GET /api/v1/status`.
 - `homebox_list_currencies`: `GET /api/v1/currencies`.
-- `homebox_api_request`: low-level escape hatch for relative `/api/v1/...` paths with GET/POST/PUT/PATCH/DELETE. It can mutate or delete data and is advertised with `destructiveHint:true`. Prefer typed tools; caller owns payload compatibility.
+- `homebox_api_request`: low-level escape hatch for relative `/api/v1/...` paths with GET/POST/PUT/PATCH/DELETE. It can mutate or delete data and is advertised with `destructiveHint:true`; mutating methods require `confirm=true`. Prefer typed tools; caller owns payload compatibility.
 
 ## Collections / Groups (v0.27)
 
@@ -71,7 +71,7 @@ In v0.27, `PUT`/`DELETE /groups`, `DELETE /groups/members/{id}` and `POST`/`DELE
 - `homebox_action_ensure_asset_ids`: `POST /api/v1/actions/ensure-asset-ids`.
 - `homebox_action_ensure_import_refs`: `POST /api/v1/actions/ensure-import-refs`.
 - `homebox_action_set_primary_photos`: `POST /api/v1/actions/set-primary-photos`.
-- `homebox_action_wipe_inventory`: `POST /api/v1/actions/wipe-inventory` (destructive; optional body: wipeLabels, wipeLocations, wipeMaintenance).
+- `homebox_action_wipe_inventory`: `POST /api/v1/actions/wipe-inventory` (destructive; requires `confirm=true`; optional body: wipeLabels, wipeLocations, wipeMaintenance).
 - `homebox_action_zero_item_time_fields`: `POST /api/v1/actions/zero-item-time-fields`.
 
 ## Items / Entities
@@ -148,7 +148,7 @@ Purchase, serial, notes and custom-field updates require `homebox_update_item`, 
 - `homebox_create_item_full`: resolves tags/location, stores external refs as custom fields, creates entity, optionally uploads a primary photo from public URL/base64. Photo upload uses the idempotent ensure path (reuses existing attachment by title or content hash) so retries do not create duplicate photos.
 - `homebox_upload_primary_photo_from_file`: uploads a new attachment and sets it as the primary entity photo. Always adds a new attachment — does NOT replace existing primary. Accepts `imageUrl`/`photoUrl` (direct image URL), opt-in `filePath`, or `base64` with `fileName`. Use `homebox_ensure_primary_photo` for idempotent set-primary, `homebox_replace_primary_photo` to delete previous primary.
 - `homebox_replace_primary_photo`: uploads a new primary entity photo and deletes previous primary attachments by default (`deletePreviousPrimary` defaults to `true`).
-- `homebox_ensure_primary_photo`: idempotent primary photo setter. Reuses an existing photo attachment by title (fileName) or content hash and only updates its primary flag; uploads a new attachment only when no match exists. `cleanupDuplicates=true` deletes other duplicate photo attachments, so the tool is advertised with `destructiveHint:true`.
+- `homebox_ensure_primary_photo`: idempotent primary photo setter. Reuses an existing photo attachment by title (fileName) or content hash and only updates its primary flag; uploads a new attachment only when no match exists. `cleanupDuplicates=true` deletes other duplicate photo attachments, so the tool is advertised with `destructiveHint:true` and requires `confirm=true` for that option.
 - `homebox_cleanup_duplicate_photos`: removes duplicate photo attachments for an entity, grouping by title+mimeType and always keeping one per group. `keepPrimary=true` prefers the current primary as keeper; `false` only disables that preference and still keeps one.
 - `homebox_upsert_items_bulk`: creates or updates many entities; dedupe defaults to `externalAssetId`, `orderId`, then `name`. Photo uploads use the idempotent ensure path.
 - `homebox_import_items_bulk`: import-oriented alias for bulk upsert, useful for sources such as AliExpress orders.
@@ -198,7 +198,7 @@ Locations are entities queried via `/api/v1/entities?isLocation=true`.
 
 - `homebox_get_user_self`: `GET /api/v1/users/self`.
 - `homebox_update_user_self`: `PUT /api/v1/users/self`.
-- `homebox_delete_user_self`: `DELETE /api/v1/users/self` (destructive).
+- `homebox_delete_user_self`: `DELETE /api/v1/users/self` (destructive; requires `confirm=true`).
 - `homebox_get_user_settings`: `GET /api/v1/users/self/settings`.
 - `homebox_update_user_settings`: `PUT /api/v1/users/self/settings`.
 - `homebox_change_password`: `PUT /api/v1/users/self/change-password`.
