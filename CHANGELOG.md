@@ -62,6 +62,8 @@ contain breaking changes to configuration or tool contracts.
   downloads remove the temporary file.
 - Local file hashing reads at most the initial file size and fails if the file changes
   during the hash.
+- Photo `filePath` workflows use one private snapshot under `HOMEBOX_MCP_LOCAL_FILE_ROOT`
+  for MIME inspection, SHA-256 and upload, then remove it in `finally`.
 
 ## [0.3.0] - 2026-12-23
 

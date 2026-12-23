@@ -1,6 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -44,6 +45,34 @@ describe("photo workflow streaming", () => {
     const upload = mock?.requests.find((request) => request.method === "POST" && request.path === "/api/v1/entities/item-1/attachments");
     expect(upload?.bodyText).toContain('filename="photo.png"');
     expect(upload?.bodyText).toContain("PNGDATA");
+
+    await client.close();
+  });
+
+  it("uploads the snapshot even when the source file changes during the upload", async () => {
+    const sourcePath = join(localRoot, "photo.png");
+    await writeFile(sourcePath, PNG);
+    const changed = Buffer.concat([PNG.subarray(0, 8), Buffer.from("CHANGED")]);
+    const { client } = await connectClient(
+      (req, res) => {
+        if (req.method === "GET" && req.path === "/api/v1/entities/item-1") return json(res, 200, { id: "item-1", attachments: [] });
+        if (req.method === "POST" && req.path === "/api/v1/entities/item-1/attachments") {
+          return json(res, 201, { id: "att-1", title: "photo.png", type: "photo", mimeType: "image/png", primary: true });
+        }
+        json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });
+      },
+      async (req) => {
+        if (req.method === "POST" && req.url === "/api/v1/entities/item-1/attachments") await writeFile(sourcePath, changed);
+      },
+    );
+
+    const result = await client.callTool({ name: "homebox_upload_primary_photo_from_file", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png" } });
+
+    expect(result.isError).not.toBe(true);
+    const upload = mock?.requests.find((request) => request.method === "POST" && request.path === "/api/v1/entities/item-1/attachments");
+    expect(upload?.bodyText).toContain("PNGDATA");
+    expect(upload?.bodyText).not.toContain("CHANGED");
+    expect((await readdir(localRoot)).filter((name) => name.startsWith(".homebox-mcp-snapshot-"))).toEqual([]);
 
     await client.close();
   });
@@ -131,8 +160,8 @@ describe("photo workflow streaming", () => {
   });
 });
 
-async function connectClient(handler: Parameters<typeof startMockHomebox>[0]): Promise<{ client: Client }> {
-  mock = await startMockHomebox(handler);
+async function connectClient(handler: Parameters<typeof startMockHomebox>[0], beforeBody?: (req: IncomingMessage) => void | Promise<void>): Promise<{ client: Client }> {
+  mock = await startMockHomebox(handler, { beforeBody });
   started = await startServer(testConfig(mock.url, localRoot));
 
   const client = new Client({ name: "homebox-photo-stream-test", version: "0.1.0" });

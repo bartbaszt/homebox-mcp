@@ -716,6 +716,54 @@ export class HomeboxClient {
     }
   }
 
+  async createLocalFileSnapshot(filePath: string): Promise<{ filePath: string; fileName: string; contentLength: number; cleanup: () => Promise<void> }> {
+    const { resolvedPath, handle: source, size } = await this.openLocalFile(filePath);
+    const root = resolve(this.localFileRoot as string);
+    const snapshotPath = join(root, `.homebox-mcp-snapshot-${randomUUID()}`);
+    const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
+    let target: FileHandle | undefined;
+    let created = false;
+    try {
+      target = await open(snapshotPath, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
+      created = true;
+      let position = 0;
+      while (position < size) {
+        const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, size - position));
+        const { bytesRead } = await source.read(chunk, 0, chunk.byteLength, position);
+        if (bytesRead === 0) throw new HomeboxMcpError("validation", "Local file changed while it was being snapshotted");
+        let offset = 0;
+        while (offset < bytesRead) {
+          const { bytesWritten } = await target.write(chunk, offset, bytesRead - offset);
+          if (bytesWritten <= 0) throw new HomeboxMcpError("validation", "Could not write the local file snapshot");
+          offset += bytesWritten;
+        }
+        position += bytesRead;
+      }
+      const info = await source.stat();
+      if (info.size !== size) throw new HomeboxMcpError("validation", "Local file changed while it was being snapshotted");
+      await target.close();
+      target = undefined;
+
+      let cleaned = false;
+      return {
+        filePath: snapshotPath,
+        fileName: basename(resolvedPath),
+        contentLength: size,
+        cleanup: async () => {
+          if (cleaned) return;
+          cleaned = true;
+          await unlink(snapshotPath).catch(() => undefined);
+        },
+      };
+    } catch (error) {
+      await target?.close().catch(() => undefined);
+      if (created) await unlink(snapshotPath).catch(() => undefined);
+      throw error;
+    } finally {
+      await source.close().catch(() => undefined);
+    }
+  }
+
   async hashLocalFile(filePath: string): Promise<string> {
     const { handle, size } = await this.openLocalFile(filePath);
     const hash = createHash("sha256");

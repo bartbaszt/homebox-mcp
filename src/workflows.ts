@@ -126,6 +126,8 @@ interface ResolvedPhotoSource {
   contentType?: string;
   base64?: string;
   contentLength?: number;
+  hash?: string;
+  cleanup?: () => Promise<void>;
 }
 
 export interface PhotoUploadResult {
@@ -334,12 +336,20 @@ async function resolveFileSource(input: PhotoUploadInput, client: HomeboxClient)
     return { source: "url", url: file.url, fileName: file.fileName, contentType: file.contentType, base64: file.base64, contentLength: file.contentLength };
   }
   if (input.filePath) {
-    const inspected = await client.inspectLocalPhotoFile(input.filePath, input.fileName, input.contentType);
-    if (inspected.contentType === "image/heic") {
-      const file = await client.readLocalPhotoFile(input.filePath, input.fileName, input.contentType);
-      return { source: "file", fileName: file.fileName, contentType: file.contentType, base64: file.base64, contentLength: file.contentLength };
+    const snapshot = await client.createLocalFileSnapshot(input.filePath);
+    try {
+      const inspected = await client.inspectLocalPhotoFile(snapshot.filePath, input.fileName ?? snapshot.fileName, input.contentType);
+      if (inspected.contentType === "image/heic") {
+        const file = await client.readLocalPhotoFile(snapshot.filePath, input.fileName ?? snapshot.fileName, input.contentType);
+        await snapshot.cleanup();
+        return { source: "file", fileName: file.fileName, contentType: file.contentType, base64: file.base64, contentLength: file.contentLength };
+      }
+      const hash = await client.hashLocalFile(snapshot.filePath);
+      return { source: "file", filePath: snapshot.filePath, ...inspected, hash, cleanup: snapshot.cleanup };
+    } catch (error) {
+      await snapshot.cleanup();
+      throw error;
     }
-    return { source: "file", filePath: input.filePath, ...inspected };
   }
   if (input.base64 && input.fileName) {
     return { source: "base64", ...(await client.validateBase64Photo(input.base64, input.fileName, input.contentType)) };
@@ -354,12 +364,16 @@ export async function uploadPrimaryPhoto(client: HomeboxClient, token: string, i
   if (photoCount >= 3) warnings.push(`item already has ${photoCount} photo attachments; consider homebox_cleanup_duplicate_photos or homebox_ensure_primary_photo to avoid duplicates`);
 
   const resolved = await resolveFileSource(input, client);
-  assertImage(resolved);
-  const uploadResponse = resolved.filePath
-    ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolved.fileName, contentType: resolved.contentType, primary: true })
-    : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolved.fileName, base64: resolved.base64 as string, contentType: resolved.contentType, primary: true });
-  const attachment = await resolveUploadedAttachment(client, token, input.itemId, attachments, uploadResponse, resolved.fileName);
-  return { itemId: input.itemId, primary: true, source: resolved.source, url: resolved.url, fileName: resolved.fileName, contentType: resolved.contentType, contentLength: resolved.contentLength, attachment, warnings };
+  try {
+    assertImage(resolved);
+    const uploadResponse = resolved.filePath
+      ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolved.fileName, contentType: resolved.contentType, primary: true })
+      : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolved.fileName, base64: resolved.base64 as string, contentType: resolved.contentType, primary: true });
+    const attachment = await resolveUploadedAttachment(client, token, input.itemId, attachments, uploadResponse, resolved.fileName);
+    return { itemId: input.itemId, primary: true, source: resolved.source, url: resolved.url, fileName: resolved.fileName, contentType: resolved.contentType, contentLength: resolved.contentLength, attachment, warnings };
+  } finally {
+    await resolved.cleanup?.();
+  }
 }
 
 async function resolveUploadedAttachment(client: HomeboxClient, token: string, itemId: string, before: JsonObject[], uploadResponse: unknown, fileName: string): Promise<unknown> {
@@ -407,65 +421,69 @@ export async function ensurePrimaryPhoto(client: HomeboxClient, token: string, i
   const warnings: string[] = [];
 
   const resolved = await resolveFileSource(input, client);
-  assertImage({ contentType: resolved.contentType, fileName: resolved.fileName });
-  const resolvedFile = { fileName: resolved.fileName, contentType: resolved.contentType, contentLength: resolved.contentLength, url: resolved.url };
+  try {
+    assertImage({ contentType: resolved.contentType, fileName: resolved.fileName });
+    const resolvedFile = { fileName: resolved.fileName, contentType: resolved.contentType, contentLength: resolved.contentLength, url: resolved.url };
 
-  const incomingHash = resolved.filePath ? await client.hashLocalFile(resolved.filePath) : sha256Hex(resolved.base64 ?? "");
-  let existingId: string | undefined;
-  if (dedupeMode !== "none") {
-    const photos = attachments.filter(isPhotoAttachment);
-    if (dedupeMode === "name" || dedupeMode === "name-and-hash") {
-      const named = photos.filter((att) => readString(att.title) === resolvedFile.fileName);
-      for (const att of named) {
-        const attId = readId(att);
-        if (!attId) continue;
-        if (dedupeMode === "name") {
-          existingId = attId;
-          warnings.push(`reused existing attachment by title: ${resolvedFile.fileName}`);
-          break;
-        }
-        const downloadedHash = await client.hashEntityAttachment(token, input.itemId, attId).catch(() => undefined);
-        if (downloadedHash === incomingHash) {
-          existingId = attId;
-          warnings.push(`reused existing attachment by title and content hash: ${resolvedFile.fileName}`);
-          break;
-        }
-        if (downloadedHash) warnings.push(`title matched but content differs: ${resolvedFile.fileName}`);
-      }
-    }
-    if (!existingId && dedupeMode === "hash") {
-      for (const att of photos) {
-        const attId = readId(att);
-        if (!attId) continue;
-        const downloadedHash = await client.hashEntityAttachment(token, input.itemId, attId).catch(() => undefined);
-        if (!downloadedHash) continue;
-        if (downloadedHash === incomingHash) {
-          existingId = attId;
-          warnings.push(`reused existing attachment by content hash: ${att.title ?? attId}`);
-          break;
+    const incomingHash = resolved.hash ?? (resolved.filePath ? await client.hashLocalFile(resolved.filePath) : sha256Hex(resolved.base64 ?? ""));
+    let existingId: string | undefined;
+    if (dedupeMode !== "none") {
+      const photos = attachments.filter(isPhotoAttachment);
+      if (dedupeMode === "name" || dedupeMode === "name-and-hash") {
+        const named = photos.filter((att) => readString(att.title) === resolvedFile.fileName);
+        for (const att of named) {
+          const attId = readId(att);
+          if (!attId) continue;
+          if (dedupeMode === "name") {
+            existingId = attId;
+            warnings.push(`reused existing attachment by title: ${resolvedFile.fileName}`);
+            break;
+          }
+          const downloadedHash = await client.hashEntityAttachment(token, input.itemId, attId).catch(() => undefined);
+          if (downloadedHash === incomingHash) {
+            existingId = attId;
+            warnings.push(`reused existing attachment by title and content hash: ${resolvedFile.fileName}`);
+            break;
+          }
+          if (downloadedHash) warnings.push(`title matched but content differs: ${resolvedFile.fileName}`);
         }
       }
+      if (!existingId && dedupeMode === "hash") {
+        for (const att of photos) {
+          const attId = readId(att);
+          if (!attId) continue;
+          const downloadedHash = await client.hashEntityAttachment(token, input.itemId, attId).catch(() => undefined);
+          if (!downloadedHash) continue;
+          if (downloadedHash === incomingHash) {
+            existingId = attId;
+            warnings.push(`reused existing attachment by content hash: ${att.title ?? attId}`);
+            break;
+          }
+        }
+      }
     }
-  }
 
-  let resultAttachment: unknown;
-  let primaryAttachmentId: string | undefined;
-  if (existingId) {
-    await client.updateEntityAttachment(token, input.itemId, existingId, { primary: true, type: "photo" });
-    resultAttachment = attachments.find((a) => readId(a) === existingId);
-    primaryAttachmentId = existingId;
+    let resultAttachment: unknown;
+    let primaryAttachmentId: string | undefined;
+    if (existingId) {
+      await client.updateEntityAttachment(token, input.itemId, existingId, { primary: true, type: "photo" });
+      resultAttachment = attachments.find((a) => readId(a) === existingId);
+      primaryAttachmentId = existingId;
+      if (input.cleanupDuplicates) await cleanupDuplicatePhotos(client, token, { itemId: input.itemId });
+      return { itemId: input.itemId, primary: true, source: "existing", url: resolvedFile.url, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, contentLength: resolvedFile.contentLength, attachment: resultAttachment, warnings, reused: true, primaryAttachmentId };
+    }
+
+    const uploadResponse = resolved.filePath
+      ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, primary: true })
+      : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolvedFile.fileName, base64: resolved.base64 as string, contentType: resolvedFile.contentType, primary: true });
+    const attachment = await resolveUploadedAttachment(client, token, input.itemId, attachments, uploadResponse, resolvedFile.fileName);
+    resultAttachment = attachment;
+    primaryAttachmentId = readId(toRecord(attachment));
     if (input.cleanupDuplicates) await cleanupDuplicatePhotos(client, token, { itemId: input.itemId });
-    return { itemId: input.itemId, primary: true, source: "existing", url: resolvedFile.url, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, contentLength: resolvedFile.contentLength, attachment: resultAttachment, warnings, reused: true, primaryAttachmentId };
+    return { itemId: input.itemId, primary: true, source: resolved.source, url: resolvedFile.url, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, contentLength: resolvedFile.contentLength, attachment: resultAttachment, warnings, reused: false, primaryAttachmentId };
+  } finally {
+    await resolved.cleanup?.();
   }
-
-  const uploadResponse = resolved.filePath
-    ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, primary: true })
-    : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolvedFile.fileName, base64: resolved.base64 as string, contentType: resolvedFile.contentType, primary: true });
-  const attachment = await resolveUploadedAttachment(client, token, input.itemId, attachments, uploadResponse, resolvedFile.fileName);
-  resultAttachment = attachment;
-  primaryAttachmentId = readId(toRecord(attachment));
-  if (input.cleanupDuplicates) await cleanupDuplicatePhotos(client, token, { itemId: input.itemId });
-  return { itemId: input.itemId, primary: true, source: resolved.source, url: resolvedFile.url, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, contentLength: resolvedFile.contentLength, attachment: resultAttachment, warnings, reused: false, primaryAttachmentId };
 }
 
 export async function cleanupDuplicatePhotos(client: HomeboxClient, token: string, input: { itemId: string; keepPrimary?: boolean }): Promise<CleanupDuplicatePhotosResult> {
