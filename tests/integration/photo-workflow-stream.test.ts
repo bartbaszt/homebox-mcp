@@ -49,6 +49,27 @@ describe("photo workflow streaming", () => {
     await client.close();
   });
 
+  it("uploads a filePath photo when the server cannot write to the local file root", async () => {
+    await writeFile(join(localRoot, "photo.png"), PNG);
+    await writeFile(join(localRoot, ".homebox-mcp-tmp"), "");
+    const { client } = await connectClient((req, res) => {
+      if (req.method === "GET" && req.path === "/api/v1/entities/item-1") return json(res, 200, { id: "item-1", attachments: [] });
+      if (req.method === "POST" && req.path === "/api/v1/entities/item-1/attachments") {
+        return json(res, 201, { id: "att-1", title: "photo.png", type: "photo", mimeType: "image/png", primary: true });
+      }
+      json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });
+    });
+
+    const result = await client.callTool({ name: "homebox_ensure_primary_photo", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png" } });
+
+    expect(result.isError).not.toBe(true);
+    const upload = mock?.requests.find((request) => request.method === "POST" && request.path === "/api/v1/entities/item-1/attachments");
+    expect(upload?.bodyText).toContain('filename="photo.png"');
+    expect(upload?.bodyText).toContain("PNGDATA");
+
+    await client.close();
+  });
+
   it("removes stale instance directories at startup and keeps fresh ones", async () => {
     const base = join(localRoot, ".homebox-mcp-tmp");
     const staleDir = join(base, "instance-stale");
@@ -95,7 +116,7 @@ describe("photo workflow streaming", () => {
     const upload = mock?.requests.find((request) => request.method === "POST" && request.path === "/api/v1/entities/item-1/attachments");
     expect(upload?.bodyText).toContain("PNGDATA");
     expect(upload?.bodyText).not.toContain("CHANGED");
-    expect((await readdir(localRoot)).filter((name) => name.startsWith(".homebox-mcp-snapshot-"))).toEqual([]);
+    expect(await readdir(localRoot)).toEqual(["photo.png"]);
 
     await client.close();
   });
@@ -142,6 +163,7 @@ describe("photo workflow streaming", () => {
 
     expect(result.isError).not.toBe(true);
     expect(JSON.stringify(result.structuredContent)).toContain("att-old");
+    expect(mock?.requests.find((request) => request.method === "PUT")?.body).toEqual({ title: "old.png", type: "photo", primary: true });
     expect(mock?.requests.some((request) => request.method === "POST" && request.path === "/api/v1/entities/item-1/attachments")).toBe(false);
 
     await client.close();
@@ -175,11 +197,14 @@ describe("photo workflow streaming", () => {
     await client.close();
   });
 
-  it("reuses a same-named photo when the content hash matches", async () => {
+  it.each([
+    { photo: "a same-named photo", title: "photo.png" },
+    { photo: "a photo without a title", title: "" },
+  ])("reuses $photo when the content hash matches and keeps it titled", async ({ title }) => {
     await writeFile(join(localRoot, "photo.png"), PNG);
     const { client } = await connectClient((req, res) => {
       if (req.method === "GET" && req.path === "/api/v1/entities/item-1") {
-        return json(res, 200, { id: "item-1", attachments: [{ id: "att-old", title: "photo.png", type: "photo", mimeType: "image/png" }] });
+        return json(res, 200, { id: "item-1", attachments: [{ id: "att-old", title, type: "photo", mimeType: "image/png" }] });
       }
       if (req.method === "GET" && req.path === "/api/v1/entities/item-1/attachments/att-old") {
         res.statusCode = 200;
@@ -197,6 +222,7 @@ describe("photo workflow streaming", () => {
 
     expect(result.isError).not.toBe(true);
     expect(JSON.stringify(result.structuredContent)).toContain("att-old");
+    expect(mock?.requests.find((request) => request.method === "PUT")?.body).toEqual({ title: "photo.png", type: "photo", primary: true });
     expect(mock?.requests.some((request) => request.method === "POST" && request.path === "/api/v1/entities/item-1/attachments")).toBe(false);
 
     await client.close();

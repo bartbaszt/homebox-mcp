@@ -396,9 +396,10 @@ export async function uploadPrimaryPhoto(client: HomeboxClient, token: string, i
   try {
     assertImage(resolved);
     throwIfAborted();
+    const knownAttachmentIds = attachmentIds(attachments);
     const uploadResponse = resolved.filePath
-      ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolved.fileName, contentType: resolved.contentType, primary: true })
-      : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolved.fileName, base64: resolved.base64 as string, contentType: resolved.contentType, primary: true });
+      ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolved.fileName, contentType: resolved.contentType, primary: true, knownAttachmentIds })
+      : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolved.fileName, base64: resolved.base64 as string, contentType: resolved.contentType, primary: true, knownAttachmentIds });
     const attachment = await resolveUploadedAttachment(client, token, input.itemId, attachments, uploadResponse, resolved.fileName);
     return { itemId: input.itemId, primary: true, source: resolved.source, url: resolved.url, fileName: resolved.fileName, contentType: resolved.contentType, contentLength: resolved.contentLength, attachment, warnings };
   } finally {
@@ -406,8 +407,12 @@ export async function uploadPrimaryPhoto(client: HomeboxClient, token: string, i
   }
 }
 
+function attachmentIds(attachments: JsonObject[]): string[] {
+  return attachments.map(readId).filter((id): id is string => Boolean(id));
+}
+
 async function resolveUploadedAttachment(client: HomeboxClient, token: string, itemId: string, before: JsonObject[], uploadResponse: unknown, fileName: string): Promise<unknown> {
-  const beforeIds = new Set(before.map(readId).filter((id): id is string => Boolean(id)));
+  const beforeIds = new Set(attachmentIds(before));
   const responseRecord = toRecord(uploadResponse);
   const responseAttachments = asRecords(responseRecord);
   const fromResponse = responseAttachments.find((attachment) => !beforeIds.has(readId(attachment) ?? "") && readString(attachment.title) === fileName)
@@ -465,8 +470,10 @@ export async function ensurePrimaryPhoto(client: HomeboxClient, token: string, i
     if (dedupeMode !== "none") {
       const photos = attachments.filter(isPhotoAttachment);
       if (dedupeMode === "name" || dedupeMode === "name-and-hash") {
-        const named = photos.filter((att) => readString(att.title) === resolvedFile.fileName);
-        for (const att of named) {
+        const candidates = photos.filter((att) => readString(att.title) === resolvedFile.fileName);
+        // Versions up to 0.4.0 cleared the title of a reused photo, so untitled photos are compared by content.
+        if (dedupeMode === "name-and-hash") candidates.push(...photos.filter((att) => !readString(att.title)));
+        for (const att of candidates) {
           throwIfAborted();
           const attId = readId(att);
           if (!attId) continue;
@@ -478,10 +485,10 @@ export async function ensurePrimaryPhoto(client: HomeboxClient, token: string, i
           const downloadedHash = await client.hashEntityAttachment(token, input.itemId, attId).catch(() => undefined);
           if (downloadedHash === await ensureIncomingHash()) {
             existingId = attId;
-            warnings.push(`reused existing attachment by title and content hash: ${resolvedFile.fileName}`);
+            warnings.push(`reused existing attachment by ${readString(att.title) ? "title and content hash" : "content hash"}: ${resolvedFile.fileName}`);
             break;
           }
-          if (downloadedHash) warnings.push(`title matched but content differs: ${resolvedFile.fileName}`);
+          if (downloadedHash && readString(att.title)) warnings.push(`title matched but content differs: ${resolvedFile.fileName}`);
         }
       }
       if (!existingId && dedupeMode === "hash") {
@@ -505,17 +512,20 @@ export async function ensurePrimaryPhoto(client: HomeboxClient, token: string, i
     let primaryAttachmentId: string | undefined;
     if (existingId) {
       throwIfAborted();
-      await client.updateEntityAttachment(token, input.itemId, existingId, { primary: true, type: "photo" });
-      resultAttachment = attachments.find((a) => readId(a) === existingId);
+      const existing = attachments.find((a) => readId(a) === existingId);
+      const update = { title: readString(existing?.title) || resolvedFile.fileName, type: "photo", primary: true };
+      await client.updateEntityAttachment(token, input.itemId, existingId, update);
+      resultAttachment = { ...existing, ...update };
       primaryAttachmentId = existingId;
       if (input.cleanupDuplicates) await cleanupDuplicatePhotos(client, token, { itemId: input.itemId });
       return { itemId: input.itemId, primary: true, source: "existing", url: resolvedFile.url, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, contentLength: resolvedFile.contentLength, attachment: resultAttachment, warnings, reused: true, primaryAttachmentId };
     }
 
     throwIfAborted();
+    const knownAttachmentIds = attachmentIds(attachments);
     const uploadResponse = resolved.filePath
-      ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, primary: true })
-      : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolvedFile.fileName, base64: resolved.base64 as string, contentType: resolvedFile.contentType, primary: true });
+      ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, primary: true, knownAttachmentIds })
+      : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolvedFile.fileName, base64: resolved.base64 as string, contentType: resolvedFile.contentType, primary: true, knownAttachmentIds });
     const attachment = await resolveUploadedAttachment(client, token, input.itemId, attachments, uploadResponse, resolvedFile.fileName);
     resultAttachment = attachment;
     primaryAttachmentId = readId(toRecord(attachment));

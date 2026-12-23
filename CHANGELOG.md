@@ -24,6 +24,20 @@ contain breaking changes to configuration or tool contracts.
   created, instead of an error that led to duplicates on retry. Bulk tools report the same way.
 - Item workflows save `insured`, `archived`, `assetId` and `syncChildEntityLocations` on new items.
   Homebox drops these keys on create, so they are now sent with the follow-up update.
+- The server no longer starts when a boolean setting such as `HOMEBOX_MCP_READ_ONLY` has an unknown
+  value. Before, `enabled` or a typo silently meant `false`, so read-only mode stayed off.
+- Photo uploads from `filePath` work when `HOMEBOX_MCP_LOCAL_FILE_ROOT` is mounted read-only, as the
+  docs recommend. The private copy is now created in the system temporary directory, and the source
+  file is always closed when an upload fails.
+- Servers that share one `HOMEBOX_MCP_LOCAL_FILE_ROOT` no longer break each other's downloads and photo
+  uploads when one of them removes temporary directories older than 24 hours.
+- Attachment and photo tools return an error when Homebox reports success but does not store the file.
+  Homebox v0.27.1 does this when several writes run at the same time. `homebox_replace_primary_photo`
+  then keeps the previous photo, even if another file was added to the item in the meantime.
+- Setting the primary photo or updating an attachment no longer clears its title. The lost title also
+  made `homebox_ensure_primary_photo` and repeated imports with a photo upload a duplicate. A photo that
+  lost its title is now recognized by its content and gets the title back; duplicates that already
+  exist have to be deleted with `homebox_delete_attachment`.
 
 ### Added
 

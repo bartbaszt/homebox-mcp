@@ -111,6 +111,16 @@ describe.skipIf(!e2eDisposableEnabled)("item workflows on a disposable Homebox",
     expect((await callRaw("homebox_get_item", { itemId: created.itemId })).isError).toBe(true);
   });
 
+  it("keeps one titled photo when the same primary photo is set repeatedly", async () => {
+    const { itemId } = await call("homebox_create_item_full", { name: "Camera" });
+    for (let round = 0; round < 3; round += 1) {
+      await call("homebox_ensure_primary_photo", { itemId, base64: PIXEL_PNG, fileName: "camera.png", contentType: "image/png" });
+    }
+
+    const item = await call("homebox_get_item", { itemId });
+    expect(item.attachments).toMatchObject([{ title: "camera.png", type: "photo", primary: true }]);
+  });
+
   it("imports several products of one order without overwriting any of them", async () => {
     const collectionId = (await call("homebox_create_group", { body: { name: "Import" } })).id;
     const items = [

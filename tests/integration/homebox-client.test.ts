@@ -439,20 +439,35 @@ describe("Homebox client", () => {
     });
   });
 
-  it("setPrimaryAttachment routes to PUT /entities/{id}/attachments/{att} with {primary:true}", async () => {
+  it("keeps the current values of attachment fields that an update omits", async () => {
     mock = await startMockHomebox((req, res) => {
       if (req.method === "GET" && req.path === "/api/v1/entities/entity-1") {
-        return json(res, 200, { id: "entity-1", attachments: [{ id: "att-1" }] });
+        return json(res, 200, {
+          id: "entity-1",
+          attachments: [
+            { id: "att-0", title: "other.png", type: "photo", primary: false },
+            { id: "att-1", title: "photo.png", type: "photo", primary: false },
+            { id: "att-2", title: "manual.pdf", type: "manual", primary: false },
+          ],
+        });
       }
-      if (req.method === "PUT" && req.path === "/api/v1/entities/entity-1/attachments/att-1") {
-        expect(req.body).toMatchObject({ primary: true, type: "photo" });
-        return json(res, 200, req.body);
-      }
+      if (req.method === "PUT") return json(res, 200, req.body);
       json(res, 404, { error: `${req.method} ${req.path}` });
     });
 
     const client = new HomeboxClient(mock.url, 5_000, 1024, 1024);
-    await expect(client.setPrimaryAttachment("token", "entity-1", "att-1")).resolves.toMatchObject({ primary: true });
+    await expect(client.setPrimaryAttachment("token", "entity-1", "att-1")).resolves.toEqual({ title: "photo.png", type: "photo", primary: true });
+    await expect(client.updateEntityAttachment("token", "entity-1", "att-2", { type: "receipt" })).resolves.toEqual({ title: "manual.pdf", type: "receipt", primary: false });
+    await expect(client.updateEntityAttachment("token", "entity-1", "unknown", { type: "receipt" })).resolves.toEqual({ type: "receipt" });
+    expect(mock.requests.filter((request) => request.method === "PUT").map((request) => request.path)).toEqual([
+      "/api/v1/entities/entity-1/attachments/att-1",
+      "/api/v1/entities/entity-1/attachments/att-2",
+      "/api/v1/entities/entity-1/attachments/unknown",
+    ]);
+
+    const before = mock.requests.length;
+    await client.updateEntityAttachment("token", "entity-1", "att-2", { title: "guide.pdf", type: "manual", primary: false });
+    expect(mock.requests).toHaveLength(before + 1);
   });
 
   it("rejects generic requests outside /api/v1", async () => {

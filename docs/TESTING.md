@@ -51,14 +51,16 @@ Coverage:
 - Location listing via `/entities?isLocation=true` and `createLocation` sending the location `entityTypeId`.
 - Tag CRUD (`/tags/{id}`).
 - Full entity update via GET-merge-PUT preserving custom fields and tags, converting `parent` to `parentId`.
-- `setPrimaryAttachment` routes to `PUT /entities/{id}/attachments/{att}` with `{primary:true}`.
+- `setPrimaryAttachment` and attachment updates send title, type and primary together, because Homebox clears omitted fields.
 - Workflow helpers for tag resolution, location creation, full entity creation, bulk upsert, primary photo replacement and public URL validation.
 - Workflow data-loss regressions against a stateful fake Homebox (`tests/support/fake-homebox.ts`): item matching, half-failed creation and location creation. The fake rejects request keys and query parameters that Homebox v0.27.1 would silently drop.
+- Lost uploads: an upload that Homebox confirms but does not store is reported as an error, also next to parallel uploads and for file names that Homebox changes.
 - Collection scope: `collectionId` is sent as `X-Tenant` on every Homebox request of a call, collections stay isolated for reads, workflows, uploads and parallel calls, invalid IDs fail before any request, and account tools do not accept it.
 - Workflow payload mapping accepts `purchaseTime` as an alias and emits Homebox `purchaseDate`; direct `purchaseDate` is also accepted.
 - MCP endpoint API-token enforcement.
 - Browser CORS allowlist: preflight answered before authentication for listed origins, no headers for other origins or when unset, and rejection of `*`, non-origin entries and allowlists without MCP auth.
 - Fail-closed startup for non-local listeners without MCP auth and rejection of placeholder API tokens.
+- Strict boolean settings: accepted spellings, defaults for blank values, and startup failure for anything else.
 - Mandatory stable OAuth resource identifier: `HOMEBOX_MCP_PUBLIC_URL` enforced for non-loopback, proxied and direct-HTTPS setups, and its path checked against `HOMEBOX_MCP_PATH`.
 - ChatGPT-style OAuth DCR + PKCE connection flow.
 - OAuth-authenticated tool calls without `homebox_login` or `sessionKey`.
@@ -70,7 +72,7 @@ Coverage:
 - Tool-contract discovery checks for strict v0.27 create/patch schemas and destructive annotations.
 - Confirmation gate: destructive tools reject calls without `confirm=true` before any Homebox request, and `homebox_api_request` gates only mutating methods.
 - Tool surface: every registered tool is listed once with a description, object input schema and annotations; `core`/`attachments` stay subsets of `full`; streamed attachment uploads are tested across multiple chunks, and a mid-stream file shrink fails cleanly.
-- Temporary files: cleanup only touches stale per-instance directories, user files survive with local writes disabled, concurrent instances stay isolated, and a same-size source modification fails the snapshot.
+- Temporary files: cleanup only touches stale per-instance directories, user files survive with local writes disabled, concurrent instances stay isolated, photo uploads work when the local file root is not writable, source files are always closed, and a same-size source modification fails the snapshot.
 - Concurrency and publication: the HEIC limiter never exceeds its limit, and a download cancelled just before publication leaves no target file.
 - Result modes: `compatible` duplicates structured data as text but omits binary `base64`/`text` payloads.
 - Runtime rejection of unsupported create fields, unsupported PATCH fields and empty PATCH mutations before any Homebox request.

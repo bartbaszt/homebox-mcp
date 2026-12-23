@@ -60,6 +60,7 @@ HTTP is the default transport. `--stdio` or `HOMEBOX_MCP_TRANSPORT=stdio` select
 `HOMEBOX_MCP_LOCAL_FILE_ROOT` enables server-local file access. Without it, `filePath`, `saveTo` and `saveDirectory` are disabled.
 
 - Photo and attachment uploads accept a public `imageUrl`/`photoUrl`, `base64` plus `fileName`, or `filePath` when the root is configured.
+- Upload files one at a time. If a tool reports that Homebox did not store the file, repeat that upload.
 - Attachment downloads accept `saveTo`/`saveDirectory` plus `fileName` when the root is configured. Saved files are created exclusively and never overwritten.
 - Resolved paths stay beneath the root. Symlinks cannot expose OAuth data or TLS files, and sizes are bounded.
 - Never point `HOMEBOX_MCP_LOCAL_FILE_ROOT` at `HOMEBOX_MCP_DATA_DIR` or another directory containing secrets.

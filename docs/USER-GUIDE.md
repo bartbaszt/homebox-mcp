@@ -216,13 +216,13 @@ Use `homebox_resolve_tags` with `labels` or `names`. It dedupes names, prefers e
 
 ## Photos And Attachments
 
-Workflow photo tools prefer public `imageUrl` or `photoUrl` values. Server-local `filePath` is disabled unless the operator explicitly configures `HOMEBOX_MCP_LOCAL_FILE_ROOT`. The server confines resolved paths beneath that root. Photo and attachment uploads stream from disk in bounded chunks; HEIC/HEIF photos are fully decoded and converted to JPEG in an isolated worker, with a decoded-pixel limit, concurrency limit and timeout. The same root lets attachment download tools stream saves with `saveTo` or `saveDirectory` to disk, so large files stay out of the model context. Never set this root to `HOMEBOX_MCP_DATA_DIR` or another directory containing OAuth data or secrets. Direct `base64` with `fileName` is the fallback. Temporary files stay in `.homebox-mcp-tmp/<instance>/` under this root, and saved files must be on the same filesystem because publication uses hard links.
+Workflow photo tools prefer public `imageUrl` or `photoUrl` values. Server-local `filePath` is disabled unless the operator explicitly configures `HOMEBOX_MCP_LOCAL_FILE_ROOT`. The server confines resolved paths beneath that root. Photo and attachment uploads stream from disk in bounded chunks; HEIC/HEIF photos are fully decoded and converted to JPEG in an isolated worker, with a decoded-pixel limit, concurrency limit and timeout. The same root lets attachment download tools stream saves with `saveTo` or `saveDirectory` to disk, so large files stay out of the model context. Never set this root to `HOMEBOX_MCP_DATA_DIR` or another directory containing OAuth data or secrets. Direct `base64` with `fileName` is the fallback. Photo uploads read from a private copy in the system temporary directory, so the root can be read-only. Downloads need a writable root: partial files stay in `.homebox-mcp-tmp/<instance>/` under it, and saved files must be on the same filesystem because publication uses hard links.
 
 Use full-size product images for primary photos. Do not upload externally generated thumbnails as primary photos unless the user explicitly wants the small image.
 
 ## Read-Only Mode
 
-Operators can set `HOMEBOX_MCP_READ_ONLY=true` to reject every Homebox write at the client layer. This includes create, update and delete tools, destructive actions, and `homebox_api_request`. Reads, tool discovery, login and logout still work. Check `GET /health` for the `readOnly` flag. This is defense in depth for demos and audits; it does not replace Homebox user permissions.
+Operators can set `HOMEBOX_MCP_READ_ONLY=true` to reject every Homebox write at the client layer. This includes create, update and delete tools, destructive actions, and `homebox_api_request`. Reads, tool discovery, login and logout still work. Boolean settings accept `true`/`false`, `1`/`0`, `yes`/`no` and `on`/`off`; the server does not start with any other value, so a typo cannot leave read-only mode off. Check `GET /health` for the `readOnly` flag. This is defense in depth for demos and audits; it does not replace Homebox user permissions.
 
 Local file saves are separate. `HOMEBOX_MCP_ALLOW_LOCAL_WRITES` controls `saveTo`/`saveDirectory` downloads beneath `HOMEBOX_MCP_LOCAL_FILE_ROOT`. When unset it defaults to the opposite of read-only: read-only mode blocks local saves, and normal mode allows them. Set it to `true` to save files while Homebox stays read-only, or `false` to block saves in normal mode. `GET /health` reports `allowLocalWrites`.
 
@@ -237,6 +237,8 @@ Destructive tools require `confirm=true` in the tool call. This covers explicit 
 `HOMEBOX_MCP_RESULT_MODE=compatible` also renders structured tool data as JSON text. Use it only for clients that ignore `structuredContent`; the default `structured` mode avoids duplicating large payloads in the model context.
 
 `homebox_upload_attachment` uploads base64 or streams a confined `filePath` as regular item attachments. If `primary=true` and `contentType` is `image/jpeg` or `image/png`, Homebox sets it as the primary item photo and may generate its own thumbnail.
+
+Upload files one at a time. Homebox v0.27.1 can report success for parallel uploads although it did not store every file. The attachment and photo tools detect this and return an error that names the file; that file is not saved, so repeat the upload.
 
 Photo tools:
 
