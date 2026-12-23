@@ -22,10 +22,21 @@ export interface FakeEntity extends JsonObject {
   fields: JsonObject[];
 }
 
-export interface FakeHomebox extends MockHomeboxServer {
+interface Collection {
+  id: string;
+  name: string;
+  entities: Map<string, FakeEntity>;
+  tags: Array<{ id: string; name: string }>;
   entityTypes: EntityType[];
-  items: () => FakeEntity[];
-  locations: () => FakeEntity[];
+}
+
+export interface FakeHomebox extends MockHomeboxServer {
+  /** Entity types of the default collection. */
+  entityTypes: EntityType[];
+  defaultCollectionId: string;
+  addCollection: (name: string) => string;
+  items: (collectionId?: string) => FakeEntity[];
+  locations: (collectionId?: string) => FakeEntity[];
   /** Fails the next request that matches, before it changes any data. */
   failNext: (method: string, path: RegExp, status?: number) => void;
 }
@@ -58,18 +69,33 @@ const UPDATE_DEFAULTS: JsonObject = {
 };
 const UPDATE_KEYS = new Set([...Object.keys(UPDATE_DEFAULTS), "id", "name", "parentId", "locationId", "entityTypeId", "tagIds", "fields", "syncChildEntityLocations"]);
 const LIST_QUERY_KEYS = new Set(["q", "page", "pageSize", "tags", "negateTags", "matchAllTags", "parentIds", "filterChildren", "entityTypeIds", "isLocation", "includeArchived", "orderBy", "orderDirection", "fields", "tenant"]);
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-/** Stateful in-memory Homebox with the entity semantics of v0.27.1: POST keeps core fields only, PUT replaces the whole entity. */
+/**
+ * Stateful in-memory Homebox with the semantics of v0.27.1: POST keeps core fields only, PUT replaces the whole entity,
+ * and the X-Tenant header selects the collection (the default collection of the user without it).
+ */
 export async function startFakeHomebox(): Promise<FakeHomebox> {
-  const entities = new Map<string, FakeEntity>();
-  const tags: Array<{ id: string; name: string }> = [];
   const failures: Array<{ method: string; path: RegExp; status: number }> = [];
-  const entityTypes: EntityType[] = [
-    { id: "type-item", name: "Item", isLocation: false, createdAt: "2026-01-01T00:00:00Z" },
-    { id: "type-location", name: "Location", isLocation: true, createdAt: "2026-01-01T00:00:01Z" },
-  ];
+  const collections = new Map<string, Collection>();
+  const addCollection = (name: string): Collection => {
+    const id = randomUUID();
+    const collection: Collection = {
+      id,
+      name,
+      entities: new Map(),
+      tags: [],
+      entityTypes: [
+        { id: `item-type-of-${id}`, name: "Item", isLocation: false, createdAt: "2026-01-01T00:00:00Z" },
+        { id: `location-type-of-${id}`, name: "Location", isLocation: true, createdAt: "2026-01-01T00:00:01Z" },
+      ],
+    };
+    collections.set(id, collection);
+    return collection;
+  };
+  const defaultCollection = addCollection("Default");
 
-  const relations = (body: JsonObject): Pick<FakeEntity, "parent" | "tags"> => {
+  const relations = ({ entities, tags }: Collection, body: JsonObject): Pick<FakeEntity, "parent" | "tags"> => {
     const parent = typeof body.parentId === "string" ? entities.get(body.parentId) : undefined;
     const tagIds = Array.isArray(body.tagIds) ? body.tagIds : [];
     return {
@@ -78,7 +104,8 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     };
   };
 
-  const create = (body: JsonObject, res: ServerResponse): void => {
+  const create = (collection: Collection, body: JsonObject, res: ServerResponse): void => {
+    const { entities, entityTypes } = collection;
     const unknown = Object.keys(body).filter((name) => !CREATE_KEYS.has(name));
     if (unknown.length > 0) return json(res, 400, { error: `POST /entities would drop: ${unknown.join(", ")}` });
     if (typeof body.name !== "string" || !body.name) return json(res, 422, { error: "name is required" });
@@ -90,7 +117,7 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
       quantity: body.quantity ?? 0,
       manufacturer: body.manufacturer ?? "",
       modelNumber: body.modelNumber ?? "",
-      ...relations(body),
+      ...relations(collection, body),
       id: randomUUID(),
       name: body.name,
       archived: false,
@@ -103,7 +130,8 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     return json(res, 201, entity);
   };
 
-  const replace = (current: FakeEntity, body: JsonObject, res: ServerResponse): void => {
+  const replace = (collection: Collection, current: FakeEntity, body: JsonObject, res: ServerResponse): void => {
+    const { entities, entityTypes } = collection;
     const unknown = Object.keys(body).filter((name) => !UPDATE_KEYS.has(name) && !(name in current));
     if (unknown.length > 0) return json(res, 400, { error: `PUT /entities would drop: ${unknown.join(", ")}` });
     if (typeof body.name !== "string" || !body.name) return json(res, 422, { error: "name is required" });
@@ -112,7 +140,7 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     const scalars = Object.fromEntries(Object.entries(UPDATE_DEFAULTS).map(([name, fallback]) => [name, body[name] ?? fallback]));
     const updated: FakeEntity = {
       ...scalars,
-      ...relations(body),
+      ...relations(collection, body),
       id: current.id,
       name: body.name,
       archived: body.archived === true,
@@ -124,7 +152,7 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     return json(res, 200, updated);
   };
 
-  const list = (query: URLSearchParams, res: ServerResponse): void => {
+  const list = ({ entities }: Collection, query: URLSearchParams, res: ServerResponse): void => {
     const unknown = [...query.keys()].filter((name) => !LIST_QUERY_KEYS.has(name));
     if (unknown.length > 0) return json(res, 400, { error: `GET /entities ignores: ${unknown.join(", ")}` });
     const q = query.get("q")?.toLowerCase();
@@ -149,8 +177,20 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     const failure = failures.findIndex((candidate) => candidate.method === req.method && candidate.path.test(req.path));
     if (failure >= 0) return json(res, failures.splice(failure, 1)[0]?.status ?? 500, { error: "Injected failure" });
 
+    const tenant = req.headers["x-tenant"];
+    if (tenant !== undefined && !UUID.test(String(tenant))) return json(res, 400, { error: "invalid X-Tenant header format" });
+    const collection = tenant === undefined ? defaultCollection : collections.get(String(tenant));
+    if (!collection) return json(res, 403, { error: "user does not have access to the requested tenant" });
+    const { entities, entityTypes, tags } = collection;
+
     const body = (req.body ?? {}) as JsonObject;
     const route = `${req.method} ${req.path}`;
+    if (route === "GET /api/v1/groups/all") return json(res, 200, [...collections.values()].map(({ id, name }) => ({ id, name })));
+    if (route === "GET /api/v1/groups") return json(res, 200, { id: collection.id, name: collection.name });
+    if (route === "DELETE /api/v1/groups") {
+      collections.delete(collection.id);
+      return void res.writeHead(204).end();
+    }
     if (route === "GET /api/v1/entity-types") return json(res, 200, entityTypes);
     if (route === "GET /api/v1/tags") return json(res, 200, tags);
     if (route === "POST /api/v1/tags") {
@@ -158,21 +198,30 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
       tags.push(tag);
       return json(res, 201, tag);
     }
-    if (route === "GET /api/v1/entities") return list(req.query, res);
-    if (route === "POST /api/v1/entities") return create(body, res);
+    if (route === "GET /api/v1/entities") return list(collection, req.query, res);
+    if (route === "POST /api/v1/entities") return create(collection, body, res);
 
-    const entity = entities.get(/^\/api\/v1\/entities\/([^/]+)$/.exec(req.path)?.[1] ?? "");
+    const [, entityId = "", attachments] = /^\/api\/v1\/entities\/([^/]+)(\/attachments)?$/.exec(req.path) ?? [];
+    const entity = entities.get(entityId);
+    if (entity && attachments && req.method === "POST") {
+      entity.attachments = [...(entity.attachments as JsonObject[]), { id: randomUUID(), type: "attachment", primary: false }];
+      return json(res, 201, entity);
+    }
+    if (attachments) return json(res, 404, { error: route });
     if (entity && req.method === "GET") return json(res, 200, entity);
-    if (entity && req.method === "PUT") return replace(entity, body, res);
+    if (entity && req.method === "PUT") return replace(collection, entity, body, res);
     return json(res, 404, { error: route });
   };
 
-  const byKind = (isLocation: boolean): FakeEntity[] => [...entities.values()].filter((entity) => entity.entityType.isLocation === isLocation);
+  const byKind = (isLocation: boolean, collectionId = defaultCollection.id): FakeEntity[] =>
+    [...(collections.get(collectionId)?.entities.values() ?? [])].filter((entity) => entity.entityType.isLocation === isLocation);
   return {
     ...await startMockHomebox(handle),
-    entityTypes,
-    items: () => byKind(false),
-    locations: () => byKind(true),
+    entityTypes: defaultCollection.entityTypes,
+    defaultCollectionId: defaultCollection.id,
+    addCollection: (name) => addCollection(name).id,
+    items: (collectionId) => byKind(false, collectionId),
+    locations: (collectionId) => byKind(true, collectionId),
     failNext: (method, path, status = 500) => void failures.push({ method, path, status }),
   };
 }

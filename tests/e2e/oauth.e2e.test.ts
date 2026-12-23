@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 
@@ -9,17 +8,9 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import type { AppConfig } from "../../src/config.js";
 import { startServer, type StartedServer } from "../../src/server.js";
+import { e2eEnabled, testAccess } from "../support/e2e-access.js";
 
-interface TestAccess {
-  url: string;
-  login: string;
-  password: string;
-}
-
-const shouldRun = process.env.HOMEBOX_E2E === "1";
-const accessFile = process.env.HOMEBOX_TEST_ACCESS_FILE ?? "C:\\__program\\HomeboxAiHelper\\.test-access";
-
-describe.skipIf(!shouldRun)("real Homebox OAuth E2E", () => {
+describe.skipIf(!e2eEnabled)("real Homebox OAuth E2E", () => {
   let started: StartedServer | undefined;
   let client: Client | undefined;
 
@@ -29,8 +20,7 @@ describe.skipIf(!shouldRun)("real Homebox OAuth E2E", () => {
   });
 
   it("authorizes through the consent screen and calls a tool with the issued token", async () => {
-    if (!existsSync(accessFile)) throw new Error(`Missing HOMEBOX_TEST_ACCESS_FILE: ${accessFile}`);
-    const access = parseTestAccess(accessFile);
+    const access = await testAccess();
     const port = await freePort();
     const resource = `http://127.0.0.1:${port}/mcp`;
     started = await startServer(oauthTestConfig(access.url, port, resource));
@@ -113,16 +103,6 @@ describe.skipIf(!shouldRun)("real Homebox OAuth E2E", () => {
     expect(status.isError).not.toBe(true);
   });
 });
-
-function parseTestAccess(path: string): TestAccess {
-  const values: Record<string, string> = {};
-  for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
-    const match = /^(url|login|password):\s*(.*)$/.exec(line.trim());
-    if (match) values[match[1]] = match[2];
-  }
-  if (!values.url || !values.login || !values.password) throw new Error(`Invalid access file: ${path}`);
-  return { url: values.url, login: values.login, password: values.password };
-}
 
 async function freePort(): Promise<number> {
   const server = createServer();

@@ -130,7 +130,7 @@ export function createMcpServer(state: RuntimeState, connectionSession?: Connect
         state.defaultSessionKey
           ? "A default Homebox session is configured from HOMEBOX_TOKEN; call tools without sessionKey. If it expires, use homebox_login."
           : "Use the OAuth-authorized MCP connection by default. If OAuth is not configured, use homebox_login and pass sessionKey to later tools."
-      } This server targets one configured Homebox instance. Collections are Homebox groups.${
+      } This server targets one configured Homebox instance. Collections are Homebox groups: tools act on the user's default collection unless collectionId (from homebox_list_collections) is given.${
         state.config.readOnly ? " The server is in read-only mode (HOMEBOX_MCP_READ_ONLY): Homebox writes are rejected." : ""
       }`,
     },

@@ -26,6 +26,12 @@ HTTP is the default transport. `--stdio` or `HOMEBOX_MCP_TRANSPORT=stdio` select
 - Start with `homebox_status` to verify the target instance.
 - Call `homebox_logout` when finished with an in-memory session.
 
+## Collections
+
+- Tools act on the user's default collection unless `collectionId` is given. Get IDs from `homebox_list_collections`; `homebox_get_user_self` returns `defaultGroupId`.
+- The server does not remember the choice. Pass `collectionId` on every call, including follow-ups with IDs that came from that collection.
+- Pass `collectionId` explicitly to `homebox_delete_group` and `homebox_action_wipe_inventory`. Without it they delete or wipe the default collection.
+
 ## Tool Profiles
 
 `HOMEBOX_MCP_TOOL_PROFILE` filters registered tools:

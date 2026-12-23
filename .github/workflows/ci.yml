@@ -1,6 +1,7 @@
 # Build, static checks and mocked tests for every pull request. "Build and test"
 # is a required status check on master, so do not rename the job or add a path
 # filter: a skipped workflow would leave the check pending and block the merge.
+# "Homebox E2E" runs the real E2E suites against a disposable Homebox container.
 name: CI
 
 on:
@@ -37,3 +38,42 @@ jobs:
 
       - name: Run checks
         run: npm run check
+
+  e2e:
+    name: Homebox E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    services:
+      # The image has its own health check, so the steps start on a ready server.
+      homebox:
+        image: ghcr.io/sysadminsmedia/homebox:0.27.1
+        ports:
+          - 7745:7745
+        env:
+          HBOX_AUTH_API_KEY_PEPPER: disposable-ci-instance-not-a-secret
+          HBOX_AUTH_RATE_LIMIT_ENABLED: "false"
+          HBOX_OPTIONS_ALLOW_REGISTRATION: "true"
+          HBOX_OPTIONS_ALLOW_ANALYTICS: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run E2E tests
+        run: npm run test:e2e
+        env:
+          HOMEBOX_E2E: "1"
+          HOMEBOX_E2E_DESTRUCTIVE: "1"
+          HOMEBOX_E2E_URL: http://127.0.0.1:7745

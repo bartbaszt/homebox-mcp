@@ -9,7 +9,7 @@ Use the smallest existing test that exercises a change, while preserving the fin
 - **Regression:** rerun the reproduced failure and adjacent affected tests after a fix.
 - **Verify:** run `npm run check` against the final state, plus the opt-in real E2E suite below when required and authorized.
 
-Capture actual commands and results. A targeted PASS only covers its tested behavior and exact revision; subsequent relevant changes invalidate earlier verification evidence. Never automatically enable real Homebox E2E or destructive operations.
+Capture actual commands and results. A targeted PASS only covers its tested behavior and exact revision; subsequent relevant changes invalidate earlier verification evidence. Never automatically enable E2E or destructive operations against a Homebox instance that holds real data. Only a disposable instance, such as the one in CI, may run them unattended.
 
 ## Pull Request Gate
 
@@ -24,12 +24,12 @@ The command stops at the first failing step:
 | Step | Script | Catches |
 |---|---|---|
 | Build | `npm run build` | Type errors, unused code and implicit returns in `src/` |
-| Test types | `npm run typecheck` | Type errors in `src/` and `tests/`, including E2E files that CI does not run |
+| Test types | `npm run typecheck` | Type errors in `src/` and `tests/`, including the E2E files |
 | Lint | `npm run lint` | Unhandled promises, non-exhaustive `switch`, explicit `any` (oxlint, `.oxlintrc.json`) |
 | Unused code | `npm run unused` | Unused files, exports and dependencies (knip, `knip.json`) |
 | Tests | `npm run test` | Behavior covered by the mocked integration tests |
 
-The gate does not run real Homebox E2E.
+The `Homebox E2E` job of the same workflow runs `npm run test:e2e` against a disposable Homebox v0.27.1 container. It covers behavior that a mock cannot prove, such as which request keys Homebox really stores.
 
 ## Mocked Integration Tests
 
@@ -54,6 +54,7 @@ Coverage:
 - `setPrimaryAttachment` routes to `PUT /entities/{id}/attachments/{att}` with `{primary:true}`.
 - Workflow helpers for tag resolution, location creation, full entity creation, bulk upsert, primary photo replacement and public URL validation.
 - Workflow data-loss regressions against a stateful fake Homebox (`tests/support/fake-homebox.ts`): item matching, half-failed creation and location creation. The fake rejects request keys and query parameters that Homebox v0.27.1 would silently drop.
+- Collection scope: `collectionId` is sent as `X-Tenant` on every Homebox request of a call, collections stay isolated for reads, workflows, uploads and parallel calls, invalid IDs fail before any request, and account tools do not accept it.
 - Workflow payload mapping accepts `purchaseTime` as an alias and emits Homebox `purchaseDate`; direct `purchaseDate` is also accepted.
 - MCP endpoint API-token enforcement.
 - Browser CORS allowlist: preflight answered before authentication for listed origins, no headers for other origins or when unset, and rejection of `*`, non-origin entries and allowlists without MCP auth.
@@ -79,6 +80,35 @@ Coverage:
 - OAuth body limits, client/token quotas, grant-unique SSE principals, persisted legacy-principal migration, and startup/listen failures.
 
 ## Real E2E
+
+### Disposable Instance
+
+This is what CI runs. Start a throwaway Homebox on any Docker host:
+
+```bash
+docker run -d --name homebox-e2e -p 7745:7745 \
+  -e HBOX_AUTH_API_KEY_PEPPER=disposable-instance-not-a-secret \
+  -e HBOX_AUTH_RATE_LIMIT_ENABLED=false \
+  -e HBOX_OPTIONS_ALLOW_REGISTRATION=true \
+  ghcr.io/sysadminsmedia/homebox:0.27.1
+```
+
+Then run all suites against it:
+
+```powershell
+$env:HOMEBOX_E2E = "1"
+$env:HOMEBOX_E2E_DESTRUCTIVE = "1"
+$env:HOMEBOX_E2E_URL = "http://127.0.0.1:7745"
+npm run test:e2e
+```
+
+`HOMEBOX_E2E_URL` takes precedence over `HOMEBOX_TEST_ACCESS_FILE`. Every suite registers its own new user there and leaves it behind, so never point it at an instance with real data.
+
+The suites run one after another on purpose. Under parallel writes Homebox v0.27.1 on SQLite can answer an attachment upload with 201 without storing the file, which makes parallel runs fail at random.
+
+The workflow suite (`tests/e2e/homebox-workflows.e2e.test.ts`) runs only in this mode. It checks location creation, item workflows in a second collection, repeated bulk imports, half-failed creation and collection deletion.
+
+### Existing Account
 
 Run against a Homebox v0.27.x test instance:
 

@@ -13,6 +13,7 @@ import { HomeboxMcpError } from "./errors.js";
 
 const storage = new AsyncLocalStorage<AbortSignal | undefined>();
 const resultModeStorage = new AsyncLocalStorage<ResultMode>();
+const collectionStorage = new AsyncLocalStorage<string | undefined>();
 
 export function runWithRequestSignal<T>(signal: AbortSignal | undefined, fn: () => T): T {
   return storage.run(signal, fn);
@@ -32,4 +33,13 @@ export function runWithResultMode<T>(mode: ResultMode | undefined, fn: () => T):
 
 export function currentResultMode(): ResultMode {
   return resultModeStorage.getStore() ?? "structured";
+}
+
+/** Homebox requests made inside `fn` act on this collection. Undefined means the default collection of the user. */
+export function runWithCollection<T>(collectionId: string | undefined, fn: () => T): T {
+  return collectionStorage.run(collectionId, fn);
+}
+
+export function currentCollection(): string | undefined {
+  return collectionStorage.getStore();
 }

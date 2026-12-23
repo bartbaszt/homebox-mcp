@@ -25,6 +25,26 @@ Raw Homebox tokens are accepted by most tools through `token`, but `sessionKey` 
 
 When connected through MCP OAuth, do not pass `sessionKey` or raw `token`; those inputs are rejected and the OAuth-authorized Homebox session is used automatically.
 
+## Choose A Collection
+
+A Homebox user can belong to several collections (Homebox groups). Tools work on the user's default collection unless `collectionId` is given.
+
+1. Call `homebox_list_collections` to get the collection IDs. `homebox_get_user_self` returns the default one as `defaultGroupId`.
+2. Pass `collectionId` on every call for another collection, including follow-up calls that use item, location, tag or attachment IDs from it. Homebox does not find those IDs in a different collection.
+
+```json
+{
+  "sessionKey": "session-123",
+  "collectionId": "collection-uuid",
+  "name": "Cordless drill",
+  "locationName": "Garage/Shelf"
+}
+```
+
+`homebox_delete_group` and `homebox_action_wipe_inventory` also act on the default collection when `collectionId` is missing. Always pass it for them.
+
+A 403 error that names the collection means that the user is not a member of it, or that the action needs the owner role there.
+
 ## Choose Item Or Entity Tools
 
 Since Homebox v0.26, items and locations share a single `/api/v1/entities/*` API. The item-named tools (`homebox_list_items`, `homebox_get_item`, `homebox_create_item`, `homebox_update_item`, `homebox_upload_attachment`) and entity-named tools (`homebox_list_entities`, `homebox_get_entity`, `homebox_create_entity`, `homebox_patch_entity`, `homebox_upload_entity_attachment`) all call `/api/v1/entities/*`. Use whichever family reads more naturally; both produce identical HTTP traffic.
@@ -212,7 +232,7 @@ Destructive tools require `confirm=true` in the tool call. This covers explicit 
 
 ## Tool Profiles
 
-`HOMEBOX_MCP_TOOL_PROFILE` limits which tools the server advertises. `full` is the default and exposes everything. `core` keeps read-only tools, authentication and common inventory writes. `attachments` keeps attachment and photo tools plus authentication. Use a smaller profile when a harness or model struggles with the full 119-tool surface. Check `GET /health` for the active profile.
+`HOMEBOX_MCP_TOOL_PROFILE` limits which tools the server advertises. `full` is the default and exposes everything. `core` keeps read-only tools, authentication and common inventory writes. `attachments` keeps attachment and photo tools plus authentication. Use a smaller profile when a harness or model struggles with the full 124-tool surface. Check `GET /health` for the active profile.
 
 `HOMEBOX_MCP_RESULT_MODE=compatible` also renders structured tool data as JSON text. Use it only for clients that ignore `structuredContent`; the default `structured` mode avoids duplicating large payloads in the model context.
 
