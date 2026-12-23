@@ -249,8 +249,8 @@ export class HomeboxClient {
     return this.request("GET", "/api/v1/products/search-from-barcode", { token, query: { barcode } });
   }
 
-  async createQrCode(token: string, body?: JsonObject): Promise<unknown> {
-    return this.request("POST", "/api/v1/qrcode", { token, body: body ?? {} });
+  async createQrCode(token: string, data: string): Promise<DownloadedFile> {
+    return this.downloadFile("/api/v1/qrcode", token, { data });
   }
 
   async listApiKeys(token: string): Promise<unknown> {
@@ -763,13 +763,13 @@ export class HomeboxClient {
     return `${resolved.pathname}${resolved.search}`;
   }
 
-  private async downloadFile(path: string, token: string): Promise<DownloadedFile> {
-    return this.rawRequest("GET", path, { token }, true, async (response) => {
+  private async downloadFile(path: string, token: string, query?: Record<string, QueryValue>): Promise<DownloadedFile> {
+    return this.rawRequest("GET", path, { token, query }, true, async (response) => {
       if (isRedirectStatus(response.status)) {
         await response.body?.cancel().catch(() => undefined);
         const location = response.headers.get("location");
         if (!location) throw new HomeboxMcpError("validation", "Download redirect did not include Location header");
-        const target = new URL(location, response.url || this.url(path));
+        const target = new URL(location, response.url || this.url(path, query));
         const fetched = await fetchPublicUrlLimited(target.toString(), this.timeoutMs, this.maxDownloadBytes, "Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES");
         return downloadedFile(fetched.buffer, headerValue(fetched.headers["content-type"]));
       }

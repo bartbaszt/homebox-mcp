@@ -207,7 +207,7 @@ Static API keys take on the access level of the creating user and are prefixed w
 
 - `homebox_get_asset_by_asset_id`: `GET /api/v1/assets/{assetId}` (asset ID, not entity UUID).
 - `homebox_search_from_barcode`: `GET /api/v1/products/search-from-barcode?barcode=<barcode>` (uses configured barcode providers).
-- `homebox_create_qr_code`: `POST /api/v1/qrcode`.
+- `homebox_create_qr_code`: `GET /api/v1/qrcode?data=<data>` (returns a JPEG image).
 
 ## Version-Specific Gaps
 
