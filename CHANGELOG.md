@@ -8,6 +8,8 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
 ### Added
 
 - Homebox v0.27.1 compatibility: `locationId` is now a separate location override from
@@ -19,14 +21,14 @@ contain breaking changes to configuration or tool contracts.
 
 ### Security
 
-- Updated transitive dependencies to resolve 14 Dependabot alerts: `hono` to 4.13.23,
+- Updated transitive dependencies to resolve 14 Dependabot alerts: `hono` to 4.13.28,
   `@hono/node-server` to 2.1.11, `fast-uri` to 3.1.9, `ip-address` to 10.7.7,
   and `body-parser` to 2.4.0.
 
 ### Changed
 
-- Updated `@modelcontextprotocol/sdk` to 1.32.2, `@types/node` to 26.6.11, and
-  `vitest` to 5.1.2.
+- Updated `@modelcontextprotocol/sdk` to 1.32.3, `@types/node` to 26.6.12,
+  `typescript` to 7.1.2, `tsx` to 4.23.16, and `vitest` to 5.1.2.
 
 ### Fixed
 
@@ -122,6 +124,8 @@ releases, `edge` follows `master`.
 - SSRF-safe public URL fetching with per-redirect address validation and hard byte limits.
 - Open SSE streams follow refresh-token rotation and close when the OAuth grant is revoked.
 
-[Unreleased]: https://github.com/bartbaszt/homebox-mcp/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/bartbaszt/homebox-mcp/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/bartbaszt/homebox-mcp/compare/v0.2.1...v0.3.0
+[0.2.1]: https://github.com/bartbaszt/homebox-mcp/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/bartbaszt/homebox-mcp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/bartbaszt/homebox-mcp/releases/tag/v0.1.0
