@@ -43,6 +43,8 @@ The legacy SSE transport authenticates both the stream (`GET /mcp/sse`) and ever
 - `homebox_list_group_members`: `GET /api/v1/groups/members`.
 - `homebox_remove_group_member`: `DELETE /api/v1/groups/members/{userId}`.
 
+In v0.27, `PUT`/`DELETE /groups`, `DELETE /groups/members/{id}` and `POST`/`DELETE /groups/invitations` require the group owner role; members receive 403.
+
 ## Statistics (v0.27)
 
 - `homebox_list_group_statistics`: `GET /api/v1/groups/statistics`.
@@ -94,7 +96,7 @@ Purchase, serial, notes and custom-field updates require `homebox_update_item`, 
 
 ## Entities
 
-- `homebox_list_entities`: `GET /api/v1/entities` with `q`, `page`, `pageSize`, `tags`, `parentIds`, `isLocation`, `filterChildren`, `negateTags`, `matchAllTags`, `entityTypeIds`, `orderBy`, `orderDirection`, `includeArchived`, `fields` and extra query parameters. `q` searches names, descriptions, serial/model numbers, manufacturers, notes, purchase sources, tag names and custom field values; `#<assetId>` looks up an asset ID and double quotes match exact phrases.
+- `homebox_list_entities`: `GET /api/v1/entities` with `q`, `page`, `pageSize`, `tags`, `parentIds`, `isLocation`, `filterChildren`, `negateTags`, `matchAllTags`, `entityTypeIds`, `orderBy`, `orderDirection`, `includeArchived`, `fields` and extra query parameters. `parentIds` matches by effective location (the resolved location), not only the direct parent. `q` searches names, descriptions, serial/model numbers, manufacturers, notes, purchase sources, tag names and custom field values; `#<assetId>` looks up an asset ID and double quotes match exact phrases.
 - `homebox_create_entity`: `POST /api/v1/entities`.
 - `homebox_export_entities`: `GET /api/v1/entities/export`, returns CSV as base64 and text.
 - `homebox_import_entities`: `POST /api/v1/entities/import` with multipart `csv` from base64.

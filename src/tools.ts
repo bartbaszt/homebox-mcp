@@ -604,14 +604,14 @@ function registerEntityTools(server: McpServer, state: ToolState): void {
     "homebox_list_entities",
     {
       title: "List Entities",
-      description: "Query Homebox entities via /api/v1/entities. Pass isLocation=true to list locations. Use parentIds to filter by parent entity. Supports q (names, descriptions, serial/model numbers, manufacturers, notes, purchase sources, tag names, custom field values; #assetId lookup; quoted exact phrases), tags, matchAllTags, negateTags, entityTypeIds, orderBy, orderDirection, includeArchived, fields filter.",
+      description: "Query Homebox entities via /api/v1/entities. Pass isLocation=true to list locations. Use parentIds to filter by effective location, not only direct parent. Supports q (names, descriptions, serial/model numbers, manufacturers, notes, purchase sources, tag names, custom field values; #assetId lookup; quoted exact phrases), tags, matchAllTags, negateTags, entityTypeIds, orderBy, orderDirection, includeArchived, fields filter.",
       inputSchema: {
         ...authInput,
         q: z.string().min(1).optional().describe("Search string."),
         page: z.number().int().positive().optional(),
         pageSize: z.number().int().positive().max(500).optional(),
         tags: z.array(z.string().min(1)).optional().describe("Tag IDs to filter by."),
-        parentIds: z.array(z.string().min(1)).optional().describe("Parent entity IDs."),
+        parentIds: z.array(z.string().min(1)).optional().describe("Effective location entity IDs. Matches entities whose resolved location is one of these IDs, not only direct children."),
         isLocation: z.boolean().optional().describe("true returns locations only; omit/false for items only."),
         filterChildren: z.boolean().optional().describe("When isLocation=true, return only root locations."),
         negateTags: z.boolean().optional().describe("Exclude entities matching the given tags."),
@@ -1453,7 +1453,7 @@ function registerGroupTools(server: McpServer, state: ToolState): void {
     "homebox_update_group",
     {
       title: "Update Group",
-      description: "Update the current Homebox group/collection via PUT /api/v1/groups. Payload: name, currency, etc.",
+      description: "Update the current Homebox group/collection via PUT /api/v1/groups. Requires the group owner role; members receive 403. Payload: name, currency, etc.",
       inputSchema: { ...authInput, body: jsonObject.describe("Group update payload.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
@@ -1475,7 +1475,7 @@ function registerGroupTools(server: McpServer, state: ToolState): void {
     "homebox_delete_group",
     {
       title: "Delete Group",
-      description: "Delete the current Homebox group/collection via DELETE /api/v1/groups. Irreversible.",
+      description: "Delete the current Homebox group/collection via DELETE /api/v1/groups. Irreversible. Requires the group owner role; members receive 403.",
       inputSchema: { ...authInput },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
@@ -1497,7 +1497,7 @@ function registerGroupTools(server: McpServer, state: ToolState): void {
     "homebox_create_group_invitation",
     {
       title: "Create Group Invitation",
-      description: "Create a group invitation via POST /api/v1/groups/invitations.",
+      description: "Create a group invitation via POST /api/v1/groups/invitations. Requires the group owner role; members receive 403.",
       inputSchema: { ...authInput, body: jsonObject.describe("Invitation payload.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
@@ -1519,7 +1519,7 @@ function registerGroupTools(server: McpServer, state: ToolState): void {
     "homebox_delete_group_invitation",
     {
       title: "Delete Group Invitation",
-      description: "Delete a group invitation via DELETE /api/v1/groups/invitations/{id}.",
+      description: "Delete a group invitation via DELETE /api/v1/groups/invitations/{id}. Requires the group owner role; members receive 403.",
       inputSchema: { ...authInput, invitationId },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
@@ -1541,7 +1541,7 @@ function registerGroupTools(server: McpServer, state: ToolState): void {
     "homebox_remove_group_member",
     {
       title: "Remove Group Member",
-      description: "Remove a user from the current Homebox group via DELETE /api/v1/groups/members/{userId}.",
+      description: "Remove a user from the current Homebox group via DELETE /api/v1/groups/members/{userId}. Requires the group owner role; members receive 403.",
       inputSchema: { ...authInput, userId },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
