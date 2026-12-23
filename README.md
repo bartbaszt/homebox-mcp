@@ -298,6 +298,15 @@ $env:HOMEBOX_TEST_ACCESS_FILE = "C:\__program\HomeboxAiHelper\.test-access"
 npm run test:e2e
 ```
 
+Write E2E runs only with an explicit destructive flag, creates uniquely named test data, and deletes it afterwards. Use a dedicated test account:
+
+```powershell
+$env:HOMEBOX_E2E_DESTRUCTIVE = "1"
+npm run test:e2e
+```
+
+The same `HOMEBOX_E2E=1` run includes the real OAuth consent and PKCE flow.
+
 Do not commit `.env`, `.test-access`, tokens, credentials, or captured request bodies containing secrets.
 
 ## License

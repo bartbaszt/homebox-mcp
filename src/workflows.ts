@@ -327,7 +327,7 @@ async function resolveFileSource(input: PhotoUploadInput, client: HomeboxClient)
     return { source: "file", ...file };
   }
   if (input.base64 && input.fileName) {
-    return { source: "base64", ...client.validateBase64Photo(input.base64, input.fileName, input.contentType) };
+    return { source: "base64", ...(await client.validateBase64Photo(input.base64, input.fileName, input.contentType)) };
   }
   throw new HomeboxMcpError("validation", "Provide imageUrl, filePath (local file), or base64 with fileName.");
 }

@@ -30,9 +30,20 @@ contain breaking changes to configuration or tool contracts.
   member, plus a streamed-upload failure test for a file that shrinks mid-transfer.
 - Attachment upload file names are sanitized before multipart encoding, so path separators
   cannot reach Homebox titles.
+- HEIC/HEIF photo input is decoded and normalized to JPEG for `filePath`, `base64` and
+  public URL sources, using `heic-convert`.
+- Real Homebox write E2E coverage (gated by `HOMEBOX_E2E_DESTRUCTIVE=1`): creates its own
+  items, uploads and saves an attachment, runs a workflow, verifies deletion, and cleans up
+  in `afterAll`.
+- Real OAuth E2E through the consent screen with PKCE and a tool call using the issued token.
 - Destructive tools require `confirm=true` before they run. This covers deletes, duplicate-photo
   cleanup, inventory wipe, time-field zeroing, member removal, and mutating
   `homebox_api_request` calls.
+
+### Fixed
+
+- Streamed multipart uploads now include the CRLF before each boundary and always send the
+  file name field, so real Homebox accepts them.
 
 ## [0.3.0] - 2026-12-23
 

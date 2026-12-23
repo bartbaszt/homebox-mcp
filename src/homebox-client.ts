@@ -7,6 +7,7 @@
 // (at your option) any later version.
 
 import { randomUUID } from "node:crypto";
+import convertHeic from "heic-convert";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { constants as fsConstants } from "node:fs";
 import { open, realpath, stat, unlink, type FileHandle } from "node:fs/promises";
@@ -671,27 +672,25 @@ export class HomeboxClient {
     }
     const detectedType = detectImageContentType(fetched.buffer);
     if (!detectedType) throw new HomeboxMcpError("validation", "photoUrl did not return a recognized image file");
-    if (contentType) assertMatchingImageContentType(contentType, detectedType);
     if (responseContentType?.startsWith("image/")) assertMatchingImageContentType(responseContentType, detectedType);
+    const photo = await this.normalizePhoto(fetched.buffer, contentType, "photoUrl did not return a recognized image file");
     return {
       url: fetched.url.toString(),
       fileName: safeFileName(fileName ?? fileNameFromUrl(fetched.url) ?? "photo"),
-      contentType: detectedType,
-      contentLength: fetched.buffer.byteLength,
-      base64: fetched.buffer.toString("base64"),
+      contentType: photo.contentType,
+      contentLength: photo.buffer.byteLength,
+      base64: photo.buffer.toString("base64"),
     };
   }
 
   async readLocalPhotoFile(filePath: string, fileName?: string, contentType?: string): Promise<LocalPhotoFile> {
     const { resolvedPath, buffer } = await this.readLocalFile(filePath);
-    const detectedType = detectImageContentType(buffer);
-    if (!detectedType) throw new HomeboxMcpError("validation", "filePath must contain a recognized image file");
-    assertMatchingImageContentType(contentType, detectedType);
+    const photo = await this.normalizePhoto(buffer, contentType, "filePath must contain a recognized image file");
     return {
       fileName: safeFileName(fileName ?? basename(resolvedPath)),
-      contentType: detectedType,
-      contentLength: buffer.byteLength,
-      base64: buffer.toString("base64"),
+      contentType: photo.contentType,
+      contentLength: photo.buffer.byteLength,
+      base64: photo.buffer.toString("base64"),
     };
   }
 
@@ -739,7 +738,7 @@ export class HomeboxClient {
     }
   }
 
-  validateBase64Photo(base64: string, fileName: string, contentType?: string): LocalPhotoFile {
+  async validateBase64Photo(base64: string, fileName: string, contentType?: string): Promise<LocalPhotoFile> {
     const compact = base64.replace(/\s/g, "");
     const maxEncodedLength = Math.ceil(this.maxUploadBytes / 3) * 4;
     if (compact.length > maxEncodedLength || compact.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(compact)) {
@@ -749,15 +748,30 @@ export class HomeboxClient {
     if (buffer.byteLength > this.maxUploadBytes) {
       throw new HomeboxMcpError("validation", `Upload exceeds HOMEBOX_MCP_MAX_UPLOAD_BYTES (${this.maxUploadBytes})`);
     }
-    const detectedType = detectImageContentType(buffer);
-    if (!detectedType) throw new HomeboxMcpError("validation", "base64 must contain a recognized JPEG, PNG or WebP image");
-    assertMatchingImageContentType(contentType, detectedType);
+    const photo = await this.normalizePhoto(buffer, contentType, "base64 must contain a recognized JPEG, PNG, WebP or HEIC image");
     return {
       fileName: safeFileName(fileName),
-      contentType: detectedType,
-      contentLength: buffer.byteLength,
-      base64: buffer.toString("base64"),
+      contentType: photo.contentType,
+      contentLength: photo.buffer.byteLength,
+      base64: photo.buffer.toString("base64"),
     };
+  }
+
+  private async normalizePhoto(buffer: Buffer, providedContentType: string | undefined, invalidMessage: string): Promise<{ buffer: Buffer; contentType: string }> {
+    const detectedType = detectImageContentType(buffer);
+    if (!detectedType) throw new HomeboxMcpError("validation", invalidMessage);
+    assertMatchingImageContentType(providedContentType, detectedType);
+    if (detectedType !== "image/heic") return { buffer, contentType: detectedType };
+    try {
+      const converted = Buffer.from(await convertHeic({ buffer, format: "JPEG", quality: 0.92 }));
+      if (converted.byteLength > this.maxUploadBytes) {
+        throw new HomeboxMcpError("validation", `Converted HEIC image exceeds HOMEBOX_MCP_MAX_UPLOAD_BYTES (${this.maxUploadBytes})`);
+      }
+      return { buffer: converted, contentType: "image/jpeg" };
+    } catch (error) {
+      if (error instanceof HomeboxMcpError) throw error;
+      throw new HomeboxMcpError("validation", `HEIC image could not be converted to JPEG: ${(error as Error).message}`);
+    }
   }
 
   async saveDownload(file: DownloadedFile, options: SaveDownloadOptions): Promise<SavedDownload> {
@@ -960,19 +974,20 @@ export class HomeboxClient {
     const { resolvedPath, handle, size } = await this.openLocalFile(filePath);
     try {
       const boundary = `----homebox-mcp-${randomUUID()}`;
-      const name = multipartHeaderValue(safeFileName(fileName ?? basename(resolvedPath), "attachment"));
+      const resolvedFileName = safeFileName(fileName ?? basename(resolvedPath), "attachment");
+      const name = multipartHeaderValue(resolvedFileName);
       const head = Buffer.from(
         `--${boundary}\r\n` +
           `Content-Disposition: form-data; name="${multipartHeaderValue(fieldName)}"; filename="${name}"\r\n` +
           `Content-Type: ${contentType ?? "application/octet-stream"}\r\n\r\n`,
       );
       const tailParts: string[] = [];
-      for (const [key, value] of Object.entries(fields)) {
+      for (const [key, value] of Object.entries({ ...fields, name: fields.name ?? resolvedFileName })) {
         if (value === undefined || value === null) continue;
         tailParts.push(`--${boundary}\r\nContent-Disposition: form-data; name="${multipartHeaderValue(key)}"\r\n\r\n${String(value)}\r\n`);
       }
       tailParts.push(`--${boundary}--\r\n`);
-      const tail = Buffer.from(tailParts.join(""));
+      const tail = Buffer.from(`\r\n${tailParts.join("")}`);
 
       let position = 0;
       let phase: "head" | "file" | "tail" | "done" = "head";
@@ -1184,17 +1199,27 @@ function mediaType(value: string | undefined): string | undefined {
   return value?.split(";", 1)[0].trim().toLowerCase() || undefined;
 }
 
+const HEIF_BRANDS = new Set(["heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1"]);
+
 function detectImageContentType(buffer: Buffer): string | undefined {
   if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return "image/jpeg";
   if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
   if (buffer.length >= 12 && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") return "image/webp";
+  if (buffer.length >= 12 && buffer.toString("ascii", 4, 8) === "ftyp" && HEIF_BRANDS.has(buffer.toString("ascii", 8, 12))) return "image/heic";
   return undefined;
 }
 
 function assertMatchingImageContentType(provided: string | undefined, detected: string): void {
   const normalized = mediaType(provided);
   if (!normalized) return;
-  const aliases: Record<string, string> = { "image/jpg": "image/jpeg", "image/pjpeg": "image/jpeg", "image/x-png": "image/png" };
+  const aliases: Record<string, string> = {
+    "image/jpg": "image/jpeg",
+    "image/pjpeg": "image/jpeg",
+    "image/x-png": "image/png",
+    "image/heif": "image/heic",
+    "image/heic-sequence": "image/heic",
+    "image/heif-sequence": "image/heic",
+  };
   if ((aliases[normalized] ?? normalized) !== detected) {
     throw new HomeboxMcpError("validation", `Image Content-Type ${normalized} does not match detected file type ${detected}`);
   }
