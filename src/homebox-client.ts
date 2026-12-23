@@ -9,7 +9,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { constants as fsConstants } from "node:fs";
-import { open, realpath, stat, unlink, type FileHandle } from "node:fs/promises";
+import { link, open, realpath, stat, unlink, type FileHandle } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
@@ -984,45 +984,69 @@ export class HomeboxClient {
   }
 
   private async writeChunksToTarget(target: { directory: string; fileName: string; unique: boolean }, chunks: AsyncIterable<Uint8Array>, limit: number): Promise<{ savedPath: string; contentLength: number }> {
+    const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
+    const tempPath = join(target.directory, `.homebox-mcp-${randomUUID()}.part`);
+    let handle: FileHandle;
+    try {
+      handle = await open(tempPath, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
+    } catch {
+      throw new HomeboxMcpError("validation", "Could not create the download file");
+    }
+
+    let total = 0;
+    let written = 0;
+    try {
+      for await (const chunk of chunks) {
+        total += chunk.byteLength;
+        if (total > limit) throw new HomeboxMcpError("validation", `Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES (${limit})`);
+        let offset = 0;
+        while (offset < chunk.byteLength) {
+          const { bytesWritten } = await handle.write(chunk, offset, chunk.byteLength - offset);
+          if (bytesWritten <= 0) throw new HomeboxMcpError("validation", "Could not write the download file");
+          offset += bytesWritten;
+          written += bytesWritten;
+        }
+      }
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      await unlink(tempPath).catch(() => undefined);
+      if (error instanceof HomeboxMcpError) throw error;
+      throw new HomeboxMcpError("validation", "Could not write the download file");
+    }
+
+    try {
+      await handle.close();
+    } catch {
+      await unlink(tempPath).catch(() => undefined);
+      throw new HomeboxMcpError("validation", "Could not write the download file");
+    }
+
+    try {
+      const savedPath = await this.publishDownloadFile(tempPath, target);
+      return { savedPath, contentLength: written };
+    } catch (error) {
+      await unlink(tempPath).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async publishDownloadFile(tempPath: string, target: { directory: string; fileName: string; unique: boolean }): Promise<string> {
     const extension = extname(target.fileName);
     const stem = extension ? target.fileName.slice(0, -extension.length) : target.fileName;
-    const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
     const attempts = target.unique ? 100 : 1;
 
     for (let index = 0; index < attempts; index += 1) {
       const candidate = join(target.directory, index === 0 ? target.fileName : `${stem}-${index}${extension}`);
-      let handle: FileHandle;
       try {
-        handle = await open(candidate, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
+        await link(tempPath, candidate);
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         if (target.unique && code === "EEXIST") continue;
         if (code === "EEXIST") throw new HomeboxMcpError("validation", "saveTo already exists; choose another path or use saveDirectory");
         throw new HomeboxMcpError("validation", "Could not create the download file");
       }
-
-      let total = 0;
-      let written = 0;
-      try {
-        for await (const chunk of chunks) {
-          total += chunk.byteLength;
-          if (total > limit) throw new HomeboxMcpError("validation", `Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES (${limit})`);
-          let offset = 0;
-          while (offset < chunk.byteLength) {
-            const { bytesWritten } = await handle.write(chunk, offset, chunk.byteLength - offset);
-            if (bytesWritten <= 0) throw new HomeboxMcpError("validation", "Could not write the download file");
-            offset += bytesWritten;
-            written += bytesWritten;
-          }
-        }
-        return { savedPath: candidate, contentLength: written };
-      } catch (error) {
-        await unlink(candidate).catch(() => undefined);
-        if (error instanceof HomeboxMcpError) throw error;
-        throw new HomeboxMcpError("validation", "Could not write the download file");
-      } finally {
-        await handle.close().catch(() => undefined);
-      }
+      await unlink(tempPath).catch(() => undefined);
+      return candidate;
     }
     throw new HomeboxMcpError("validation", "Could not find a free file name in saveDirectory");
   }

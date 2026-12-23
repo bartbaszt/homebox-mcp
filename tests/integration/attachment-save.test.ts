@@ -1,6 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -94,6 +94,7 @@ describe("attachment download to disk", () => {
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toContain("MAX_DOWNLOAD_BYTES");
     await expect(readFile(join(localRoot, "too-big.bin"))).rejects.toBeDefined();
+    expect((await readdir(localRoot)).filter((name) => name.endsWith(".part"))).toEqual([]);
 
     await client.close();
   });
