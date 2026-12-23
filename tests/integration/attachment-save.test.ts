@@ -65,6 +65,22 @@ describe("attachment download to disk", () => {
     await client.close();
   });
 
+  it("removes a partial file when the download exceeds the limit mid-stream", async () => {
+    const oversized = Buffer.alloc(1024 * 1024 + 1, 0x41);
+    const { client } = await connectClient(oversized, false);
+
+    const result = await client.callTool({
+      name: "homebox_download_entity_attachment",
+      arguments: { token: "Bearer test-token", entityId: "entity-1", attachmentId: "att-1", saveTo: "too-big.bin" },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("MAX_DOWNLOAD_BYTES");
+    await expect(readFile(join(localRoot, "too-big.bin"))).rejects.toBeDefined();
+
+    await client.close();
+  });
+
   it("generates a unique name in saveDirectory", async () => {
     await mkdir(join(localRoot, "downloads"));
     await writeFile(join(localRoot, "downloads", "report.pdf"), "old");
@@ -85,11 +101,13 @@ describe("attachment download to disk", () => {
   });
 });
 
-async function connectClient(): Promise<{ client: Client }> {
+async function connectClient(payload: Buffer = PAYLOAD, advertiseLength = true): Promise<{ client: Client }> {
   mock = await startMockHomebox((req, res) => {
     if (req.method === "GET" && req.path === "/api/v1/entities/entity-1/attachments/att-1") {
-      res.writeHead(200, { "content-type": "application/pdf", "content-length": String(PAYLOAD.byteLength) });
-      res.end(PAYLOAD);
+      res.writeHead(200, advertiseLength
+        ? { "content-type": "application/pdf", "content-length": String(payload.byteLength) }
+        : { "content-type": "application/pdf" });
+      res.end(payload);
       return;
     }
     json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });

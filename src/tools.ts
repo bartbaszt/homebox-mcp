@@ -966,7 +966,12 @@ function registerEntityAttachmentTools(server: McpServer, state: ToolState): voi
     },
     (args) =>
       toolResult(
-        () => downloadWithOptionalSave(state, () => state.homebox.downloadEntityAttachment(tokenFrom(args, state), args.entityId, args.attachmentId), args),
+        () => downloadWithOptionalSave(
+          state,
+          () => state.homebox.downloadEntityAttachment(tokenFrom(args, state), args.entityId, args.attachmentId),
+          args,
+          () => state.homebox.downloadEntityAttachmentToFile(tokenFrom(args, state), args.entityId, args.attachmentId, args),
+        ),
         "Entity attachment downloaded",
       ),
   );
@@ -1159,7 +1164,12 @@ function registerAttachmentTools(server: McpServer, state: ToolState): void {
     },
     (args) =>
       toolResult(
-        () => downloadWithOptionalSave(state, () => state.homebox.downloadAttachment(tokenFrom(args, state), args.itemId, args.attachmentId), args),
+        () => downloadWithOptionalSave(
+          state,
+          () => state.homebox.downloadAttachment(tokenFrom(args, state), args.itemId, args.attachmentId),
+          args,
+          () => state.homebox.downloadAttachmentToFile(tokenFrom(args, state), args.itemId, args.attachmentId, args),
+        ),
         "Attachment downloaded",
       ),
   );
@@ -2167,9 +2177,11 @@ async function downloadWithOptionalSave<T extends DownloadResult>(
   state: ToolState,
   action: () => Promise<T>,
   options: { saveTo?: string; saveDirectory?: string; fileName?: string },
+  saveAction?: () => Promise<object>,
 ): Promise<Record<string, unknown>> {
+  if (!options.saveTo && !options.saveDirectory) return (await action()) as unknown as Record<string, unknown>;
+  if (saveAction) return { ...(await saveAction()) };
   const file = await action();
-  if (!options.saveTo && !options.saveDirectory) return file as unknown as Record<string, unknown>;
   const metadata: Record<string, unknown> = { ...file };
   delete metadata.base64;
   delete metadata.text;

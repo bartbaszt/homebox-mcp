@@ -50,7 +50,7 @@ Coverage:
 - Tool surface: every registered tool is listed once with a description, object input schema and annotations; `core`/`attachments` stay subsets of `full`; streamed attachment uploads are tested across multiple chunks, and a mid-stream file shrink fails cleanly.
 - Runtime rejection of unsupported create fields, unsupported PATCH fields and empty PATCH mutations before any Homebox request.
 - Safe filesystem/internal error mapping without absolute-path or arbitrary error-message leakage.
-- Local photo root containment, size bounds, and JPEG/PNG/WebP/HEIC magic-byte validation for file/base64 sources; HEIC/HEIF input is normalized to JPEG.
+- Local photo root containment, size bounds, and JPEG/PNG/WebP/HEIC magic-byte validation for file/base64 sources; HEIC/HEIF input is normalized to JPEG, photo `filePath` uploads stream, and streamed download saves remove partial files on failure.
 - SSRF rejection for private redirects, IPv4-mapped/NAT64/6to4/reserved IPv6 ranges, and canonical generic API paths.
 - OAuth body limits, client/token quotas, grant-unique SSE principals, persisted legacy-principal migration, and startup/listen failures.
 

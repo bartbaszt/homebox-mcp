@@ -8,7 +8,7 @@
 
 import { createHash } from "node:crypto";
 
-import type { HomeboxClient, JsonObject, PublicUrlFile } from "./homebox-client.js";
+import type { HomeboxClient, JsonObject } from "./homebox-client.js";
 import { mergeEntityForPut } from "./homebox-client.js";
 import { HomeboxMcpError, toSafeError } from "./errors.js";
 
@@ -116,6 +116,16 @@ export interface PhotoUploadInput {
   base64?: string;
   contentType?: string;
   filePath?: string;
+}
+
+interface ResolvedPhotoSource {
+  source: "url" | "base64" | "file";
+  url?: string;
+  filePath?: string;
+  fileName: string;
+  contentType?: string;
+  base64?: string;
+  contentLength?: number;
 }
 
 export interface PhotoUploadResult {
@@ -317,14 +327,18 @@ function splitCreatePayload(payload: JsonObject): { core: JsonObject; extra: Jso
   return { core, extra };
 }
 
-async function resolveFileSource(input: PhotoUploadInput, client: HomeboxClient): Promise<{ source: "url" | "base64" | "file"; url?: string; fileName: string; contentType?: string; base64: string; contentLength?: number }> {
+async function resolveFileSource(input: PhotoUploadInput, client: HomeboxClient): Promise<ResolvedPhotoSource> {
   if (input.imageUrl) {
     const file = await client.fetchPublicUrlFile(input.imageUrl, input.fileName, input.contentType);
     return { source: "url", url: file.url, fileName: file.fileName, contentType: file.contentType, base64: file.base64, contentLength: file.contentLength };
   }
   if (input.filePath) {
-    const file = await client.readLocalPhotoFile(input.filePath, input.fileName, input.contentType);
-    return { source: "file", ...file };
+    const inspected = await client.inspectLocalPhotoFile(input.filePath, input.fileName, input.contentType);
+    if (inspected.contentType === "image/heic") {
+      const file = await client.readLocalPhotoFile(input.filePath, input.fileName, input.contentType);
+      return { source: "file", fileName: file.fileName, contentType: file.contentType, base64: file.base64, contentLength: file.contentLength };
+    }
+    return { source: "file", filePath: input.filePath, ...inspected };
   }
   if (input.base64 && input.fileName) {
     return { source: "base64", ...(await client.validateBase64Photo(input.base64, input.fileName, input.contentType)) };
@@ -340,7 +354,9 @@ export async function uploadPrimaryPhoto(client: HomeboxClient, token: string, i
 
   const resolved = await resolveFileSource(input, client);
   assertImage(resolved);
-  const uploadResponse = await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolved.fileName, base64: resolved.base64, contentType: resolved.contentType, primary: true });
+  const uploadResponse = resolved.filePath
+    ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolved.fileName, contentType: resolved.contentType, primary: true })
+    : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolved.fileName, base64: resolved.base64 as string, contentType: resolved.contentType, primary: true });
   const attachment = await resolveUploadedAttachment(client, token, input.itemId, attachments, uploadResponse, resolved.fileName);
   return { itemId: input.itemId, primary: true, source: resolved.source, url: resolved.url, fileName: resolved.fileName, contentType: resolved.contentType, contentLength: resolved.contentLength, attachment, warnings };
 }
@@ -390,10 +406,10 @@ export async function ensurePrimaryPhoto(client: HomeboxClient, token: string, i
   const warnings: string[] = [];
 
   const resolved = await resolveFileSource(input, client);
-  assertImage({ contentType: resolved.contentType, fileName: resolved.fileName } as PublicUrlFile);
-  const resolvedFile = { fileName: resolved.fileName, contentType: resolved.contentType, base64: resolved.base64, contentLength: resolved.contentLength, url: resolved.url };
+  assertImage({ contentType: resolved.contentType, fileName: resolved.fileName });
+  const resolvedFile = { fileName: resolved.fileName, contentType: resolved.contentType, contentLength: resolved.contentLength, url: resolved.url };
 
-  const incomingHash = sha256Hex(resolvedFile.base64);
+  const incomingHash = resolved.filePath ? await client.hashLocalFile(resolved.filePath) : sha256Hex(resolved.base64 ?? "");
   let existingId: string | undefined;
   if (dedupe) {
     for (const att of attachments) {
@@ -411,10 +427,9 @@ export async function ensurePrimaryPhoto(client: HomeboxClient, token: string, i
         if (!isPhotoAttachment(att)) continue;
         const attId = readId(att);
         if (!attId) continue;
-        const downloaded = await client.downloadAttachment(token, input.itemId, attId).catch(() => undefined);
-        const dlBase64 = (downloaded as { base64?: string } | undefined)?.base64;
-        if (!dlBase64) continue;
-        if (sha256Hex(dlBase64) === incomingHash) {
+        const downloadedHash = await client.hashEntityAttachment(token, input.itemId, attId).catch(() => undefined);
+        if (!downloadedHash) continue;
+        if (downloadedHash === incomingHash) {
           existingId = attId;
           warnings.push(`reused existing attachment by content hash: ${att.title ?? attId}`);
           break;
@@ -433,7 +448,9 @@ export async function ensurePrimaryPhoto(client: HomeboxClient, token: string, i
     return { itemId: input.itemId, primary: true, source: "existing", url: resolvedFile.url, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, contentLength: resolvedFile.contentLength, attachment: resultAttachment, warnings, reused: true, primaryAttachmentId };
   }
 
-  const uploadResponse = await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolvedFile.fileName, base64: resolvedFile.base64, contentType: resolvedFile.contentType, primary: true });
+  const uploadResponse = resolved.filePath
+    ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, primary: true })
+    : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolvedFile.fileName, base64: resolved.base64 as string, contentType: resolvedFile.contentType, primary: true });
   const attachment = await resolveUploadedAttachment(client, token, input.itemId, attachments, uploadResponse, resolvedFile.fileName);
   resultAttachment = attachment;
   primaryAttachmentId = readId(toRecord(attachment));

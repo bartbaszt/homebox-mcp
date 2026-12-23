@@ -34,6 +34,11 @@ contain breaking changes to configuration or tool contracts.
   cannot reach Homebox titles.
 - HEIC/HEIF photo input is decoded and normalized to JPEG for `filePath`, `base64` and
   public URL sources, using `heic-convert`.
+- Photo workflow `filePath` uploads stream JPEG/PNG/WebP from disk and deduplicate by a
+  streamed SHA-256 hash. HEIC/HEIF is still decoded to JPEG because the converter needs the
+  whole image.
+- `saveTo`/`saveDirectory` attachment downloads stream the response to disk instead of
+  buffering it, enforce the download limit while writing, and remove partial files on error.
 - Real Homebox write E2E coverage (gated by `HOMEBOX_E2E_DESTRUCTIVE=1`): creates its own
   items, uploads and saves an attachment, runs a workflow, verifies deletion, and cleans up
   in `afterAll`.

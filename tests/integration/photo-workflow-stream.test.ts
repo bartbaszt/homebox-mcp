@@ -1,0 +1,99 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import type { AppConfig } from "../../src/config.js";
+import { startServer, type StartedServer } from "../../src/server.js";
+import { json, startMockHomebox, type MockHomeboxServer } from "../support/mock-homebox.js";
+
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("PNGDATA")]);
+
+let mock: MockHomeboxServer | undefined;
+let started: StartedServer | undefined;
+let localRoot: string;
+
+beforeEach(async () => {
+  localRoot = await mkdtemp(join(tmpdir(), "homebox-photo-stream-"));
+});
+
+afterEach(async () => {
+  await started?.close();
+  await mock?.close();
+  await rm(localRoot, { recursive: true, force: true });
+  started = undefined;
+  mock = undefined;
+});
+
+describe("photo workflow streaming", () => {
+  it("streams a filePath primary photo upload", async () => {
+    await writeFile(join(localRoot, "photo.png"), PNG);
+    const { client } = await connectClient((req, res) => {
+      if (req.method === "GET" && req.path === "/api/v1/entities/item-1") return json(res, 200, { id: "item-1", attachments: [] });
+      if (req.method === "POST" && req.path === "/api/v1/entities/item-1/attachments") {
+        return json(res, 201, { id: "att-1", title: "photo.png", type: "photo", mimeType: "image/png", primary: true });
+      }
+      json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });
+    });
+
+    const result = await client.callTool({ name: "homebox_upload_primary_photo_from_file", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png" } });
+
+    expect(result.isError).not.toBe(true);
+    const upload = mock?.requests.find((request) => request.method === "POST" && request.path === "/api/v1/entities/item-1/attachments");
+    expect(upload?.bodyText).toContain('filename="photo.png"');
+    expect(upload?.bodyText).toContain("PNGDATA");
+
+    await client.close();
+  });
+
+  it("hashes a filePath photo without buffering it and reuses a hash match", async () => {
+    await writeFile(join(localRoot, "photo.png"), PNG);
+    const { client } = await connectClient((req, res) => {
+      if (req.method === "GET" && req.path === "/api/v1/entities/item-1") {
+        return json(res, 200, { id: "item-1", attachments: [{ id: "att-old", title: "old.png", type: "photo", mimeType: "image/png" }] });
+      }
+      if (req.method === "GET" && req.path === "/api/v1/entities/item-1/attachments/att-old") {
+        res.statusCode = 200;
+        res.setHeader("content-type", "image/png");
+        res.end(PNG);
+        return;
+      }
+      if (req.method === "PUT" && req.path === "/api/v1/entities/item-1/attachments/att-old") {
+        return json(res, 200, { id: "att-old", primary: true, type: "photo" });
+      }
+      json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });
+    });
+
+    const result = await client.callTool({ name: "homebox_ensure_primary_photo", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png" } });
+
+    expect(result.isError).not.toBe(true);
+    expect(JSON.stringify(result.structuredContent)).toContain("att-old");
+    expect(mock?.requests.some((request) => request.method === "POST" && request.path === "/api/v1/entities/item-1/attachments")).toBe(false);
+
+    await client.close();
+  });
+});
+
+async function connectClient(handler: Parameters<typeof startMockHomebox>[0]): Promise<{ client: Client }> {
+  mock = await startMockHomebox(handler);
+  started = await startServer(testConfig(mock.url, localRoot));
+
+  const client = new Client({ name: "homebox-photo-stream-test", version: "0.1.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(started.url)));
+  return { client };
+}
+
+function testConfig(homeboxBaseUrl: string, localFileRoot: string): AppConfig {
+  return {
+    homeboxBaseUrl,
+    host: "127.0.0.1",
+    port: 0,
+    mcpPath: "/mcp",
+    localFileRoot,
+    timeoutMs: 5_000,
+    maxUploadBytes: 1024 * 1024,
+    maxDownloadBytes: 1024 * 1024,
+  };
+}
