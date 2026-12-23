@@ -96,6 +96,7 @@ export function createRuntime(config = loadConfig()): RuntimeState {
       config.maxUploadBytes,
       config.maxDownloadBytes,
       config.localFileRoot,
+      config.readOnly ?? false,
     ),
     sessions,
     oauth: new OAuthStore({
@@ -120,9 +121,13 @@ export function createMcpServer(state: RuntimeState, connectionSession?: Connect
   const server = new McpServer(
     { name: "homebox-mcp", version: SERVER_VERSION },
     {
-      instructions: state.defaultSessionKey
-        ? "A default Homebox session is configured from HOMEBOX_TOKEN; call tools without sessionKey. If it expires, use homebox_login. This server targets one configured Homebox instance. Collections are Homebox groups."
-        : "Use the OAuth-authorized MCP connection by default. If OAuth is not configured, use homebox_login and pass sessionKey to later tools. This server targets one configured Homebox instance. Collections are Homebox groups.",
+      instructions: `${
+        state.defaultSessionKey
+          ? "A default Homebox session is configured from HOMEBOX_TOKEN; call tools without sessionKey. If it expires, use homebox_login."
+          : "Use the OAuth-authorized MCP connection by default. If OAuth is not configured, use homebox_login and pass sessionKey to later tools."
+      } This server targets one configured Homebox instance. Collections are Homebox groups.${
+        state.config.readOnly ? " The server is in read-only mode (HOMEBOX_MCP_READ_ONLY): Homebox writes are rejected." : ""
+      }`,
     },
   );
   const toolState = { homebox: state.homebox, sessions: state.sessions, connectionSession, defaultSessionKey: state.defaultSessionKey };
@@ -153,6 +158,7 @@ export function createHttpApp(state: RuntimeState): express.Express {
       authRequired: Boolean(state.config.apiToken || oauthConfig(state.config).enabled),
       oauthEnabled: oauthConfig(state.config).enabled,
       oauthStorage: state.config.dataDir ? "disk" : "memory",
+      readOnly: Boolean(state.config.readOnly),
       license: "AGPL-3.0-or-later",
       sourceUrl: "https://github.com/bartbaszt/homebox-mcp",
     });

@@ -162,6 +162,10 @@ Optional local photo access:
 
 - `HOMEBOX_MCP_LOCAL_FILE_ROOT`: optional root enabling workflow `filePath` photo uploads and attachment download `saveTo`/`saveDirectory`. Without it, both are disabled. Resolved files must remain beneath this root. Never point it at `HOMEBOX_MCP_DATA_DIR` or another directory containing OAuth data or secrets.
 
+Optional safety control:
+
+- `HOMEBOX_MCP_READ_ONLY`: set to `true` to reject every Homebox write at the client layer, including `homebox_api_request` and destructive actions. Reads, tool discovery, login and logout still work. `GET /health` reports `readOnly`. This is defense in depth, not a replacement for Homebox authorization.
+
 ChatGPT connects to the public `/mcp` URL. On first auth, the browser form logs into Homebox once, the password is discarded, and ChatGPT stores the OAuth token pair in connector settings. Tool calls can then omit `sessionKey` and raw Homebox tokens.
 
 When using MCP OAuth, tool inputs `sessionKey` and raw `token` are rejected so one OAuth connector cannot use another user's in-memory session.

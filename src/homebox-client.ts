@@ -117,6 +117,7 @@ export class HomeboxClient {
     private readonly maxUploadBytes: number,
     private readonly maxDownloadBytes: number,
     private readonly localFileRoot?: string,
+    private readonly readOnly = false,
   ) {}
 
   async status(): Promise<unknown> {
@@ -820,6 +821,9 @@ export class HomeboxClient {
   }
 
   private async rawRequest<T>(method: string, path: string, options: RequestOptions, allowRedirect: boolean, consume: (response: Response) => Promise<T>): Promise<T> {
+    if (this.readOnly && !isReadOnlyAllowed(method, path)) {
+      throw new HomeboxMcpError("validation", `Read-only mode (HOMEBOX_MCP_READ_ONLY) blocks ${method.toUpperCase()} ${path.split("?")[0]}. Disable read-only mode to make changes.`);
+    }
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
@@ -1096,6 +1100,14 @@ function pathIsWithin(root: string, candidate: string): boolean {
 
 function isRedirectStatus(status: number): boolean {
   return [301, 302, 303, 307, 308].includes(status);
+}
+
+function isReadOnlyAllowed(method: string, path: string): boolean {
+  const verb = method.toUpperCase();
+  if (verb === "GET" || verb === "HEAD" || verb === "OPTIONS") return true;
+  if (verb !== "POST") return false;
+  const pathname = path.split("?")[0];
+  return pathname === "/api/v1/users/login" || pathname === "/api/v1/users/logout" || pathname === "/api/v1/users/logout/all";
 }
 
 function headerValue(value: string | string[] | number | undefined): string | undefined {

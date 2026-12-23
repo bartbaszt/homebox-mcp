@@ -77,6 +77,7 @@ path such as `/opt/homebox-mcp/dist/index.js`.
 | `HOMEBOX_USERNAME` | Optional label for the `default` session. |
 | `HOMEBOX_MCP_TRANSPORT` | `stdio` or `http`. CLI flags override it. |
 | `HOMEBOX_MCP_LOCAL_FILE_ROOT` | Optional dedicated directory for `filePath` photo uploads and `saveTo`/`saveDirectory` attachment downloads. |
+| `HOMEBOX_MCP_READ_ONLY` | `true` blocks every Homebox write except login/logout. Reads still work. |
 | `HOMEBOX_API_TIMEOUT_MS` | Homebox request timeout. |
 | `HOMEBOX_MCP_MAX_UPLOAD_BYTES` | Upload size limit. |
 | `HOMEBOX_MCP_MAX_DOWNLOAD_BYTES` | Download size limit. |

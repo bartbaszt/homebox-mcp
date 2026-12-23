@@ -190,6 +190,10 @@ Workflow photo tools prefer public `imageUrl` or `photoUrl` values. Server-local
 
 Use full-size product images for primary photos. Do not upload externally generated thumbnails as primary photos unless the user explicitly wants the small image.
 
+## Read-Only Mode
+
+Operators can set `HOMEBOX_MCP_READ_ONLY=true` to reject every Homebox write at the client layer. This includes create, update and delete tools, destructive actions, and `homebox_api_request`. Reads, tool discovery, login and logout still work. Check `GET /health` for the `readOnly` flag. This is defense in depth for demos and audits; it does not replace Homebox user permissions.
+
 `homebox_upload_attachment` uploads base64 files as regular item attachments. If `primary=true` and `contentType` is `image/jpeg` or `image/png`, Homebox sets it as the primary item photo and may generate its own thumbnail.
 
 Photo tools:

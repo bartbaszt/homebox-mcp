@@ -33,6 +33,7 @@ export interface AppConfig {
   tlsCertPath?: string;
   dataDir?: string;
   localFileRoot?: string;
+  readOnly?: boolean;
   timeoutMs: number;
   maxUploadBytes: number;
   maxDownloadBytes: number;
@@ -214,6 +215,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: { tran
     tlsCertPath: env.HOMEBOX_MCP_TLS_CERT?.trim() || undefined,
     dataDir: env.HOMEBOX_MCP_DATA_DIR?.trim() || undefined,
     localFileRoot: env.HOMEBOX_MCP_LOCAL_FILE_ROOT?.trim() || undefined,
+    readOnly: readBool(env, "HOMEBOX_MCP_READ_ONLY"),
     timeoutMs: readInt(env, "HOMEBOX_API_TIMEOUT_MS", 30_000),
     maxUploadBytes: readInt(env, "HOMEBOX_MCP_MAX_UPLOAD_BYTES", 10 * 1024 * 1024),
     maxDownloadBytes: readInt(env, "HOMEBOX_MCP_MAX_DOWNLOAD_BYTES", 10 * 1024 * 1024),

@@ -19,6 +19,8 @@ contain breaking changes to configuration or tool contracts.
 - `saveTo`/`saveDirectory`/`fileName` options on attachment download tools. Saved files stay
   beneath `HOMEBOX_MCP_LOCAL_FILE_ROOT`, use exclusive creation, and keep base64 out of the
   model context.
+- `HOMEBOX_MCP_READ_ONLY=true` blocks all Homebox writes at the client layer while keeping
+  reads, tool discovery, login and logout available. `/health` reports the mode.
 
 ## [0.3.0] - 2026-12-23
 
