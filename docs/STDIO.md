@@ -9,6 +9,16 @@ listener, TLS, CORS or OAuth endpoints, so those settings are ignored in stdio m
 
 ## Run
 
+From npm:
+
+```powershell
+$env:HOMEBOX_BASE_URL = "https://homebox.example.com"
+$env:HOMEBOX_TOKEN = "<Homebox API token>" # optional
+npx -y @bartbaszt/homebox-mcp --stdio
+```
+
+From a local checkout:
+
 ```powershell
 npm install
 npm run build
@@ -54,8 +64,8 @@ Most stdio harnesses accept a command, arguments and environment:
 {
   "mcpServers": {
     "homebox": {
-      "command": "node",
-      "args": ["C:\\__program\\HomeboxMCP\\dist\\index.js", "--stdio"],
+      "command": "npx",
+      "args": ["-y", "@bartbaszt/homebox-mcp", "--stdio"],
       "env": {
         "HOMEBOX_BASE_URL": "https://homebox.example.com",
         "HOMEBOX_TOKEN": "<Homebox API token>"
@@ -65,8 +75,9 @@ Most stdio harnesses accept a command, arguments and environment:
 }
 ```
 
-Adjust the script path and environment for the client. On POSIX systems use a normal absolute
-path such as `/opt/homebox-mcp/dist/index.js`.
+Adjust the environment for the client. From a local checkout, use `"command": "node"` and
+`"args": ["C:\\__program\\HomeboxMCP\\dist\\index.js", "--stdio"]` instead. On POSIX systems
+use a normal absolute path such as `/opt/homebox-mcp/dist/index.js`.
 
 ## Environment
 

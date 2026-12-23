@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // homebox-mcp
 // Copyright (C) 2026 Bartłomiej Basztura
 //

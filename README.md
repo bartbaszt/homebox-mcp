@@ -22,6 +22,8 @@ This project was built with AI assistance.
 
 ## Setup
 
+From source:
+
 ```powershell
 npm install
 Copy-Item .env.example .env
@@ -29,6 +31,14 @@ Copy-Item .env.example .env
 npm run build
 npm start
 ```
+
+Or run the published package without a local checkout:
+
+```powershell
+npx -y @bartbaszt/homebox-mcp --stdio
+```
+
+The package is published on npm as `@bartbaszt/homebox-mcp` and listed in the official MCP Registry as `io.github.bartbaszt/homebox-mcp`.
 
 Required env:
 
@@ -50,11 +60,12 @@ The Node default listener is `127.0.0.1`. Docker sets `HOMEBOX_MCP_HOST=0.0.0.0`
 Claude Desktop and other stdio-only clients can launch the server directly, without `mcp-remote`:
 
 ```powershell
-npm run build
 $env:HOMEBOX_BASE_URL = "https://homebox.example.com"
 $env:HOMEBOX_TOKEN = "<Homebox API token>" # optional default session
-node dist/index.js --stdio
+npx -y @bartbaszt/homebox-mcp --stdio
 ```
+
+From a local checkout, use `npm run build` and then `node dist/index.js --stdio`.
 
 `HOMEBOX_TOKEN` pre-registers a session named `default`, so tools can be called without `sessionKey`. Without it, call `homebox_login` first and pass the returned `sessionKey`. Stdout carries the MCP protocol; diagnostics go to stderr. See [docs/STDIO.md](docs/STDIO.md) for a client configuration example.
 
