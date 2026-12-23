@@ -1,10 +1,10 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppConfig } from "../../src/config.js";
 import { startServer, type StartedServer } from "../../src/server.js";
@@ -54,15 +54,20 @@ describe("photo workflow streaming", () => {
     const fresh = join(localRoot, ".homebox-mcp-snapshot-fresh");
     const stalePart = join(localRoot, ".homebox-mcp-stale.part");
     const freshPart = join(localRoot, ".homebox-mcp-fresh.part");
+    const nestedDir = join(localRoot, "downloads");
+    const nestedPart = join(nestedDir, ".homebox-mcp-nested.part");
     const unrelated = join(localRoot, "keep.txt");
+    await mkdir(nestedDir);
     await writeFile(stale, "old");
     await writeFile(fresh, "new");
     await writeFile(stalePart, "old");
     await writeFile(freshPart, "new");
+    await writeFile(nestedPart, "old");
     await writeFile(unrelated, "keep");
     const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
     await utimes(stale, old, old);
     await utimes(stalePart, old, old);
+    await utimes(nestedPart, old, old);
 
     const { client } = await connectClient((req, res) => json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` }));
 
@@ -72,6 +77,7 @@ describe("photo workflow streaming", () => {
     expect(names).not.toContain(".homebox-mcp-stale.part");
     expect(names).toContain(".homebox-mcp-fresh.part");
     expect(names).toContain("keep.txt");
+    expect(await readdir(nestedDir)).not.toContain(".homebox-mcp-nested.part");
 
     await client.close();
   });
@@ -100,6 +106,26 @@ describe("photo workflow streaming", () => {
     expect(upload?.bodyText).toContain("PNGDATA");
     expect(upload?.bodyText).not.toContain("CHANGED");
     expect((await readdir(localRoot)).filter((name) => name.startsWith(".homebox-mcp-snapshot-"))).toEqual([]);
+
+    await client.close();
+  });
+
+  it("does not hash a filePath photo when dedupe is off", async () => {
+    await writeFile(join(localRoot, "photo.png"), PNG);
+    const { client } = await connectClient((req, res) => {
+      if (req.method === "GET" && req.path === "/api/v1/entities/item-1") return json(res, 200, { id: "item-1", attachments: [] });
+      if (req.method === "POST" && req.path === "/api/v1/entities/item-1/attachments") {
+        return json(res, 201, { id: "att-1", title: "photo.png", type: "photo", mimeType: "image/png", primary: true });
+      }
+      json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });
+    });
+    const hashSpy = vi.spyOn(started!.state.homebox, "hashLocalFile");
+
+    const result = await client.callTool({ name: "homebox_ensure_primary_photo", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png", dedupeMode: "none" } });
+
+    expect(result.isError).not.toBe(true);
+    expect(hashSpy).not.toHaveBeenCalled();
+    hashSpy.mockRestore();
 
     await client.close();
   });

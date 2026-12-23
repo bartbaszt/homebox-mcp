@@ -127,7 +127,6 @@ interface ResolvedPhotoSource {
   contentType?: string;
   base64?: string;
   contentLength?: number;
-  hash?: string;
   cleanup?: () => Promise<void>;
 }
 
@@ -346,8 +345,7 @@ async function resolveFileSource(input: PhotoUploadInput, client: HomeboxClient)
         await snapshot.cleanup();
         return { source: "file", fileName: file.fileName, contentType: file.contentType, base64: file.base64, contentLength: file.contentLength };
       }
-      const hash = await client.hashLocalFile(snapshot.filePath);
-      return { source: "file", filePath: snapshot.filePath, ...inspected, hash, cleanup: snapshot.cleanup };
+      return { source: "file", filePath: snapshot.filePath, ...inspected, cleanup: snapshot.cleanup };
     } catch (error) {
       await snapshot.cleanup();
       throw error;
@@ -431,7 +429,7 @@ export async function ensurePrimaryPhoto(client: HomeboxClient, token: string, i
 
     let incomingHash: string | undefined;
     const ensureIncomingHash = async (): Promise<string> => {
-      incomingHash ??= resolved.hash ?? (resolved.filePath ? await client.hashLocalFile(resolved.filePath) : sha256Hex(resolved.base64 ?? ""));
+      incomingHash ??= resolved.filePath ? await client.hashLocalFile(resolved.filePath) : sha256Hex(resolved.base64 ?? "");
       return incomingHash;
     };
     let existingId: string | undefined;

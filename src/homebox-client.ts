@@ -20,7 +20,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 
 import { HomeboxMcpError } from "./errors.js";
 import { HeicConverter } from "./heic-converter.js";
-import { requestSignal } from "./request-context.js";
+import { requestSignal, throwIfAborted } from "./request-context.js";
 
 export type JsonObject = Record<string, unknown>;
 export type QueryValue = string | number | boolean | null | undefined | Array<string | number | boolean>;
@@ -731,6 +731,7 @@ export class HomeboxClient {
       created = true;
       let position = 0;
       while (position < size) {
+        throwIfAborted();
         const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, size - position));
         const { bytesRead } = await source.read(chunk, 0, chunk.byteLength, position);
         if (bytesRead === 0) throw new HomeboxMcpError("validation", "Local file changed while it was being snapshotted");
@@ -770,25 +771,34 @@ export class HomeboxClient {
   async cleanupStaleTemporaryFiles(maxAgeMs = 24 * 60 * 60 * 1000): Promise<number> {
     if (!this.localFileRoot) return 0;
     const root = resolve(this.localFileRoot);
-    let entries;
-    try {
-      entries = await readdir(root, { withFileTypes: true });
-    } catch {
-      return 0;
-    }
     const cutoff = Date.now() - maxAgeMs;
+    const stack = [root];
     let removed = 0;
-    for (const entry of entries) {
-      const isTemporary = entry.name.startsWith(".homebox-mcp-snapshot-") || (entry.name.startsWith(".homebox-mcp-") && entry.name.endsWith(".part"));
-      if (!entry.isFile() || !isTemporary) continue;
-      const candidate = join(root, entry.name);
+
+    while (stack.length > 0) {
+      const directory = stack.pop() as string;
+      let entries;
       try {
-        const info = await lstat(candidate);
-        if (!info.isFile() || info.mtimeMs >= cutoff) continue;
-        await unlink(candidate);
-        removed += 1;
+        entries = await readdir(directory, { withFileTypes: true });
       } catch {
-        // A concurrent process may have removed or replaced it.
+        continue;
+      }
+      for (const entry of entries) {
+        const candidate = join(directory, entry.name);
+        if (entry.isDirectory()) {
+          stack.push(candidate);
+          continue;
+        }
+        const isTemporary = entry.name.startsWith(".homebox-mcp-snapshot-") || (entry.name.startsWith(".homebox-mcp-") && entry.name.endsWith(".part"));
+        if (!entry.isFile() || !isTemporary) continue;
+        try {
+          const info = await lstat(candidate);
+          if (!info.isFile() || info.mtimeMs >= cutoff) continue;
+          await unlink(candidate);
+          removed += 1;
+        } catch {
+          // A concurrent process may have removed or replaced it.
+        }
       }
     }
     return removed;
@@ -801,6 +811,7 @@ export class HomeboxClient {
     let remaining = size;
     try {
       while (remaining > 0) {
+        throwIfAborted();
         const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, remaining));
         const { bytesRead } = await handle.read(chunk, 0, chunk.byteLength, position);
         if (bytesRead === 0) throw new HomeboxMcpError("validation", "Local file changed while it was being hashed");
@@ -970,11 +981,11 @@ export class HomeboxClient {
 
   private async fetchPublicUrlToFile(rawUrl: string, options: SaveDownloadOptions): Promise<SavedDownload> {
     let current = publicHttpUrl(rawUrl);
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+    const externalSignal = requestSignal();
+    const { signal, clear } = timeoutSignal(this.timeoutMs, externalSignal);
     try {
       for (let redirects = 0; redirects <= 5; redirects += 1) {
-        const response = await requestPublicUrl(current, controller.signal);
+        const response = await requestPublicUrl(current, signal);
         if (isRedirectStatus(response.statusCode ?? 0)) {
           response.resume();
           const location = headerValue(response.headers.location);
@@ -1002,10 +1013,11 @@ export class HomeboxClient {
       throw new HomeboxMcpError("validation", "Public URL redirect limit exceeded");
     } catch (error) {
       if (error instanceof HomeboxMcpError) throw error;
+      if (externalSignal?.aborted) throw new HomeboxMcpError("network", "Public URL fetch was cancelled");
       if ((error as Error).name === "AbortError") throw new HomeboxMcpError("network", `Public URL fetch timed out after ${this.timeoutMs}ms`);
       throw new HomeboxMcpError("network", `Public URL fetch failed: ${(error as Error).message}`);
     } finally {
-      clearTimeout(timeout);
+      clear();
     }
   }
 
@@ -1079,6 +1091,7 @@ export class HomeboxClient {
     let written = 0;
     try {
       for await (const chunk of chunks) {
+        throwIfAborted();
         total += chunk.byteLength;
         if (total > limit) throw new HomeboxMcpError("validation", `Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES (${limit})`);
         let offset = 0;
@@ -1190,16 +1203,14 @@ export class HomeboxClient {
   }
 
   private async rawRequest<T>(method: string, path: string, options: RequestOptions, allowRedirect: boolean, consume: (response: Response) => Promise<T>): Promise<T> {
-    if (this.readOnly && !isReadOnlyAllowed(method, path)) {
-      throw new HomeboxMcpError("validation", `Read-only mode (HOMEBOX_MCP_READ_ONLY) blocks ${method.toUpperCase()} ${path.split("?")[0]}. Disable read-only mode to make changes.`);
-    }
     const streamedBody = options.body instanceof StreamedMultipartBody ? options.body : undefined;
     const externalSignal = requestSignal();
-    if (externalSignal?.aborted) throw new HomeboxMcpError("network", "Homebox API request was cancelled");
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
-    const signal = externalSignal ? AbortSignal.any([controller.signal, externalSignal]) : controller.signal;
+    const { signal, clear } = timeoutSignal(this.timeoutMs, externalSignal);
     try {
+      if (this.readOnly && !isReadOnlyAllowed(method, path)) {
+        throw new HomeboxMcpError("validation", `Read-only mode (HOMEBOX_MCP_READ_ONLY) blocks ${method.toUpperCase()} ${path.split("?")[0]}. Disable read-only mode to make changes.`);
+      }
+      if (externalSignal?.aborted) throw new HomeboxMcpError("network", "Homebox API request was cancelled");
       const headers = new Headers(options.headers);
       if (options.token) headers.set("Authorization", authHeader(options.token));
       const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
@@ -1228,7 +1239,7 @@ export class HomeboxClient {
       throw new HomeboxMcpError("network", `Homebox API request failed: ${(error as Error).message}`);
     } finally {
       if (streamedBody) await streamedBody.stream.cancel().catch(() => undefined);
-      clearTimeout(timeout);
+      clear();
     }
   }
 
@@ -1321,6 +1332,7 @@ export class HomeboxClient {
       const stream = new ReadableStream<Uint8Array>({
         pull: async (controller) => {
           try {
+            throwIfAborted();
             if (phase === "head") {
               phase = "file";
               controller.enqueue(head);
@@ -1375,6 +1387,15 @@ export function authHeader(token: string): string {
   return trimmed.startsWith("Bearer ") ? trimmed : `Bearer ${trimmed}`;
 }
 
+function timeoutSignal(timeoutMs: number, external?: AbortSignal): { signal: AbortSignal; clear: () => void } {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  return {
+    signal: external ? AbortSignal.any([controller.signal, external]) : controller.signal,
+    clear: () => clearTimeout(timeout),
+  };
+}
+
 async function requestPublicUrl(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
   const { address } = await resolveSafeAddress(hostname);
@@ -1411,11 +1432,11 @@ async function requestPublicUrl(url: URL, signal: AbortSignal): Promise<Incoming
 
 async function fetchPublicUrlLimited(rawUrl: string, timeoutMs: number, limit: number, limitLabel: string): Promise<{ url: URL; headers: IncomingMessage["headers"]; buffer: Buffer }> {
   let current = publicHttpUrl(rawUrl);
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const externalSignal = requestSignal();
+  const { signal, clear } = timeoutSignal(timeoutMs, externalSignal);
   try {
     for (let redirects = 0; redirects <= 5; redirects += 1) {
-      const response = await requestPublicUrl(current, controller.signal);
+      const response = await requestPublicUrl(current, signal);
       if (isRedirectStatus(response.statusCode ?? 0)) {
         response.resume();
         const location = headerValue(response.headers.location);
@@ -1439,10 +1460,11 @@ async function fetchPublicUrlLimited(rawUrl: string, timeoutMs: number, limit: n
     throw new HomeboxMcpError("validation", "Public URL redirect limit exceeded");
   } catch (error) {
     if (error instanceof HomeboxMcpError) throw error;
+    if (externalSignal?.aborted) throw new HomeboxMcpError("network", "Public URL fetch was cancelled");
     if ((error as Error).name === "AbortError") throw new HomeboxMcpError("network", `Public URL fetch timed out after ${timeoutMs}ms`);
     throw new HomeboxMcpError("network", `Public URL fetch failed: ${(error as Error).message}`);
   } finally {
-    clearTimeout(timeout);
+    clear();
   }
 }
 
@@ -1467,6 +1489,7 @@ async function readFetchResponseLimited(response: Response, limit: number, messa
   let total = 0;
   try {
     while (true) {
+      throwIfAborted();
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
@@ -1505,6 +1528,7 @@ async function readIncomingLimited(response: IncomingMessage, limit: number, mes
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of response) {
+    throwIfAborted();
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
     total += buffer.byteLength;
     if (total > limit) {
@@ -1520,6 +1544,7 @@ async function readFileHandleLimited(handle: FileHandle, limit: number): Promise
   const chunks: Buffer[] = [];
   let total = 0;
   while (true) {
+    throwIfAborted();
     const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, limit + 1 - total));
     const { bytesRead } = await handle.read(chunk, 0, chunk.byteLength, total);
     if (bytesRead === 0) break;

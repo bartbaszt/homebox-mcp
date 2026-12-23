@@ -15,7 +15,7 @@ import type { ToolProfile } from "./config.js";
 import type { HomeboxClient, JsonObject, QueryValue } from "./homebox-client.js";
 import type { ConnectionSessionRef, SessionStore } from "./session-store.js";
 import { HomeboxMcpError, toSafeError } from "./errors.js";
-import { runWithRequestSignal } from "./request-context.js";
+import { requestSignal, runWithRequestSignal } from "./request-context.js";
 import { cleanupDuplicatePhotos, createItemFull, ensurePrimaryPhoto, findOrCreateLocation, replacePrimaryPhoto, resolveTags, uploadPrimaryPhoto, upsertItemsBulk, type BulkUpsertInput, type ItemWorkflowInput } from "./workflows.js";
 
 export interface ToolState {
@@ -359,8 +359,12 @@ function createToolRegistrar(server: McpServer, profile: ToolProfile): ToolRegis
     config: MinimalToolConfig,
     handler: MinimalToolHandler,
   ) => unknown;
-  const withRequestSignal = (handler: MinimalToolHandler): MinimalToolHandler => (args, extra) =>
-    runWithRequestSignal((extra as { signal?: AbortSignal } | undefined)?.signal, () => handler(args, extra));
+  const withRequestSignal = (handler: MinimalToolHandler): MinimalToolHandler => (args, extra) => {
+    const connectionSignal = requestSignal();
+    const handlerSignal = (extra as { signal?: AbortSignal } | undefined)?.signal;
+    const signal = connectionSignal && handlerSignal ? AbortSignal.any([connectionSignal, handlerSignal]) : handlerSignal ?? connectionSignal;
+    return runWithRequestSignal(signal, () => handler(args, extra));
+  };
   const registerTool = (name: string, config: MinimalToolConfig, handler: MinimalToolHandler): unknown => {
     const readOnly = config.annotations?.readOnlyHint === true;
     const allowed =

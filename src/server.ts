@@ -22,6 +22,7 @@ import express, { type NextFunction, type Request, type RequestHandler, type Res
 import { type AppConfig, type OAuthConfig, loadConfig, loadTlsConfig, validateConfigSecurity } from "./config.js";
 import { HomeboxMcpError } from "./errors.js";
 import { HomeboxClient } from "./homebox-client.js";
+import { runWithRequestSignal } from "./request-context.js";
 import { OAuthError, OAuthStore } from "./oauth-store.js";
 import type { ConnectionSessionRef, HomeboxSession } from "./session-store.js";
 import { SessionStore } from "./session-store.js";
@@ -182,13 +183,15 @@ export function createHttpApp(state: RuntimeState): express.Express {
 
   app.all(state.config.mcpPath, mcpRateLimit, requireMcpAuth(state), mcpJsonParser, async (req, res, next) => {
     try {
+      const disconnect = new AbortController();
       const server = createMcpServer(state, connectionSessionRef(req));
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
       res.on("close", () => {
+        disconnect.abort();
         void Promise.allSettled([transport.close(), server.close()]);
       });
       await server.connect(transport);
-      await transport.handleRequest(req, res, req.body);
+      await runWithRequestSignal(disconnect.signal, () => transport.handleRequest(req, res, req.body));
     } catch (error) {
       next(error);
     }

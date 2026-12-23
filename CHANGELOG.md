@@ -76,6 +76,12 @@ contain breaking changes to configuration or tool contracts.
   `.homebox-mcp-snapshot-*` plus `.homebox-mcp-*.part` files older than 24 hours are removed
   at startup.
 - Download publication reports when the filesystem does not support hard links.
+- Streamed multipart bodies are cancelled on every exit path, including read-only
+  rejection and an already-aborted request.
+- External URL fetches and local hash, snapshot and save loops honor MCP cancellation.
+- Photo hashing is computed only when a dedupe mode compares hashes.
+- HEIC concurrency slots are released after the worker terminates.
+- Startup temporary-file cleanup recurses into subdirectories without following symlinks.
 
 ## [0.3.0] - 2026-12-23
 

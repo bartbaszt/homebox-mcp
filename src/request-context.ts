@@ -8,6 +8,8 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 
+import { HomeboxMcpError } from "./errors.js";
+
 const storage = new AsyncLocalStorage<AbortSignal | undefined>();
 
 export function runWithRequestSignal<T>(signal: AbortSignal | undefined, fn: () => T): T {
@@ -19,5 +21,5 @@ export function requestSignal(): AbortSignal | undefined {
 }
 
 export function throwIfAborted(): void {
-  storage.getStore()?.throwIfAborted();
+  if (storage.getStore()?.aborted) throw new HomeboxMcpError("network", "Operation was cancelled");
 }

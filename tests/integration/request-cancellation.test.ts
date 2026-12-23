@@ -1,7 +1,8 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { AppConfig } from "../../src/config.js";
@@ -43,13 +44,17 @@ describe("request cancellation", () => {
 
   it("propagates a tool-call abort to the Homebox request", async () => {
     let received!: () => void;
+    let closed!: () => void;
     const requestSeen = new Promise<void>((resolve) => {
       received = resolve;
     });
+    const connectionClosed = new Promise<void>((resolve) => {
+      closed = resolve;
+    });
     mock = await startMockHomebox((req, res) => {
       if (req.method === "GET" && req.path === "/api/v1/status") {
+        res.on("close", closed);
         received();
-        res.on("close", () => undefined);
         return;
       }
       json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });
@@ -64,6 +69,25 @@ describe("request cancellation", () => {
     controller.abort();
 
     await expect(pending).rejects.toBeDefined();
+    // The SDK aborts the caller-side request but does not close the HTTP transport;
+    // closing it is what a harness does when it terminates the request context.
+    await client.close();
+    client = undefined;
+    expect(await within(connectionClosed, 2_000), "mock Homebox connection closed before timeout").toBe(true);
+  });
+
+  it("stops local file work with an aborted signal", async () => {
+    const root = await mkdtemp(join(tmpdir(), "homebox-cancel-"));
+    try {
+      await writeFile(join(root, "file.bin"), Buffer.alloc(256 * 1024));
+      const homebox = new HomeboxClient("http://127.0.0.1:1", 5_000, 1024 * 1024, 1024 * 1024, root);
+      const controller = new AbortController();
+      controller.abort();
+
+      await expect(runWithRequestSignal(controller.signal, () => homebox.hashLocalFile("file.bin"))).rejects.toThrow(/cancelled/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("does not start a HEIC worker with an aborted signal", async () => {
@@ -75,6 +99,13 @@ describe("request cancellation", () => {
     await expect(converter.convert(heic, controller.signal)).rejects.toThrow(/cancelled/);
   });
 });
+
+async function within(promise: Promise<void>, ms: number): Promise<boolean> {
+  return Promise.race([
+    promise.then(() => true),
+    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms)),
+  ]);
+}
 
 function testConfig(homeboxBaseUrl: string): AppConfig {
   return {

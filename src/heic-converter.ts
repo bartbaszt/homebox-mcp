@@ -90,9 +90,11 @@ export class HeicConverter {
         settled = true;
         signal?.removeEventListener("abort", onAbort);
         if (timer) clearTimeout(timer);
-        void worker.terminate().catch(() => undefined);
-        if (error) reject(error);
-        else resolve(value as Buffer);
+        void (async () => {
+          await worker.terminate().catch(() => undefined);
+          if (error) reject(error);
+          else resolve(value as Buffer);
+        })();
       };
 
       if (signal?.aborted) {
