@@ -97,6 +97,7 @@ export function createRuntime(config = loadConfig()): RuntimeState {
       config.maxDownloadBytes,
       config.localFileRoot,
       config.readOnly ?? false,
+      config.allowLocalWrites ?? !(config.readOnly ?? false),
     ),
     sessions,
     oauth: new OAuthStore({
@@ -165,6 +166,7 @@ export function createHttpApp(state: RuntimeState): express.Express {
       oauthEnabled: oauthConfig(state.config).enabled,
       oauthStorage: state.config.dataDir ? "disk" : "memory",
       readOnly: Boolean(state.config.readOnly),
+      allowLocalWrites: Boolean(state.config.allowLocalWrites ?? !state.config.readOnly),
       toolProfile: state.config.toolProfile ?? "full",
       license: "AGPL-3.0-or-later",
       sourceUrl: "https://github.com/bartbaszt/homebox-mcp",

@@ -194,6 +194,8 @@ Use full-size product images for primary photos. Do not upload externally genera
 
 Operators can set `HOMEBOX_MCP_READ_ONLY=true` to reject every Homebox write at the client layer. This includes create, update and delete tools, destructive actions, and `homebox_api_request`. Reads, tool discovery, login and logout still work. Check `GET /health` for the `readOnly` flag. This is defense in depth for demos and audits; it does not replace Homebox user permissions.
 
+Local file saves are separate. `HOMEBOX_MCP_ALLOW_LOCAL_WRITES` controls `saveTo`/`saveDirectory` downloads beneath `HOMEBOX_MCP_LOCAL_FILE_ROOT`. When unset it defaults to the opposite of read-only: read-only mode blocks local saves, and normal mode allows them. Set it to `true` to save files while Homebox stays read-only, or `false` to block saves in normal mode. `GET /health` reports `allowLocalWrites`.
+
 ## Destructive Confirmations
 
 Destructive tools require `confirm=true` in the tool call. This covers explicit deletes, duplicate-photo cleanup, inventory wipe, time-field zeroing, group-member removal, `homebox_ensure_primary_photo` with `cleanupDuplicates=true`, `homebox_replace_primary_photo` unless `deletePreviousPrimary=false`, and `homebox_api_request` with POST, PUT, PATCH or DELETE. A call without confirmation returns an error and does not reach Homebox. The tools also keep their MCP `destructiveHint` annotations.

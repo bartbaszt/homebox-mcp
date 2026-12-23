@@ -130,6 +130,7 @@ export class HomeboxClient {
     private readonly maxDownloadBytes: number,
     private readonly localFileRoot?: string,
     private readonly readOnly = false,
+    private readonly allowLocalWrites = true,
   ) {}
 
   async status(): Promise<unknown> {
@@ -775,6 +776,9 @@ export class HomeboxClient {
   }
 
   async saveDownload(file: DownloadedFile, options: SaveDownloadOptions): Promise<SavedDownload> {
+    if (!this.allowLocalWrites) {
+      throw new HomeboxMcpError("validation", "Local file writes are disabled. Set HOMEBOX_MCP_ALLOW_LOCAL_WRITES=true or omit saveTo/saveDirectory.");
+    }
     if (!this.localFileRoot) {
       throw new HomeboxMcpError("validation", "saveTo/saveDirectory is disabled. Configure HOMEBOX_MCP_LOCAL_FILE_ROOT to enable saving downloads.");
     }

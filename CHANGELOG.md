@@ -26,6 +26,8 @@ contain breaking changes to configuration or tool contracts.
   small tool budgets.
 - `HOMEBOX_MCP_READ_ONLY=true` blocks all Homebox writes at the client layer while keeping
   reads, tool discovery, login and logout available. `/health` reports the mode.
+- `HOMEBOX_MCP_ALLOW_LOCAL_WRITES` separates local `saveTo`/`saveDirectory` downloads from
+  Homebox read-only mode. It defaults to `!HOMEBOX_MCP_READ_ONLY`; `/health` reports it.
 - Tool-surface tests covering every registered tool and every `core`/`attachments` profile
   member, plus a streamed-upload failure test for a file that shrinks mid-transfer.
 - Attachment upload file names are sanitized before multipart encoding, so path separators

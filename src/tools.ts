@@ -962,7 +962,7 @@ function registerEntityAttachmentTools(server: McpServer, state: ToolState): voi
       description: "Download entity attachment via GET /api/v1/entities/{id}/attachments/{attachmentId}; returns base64 within configured size limit. For image content types, returns image content viewable by multimodal models. Set saveTo or saveDirectory to write the file beneath HOMEBOX_MCP_LOCAL_FILE_ROOT instead and keep base64 out of the model context.",
       inputSchema: { ...authInput, entityId, attachmentId, ...saveDownloadInput },
       outputSchema: downloadedEntityAttachmentOutput,
-      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) =>
       toolResult(
@@ -1155,7 +1155,7 @@ function registerAttachmentTools(server: McpServer, state: ToolState): void {
       description: "Download an attachment and return base64 content within configured size limit. For image attachments, returns image content viewable by multimodal models. Set saveTo or saveDirectory to write the file beneath HOMEBOX_MCP_LOCAL_FILE_ROOT instead and keep base64 out of the model context.",
       inputSchema: { ...authInput, itemId, attachmentId, ...saveDownloadInput },
       outputSchema: downloadedAttachmentOutput,
-      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) =>
       toolResult(

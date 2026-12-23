@@ -35,6 +35,8 @@ export interface AppConfig {
   dataDir?: string;
   localFileRoot?: string;
   readOnly?: boolean;
+  /** Allows saveTo/saveDirectory downloads to write beneath HOMEBOX_MCP_LOCAL_FILE_ROOT. Defaults to !readOnly. */
+  allowLocalWrites?: boolean;
   /** Tool surface exposed over MCP. Defaults to full. */
   toolProfile?: ToolProfile;
   timeoutMs: number;
@@ -209,6 +211,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: { tran
 
   const apiToken = env.HOMEBOX_MCP_API_TOKEN?.trim() || undefined;
   const host = env.HOMEBOX_MCP_HOST?.trim() || "127.0.0.1";
+  const readOnly = readBool(env, "HOMEBOX_MCP_READ_ONLY");
   const config: AppConfig = {
     homeboxBaseUrl,
     transport,
@@ -225,7 +228,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: { tran
     tlsCertPath: env.HOMEBOX_MCP_TLS_CERT?.trim() || undefined,
     dataDir: env.HOMEBOX_MCP_DATA_DIR?.trim() || undefined,
     localFileRoot: env.HOMEBOX_MCP_LOCAL_FILE_ROOT?.trim() || undefined,
-    readOnly: readBool(env, "HOMEBOX_MCP_READ_ONLY"),
+    readOnly,
+    allowLocalWrites: readBool(env, "HOMEBOX_MCP_ALLOW_LOCAL_WRITES", !readOnly),
     toolProfile: readToolProfile(env),
     timeoutMs: readInt(env, "HOMEBOX_API_TIMEOUT_MS", 30_000),
     maxUploadBytes: readInt(env, "HOMEBOX_MCP_MAX_UPLOAD_BYTES", 10 * 1024 * 1024),
