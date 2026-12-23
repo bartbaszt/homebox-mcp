@@ -8,8 +8,14 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-23
+
 ### Added
 
+- npm distribution as `@bartbaszt/homebox-mcp` with a `homebox-mcp` CLI shim, plus
+  `server.json` metadata for the official MCP Registry (`io.github.bartbaszt/homebox-mcp`).
+- GitHub Actions release workflow that publishes the npm package through trusted
+  publishing (OIDC) and then the MCP Registry entry.
 - Per-IP and per-principal rate limits on `/health`, OAuth metadata, the authorize page,
   `/mcp`, `/mcp/sse` and `/mcp/messages`, configurable with
   `HOMEBOX_MCP_IP_RATE_LIMIT_PER_MINUTE` and `HOMEBOX_MCP_PRINCIPAL_RATE_LIMIT_PER_MINUTE`.
@@ -219,7 +225,8 @@ releases, `edge` follows `master`.
 - SSRF-safe public URL fetching with per-redirect address validation and hard byte limits.
 - Open SSE streams follow refresh-token rotation and close when the OAuth grant is revoked.
 
-[Unreleased]: https://github.com/bartbaszt/homebox-mcp/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/bartbaszt/homebox-mcp/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/bartbaszt/homebox-mcp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/bartbaszt/homebox-mcp/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/bartbaszt/homebox-mcp/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/bartbaszt/homebox-mcp/compare/v0.1.0...v0.2.0
