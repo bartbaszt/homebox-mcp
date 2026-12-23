@@ -34,6 +34,10 @@ contain breaking changes to configuration or tool contracts.
 - Attachment and photo tools return an error when Homebox reports success but does not store the file.
   Homebox v0.27.1 does this when several writes run at the same time. `homebox_replace_primary_photo`
   then keeps the previous photo, even if another file was added to the item in the meantime.
+- Setting the primary photo or updating an attachment no longer clears its title. The lost title also
+  made `homebox_ensure_primary_photo` and repeated imports with a photo upload a duplicate. A photo that
+  lost its title is now recognized by its content and gets the title back; duplicates that already
+  exist have to be deleted with `homebox_delete_attachment`.
 
 ### Added
 

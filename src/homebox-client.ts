@@ -476,8 +476,14 @@ export class HomeboxClient {
     return { entityId, attachmentId, ...file };
   }
 
+  /** Homebox replaces title, type and primary together, so fields missing in the body keep their current value. */
   async updateEntityAttachment(token: string, entityId: string, attachmentId: string, body: JsonObject): Promise<unknown> {
-    return this.request("PUT", `/api/v1/entities/${encodeURIComponent(entityId)}/attachments/${encodeURIComponent(attachmentId)}`, { token, body });
+    let payload = body;
+    if (["title", "type", "primary"].some((field) => body[field] === undefined)) {
+      const current = attachmentsOf(await this.getEntity(token, entityId)).find(({ id }) => id === attachmentId);
+      if (current) payload = { title: current.title, type: current.type, primary: current.primary, ...body };
+    }
+    return this.request("PUT", `/api/v1/entities/${encodeURIComponent(entityId)}/attachments/${encodeURIComponent(attachmentId)}`, { token, body: payload });
   }
 
   async deleteEntityAttachment(token: string, entityId: string, attachmentId: string): Promise<unknown> {

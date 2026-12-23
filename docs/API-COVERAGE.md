@@ -118,7 +118,7 @@ Purchase, serial, notes and custom-field updates require `homebox_update_item`, 
 - `homebox_upload_entity_attachment`: `POST /api/v1/entities/{id}/attachments` with multipart `file` from base64 or a streamed local `filePath`.
 - `homebox_create_external_entity_attachment`: `POST /api/v1/entities/{id}/attachments/external` (HTTP(S) link attachments, no blob storage).
 - `homebox_download_entity_attachment`: `GET /api/v1/entities/{id}/attachments/{attachmentId}`. Optional `saveTo` or `saveDirectory` writes beneath `HOMEBOX_MCP_LOCAL_FILE_ROOT` instead of returning base64; `fileName` names saveDirectory output.
-- `homebox_update_entity_attachment`: `PUT /api/v1/entities/{id}/attachments/{attachmentId}`.
+- `homebox_update_entity_attachment`: `PUT /api/v1/entities/{id}/attachments/{attachmentId}`. Homebox clears omitted fields, so missing `title`, `type` and `primary` are filled with their current values.
 - `homebox_delete_entity_attachment`: `DELETE /api/v1/entities/{id}/attachments/{attachmentId}`.
 
 ## Entity Maintenance
@@ -180,7 +180,7 @@ Locations are entities queried via `/api/v1/entities?isLocation=true`.
 - `homebox_download_attachment`: `GET /api/v1/entities/{id}/attachments/{attachmentId}`. Supports the same `saveTo`/`saveDirectory`/`fileName` options.
 - `homebox_upload_attachment`: `POST /api/v1/entities/{id}/attachments` with multipart file from base64.
 - `homebox_delete_attachment`: `DELETE /api/v1/entities/{id}/attachments/{attachmentId}`.
-- `homebox_set_primary_attachment`: `PUT /api/v1/entities/{id}/attachments/{attachmentId}` with `{ primary: true }`.
+- `homebox_set_primary_attachment`: `PUT /api/v1/entities/{id}/attachments/{attachmentId}` with `{ primary: true, type: "photo" }` and the current title.
 
 ## Maintenance
 

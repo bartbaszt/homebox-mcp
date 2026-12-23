@@ -51,7 +51,7 @@ Coverage:
 - Location listing via `/entities?isLocation=true` and `createLocation` sending the location `entityTypeId`.
 - Tag CRUD (`/tags/{id}`).
 - Full entity update via GET-merge-PUT preserving custom fields and tags, converting `parent` to `parentId`.
-- `setPrimaryAttachment` routes to `PUT /entities/{id}/attachments/{att}` with `{primary:true}`.
+- `setPrimaryAttachment` and attachment updates send title, type and primary together, because Homebox clears omitted fields.
 - Workflow helpers for tag resolution, location creation, full entity creation, bulk upsert, primary photo replacement and public URL validation.
 - Workflow data-loss regressions against a stateful fake Homebox (`tests/support/fake-homebox.ts`): item matching, half-failed creation and location creation. The fake rejects request keys and query parameters that Homebox v0.27.1 would silently drop.
 - Lost uploads: an upload that Homebox confirms but does not store is reported as an error, also next to parallel uploads and for file names that Homebox changes.

@@ -163,6 +163,7 @@ describe("photo workflow streaming", () => {
 
     expect(result.isError).not.toBe(true);
     expect(JSON.stringify(result.structuredContent)).toContain("att-old");
+    expect(mock?.requests.find((request) => request.method === "PUT")?.body).toEqual({ title: "old.png", type: "photo", primary: true });
     expect(mock?.requests.some((request) => request.method === "POST" && request.path === "/api/v1/entities/item-1/attachments")).toBe(false);
 
     await client.close();
@@ -196,11 +197,14 @@ describe("photo workflow streaming", () => {
     await client.close();
   });
 
-  it("reuses a same-named photo when the content hash matches", async () => {
+  it.each([
+    { photo: "a same-named photo", title: "photo.png" },
+    { photo: "a photo without a title", title: "" },
+  ])("reuses $photo when the content hash matches and keeps it titled", async ({ title }) => {
     await writeFile(join(localRoot, "photo.png"), PNG);
     const { client } = await connectClient((req, res) => {
       if (req.method === "GET" && req.path === "/api/v1/entities/item-1") {
-        return json(res, 200, { id: "item-1", attachments: [{ id: "att-old", title: "photo.png", type: "photo", mimeType: "image/png" }] });
+        return json(res, 200, { id: "item-1", attachments: [{ id: "att-old", title, type: "photo", mimeType: "image/png" }] });
       }
       if (req.method === "GET" && req.path === "/api/v1/entities/item-1/attachments/att-old") {
         res.statusCode = 200;
@@ -218,6 +222,7 @@ describe("photo workflow streaming", () => {
 
     expect(result.isError).not.toBe(true);
     expect(JSON.stringify(result.structuredContent)).toContain("att-old");
+    expect(mock?.requests.find((request) => request.method === "PUT")?.body).toEqual({ title: "photo.png", type: "photo", primary: true });
     expect(mock?.requests.some((request) => request.method === "POST" && request.path === "/api/v1/entities/item-1/attachments")).toBe(false);
 
     await client.close();

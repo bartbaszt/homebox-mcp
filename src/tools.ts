@@ -1001,7 +1001,7 @@ function registerEntityAttachmentTools(server: ToolRegistrar, state: ToolState):
     {
       title: "Update Entity Attachment",
       description: "Update entity attachment metadata via PUT /api/v1/entities/{id}/attachments/{attachmentId}.",
-      inputSchema: { ...collectionInput, entityId, attachmentId, body: jsonObject.describe("Attachment update payload: primary, title, type.") },
+      inputSchema: { ...collectionInput, entityId, attachmentId, body: jsonObject.describe("Attachment update payload: primary, title, type. Omitted fields keep their value.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     (args) => toolResult(() => state.homebox.updateEntityAttachment(tokenFrom(args, state), args.entityId, args.attachmentId, args.body as JsonObject), "Entity attachment updated"),

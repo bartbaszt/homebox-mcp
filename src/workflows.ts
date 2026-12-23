@@ -470,8 +470,10 @@ export async function ensurePrimaryPhoto(client: HomeboxClient, token: string, i
     if (dedupeMode !== "none") {
       const photos = attachments.filter(isPhotoAttachment);
       if (dedupeMode === "name" || dedupeMode === "name-and-hash") {
-        const named = photos.filter((att) => readString(att.title) === resolvedFile.fileName);
-        for (const att of named) {
+        const candidates = photos.filter((att) => readString(att.title) === resolvedFile.fileName);
+        // Versions up to 0.4.0 cleared the title of a reused photo, so untitled photos are compared by content.
+        if (dedupeMode === "name-and-hash") candidates.push(...photos.filter((att) => !readString(att.title)));
+        for (const att of candidates) {
           throwIfAborted();
           const attId = readId(att);
           if (!attId) continue;
@@ -483,10 +485,10 @@ export async function ensurePrimaryPhoto(client: HomeboxClient, token: string, i
           const downloadedHash = await client.hashEntityAttachment(token, input.itemId, attId).catch(() => undefined);
           if (downloadedHash === await ensureIncomingHash()) {
             existingId = attId;
-            warnings.push(`reused existing attachment by title and content hash: ${resolvedFile.fileName}`);
+            warnings.push(`reused existing attachment by ${readString(att.title) ? "title and content hash" : "content hash"}: ${resolvedFile.fileName}`);
             break;
           }
-          if (downloadedHash) warnings.push(`title matched but content differs: ${resolvedFile.fileName}`);
+          if (downloadedHash && readString(att.title)) warnings.push(`title matched but content differs: ${resolvedFile.fileName}`);
         }
       }
       if (!existingId && dedupeMode === "hash") {
@@ -510,8 +512,10 @@ export async function ensurePrimaryPhoto(client: HomeboxClient, token: string, i
     let primaryAttachmentId: string | undefined;
     if (existingId) {
       throwIfAborted();
-      await client.updateEntityAttachment(token, input.itemId, existingId, { primary: true, type: "photo" });
-      resultAttachment = attachments.find((a) => readId(a) === existingId);
+      const existing = attachments.find((a) => readId(a) === existingId);
+      const update = { title: readString(existing?.title) || resolvedFile.fileName, type: "photo", primary: true };
+      await client.updateEntityAttachment(token, input.itemId, existingId, update);
+      resultAttachment = { ...existing, ...update };
       primaryAttachmentId = existingId;
       if (input.cleanupDuplicates) await cleanupDuplicatePhotos(client, token, { itemId: input.itemId });
       return { itemId: input.itemId, primary: true, source: "existing", url: resolvedFile.url, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, contentLength: resolvedFile.contentLength, attachment: resultAttachment, warnings, reused: true, primaryAttachmentId };
