@@ -28,6 +28,8 @@ contain breaking changes to configuration or tool contracts.
   reads, tool discovery, login and logout available. `/health` reports the mode.
 - Tool-surface tests covering every registered tool and every `core`/`attachments` profile
   member, plus a streamed-upload failure test for a file that shrinks mid-transfer.
+- Attachment upload file names are sanitized before multipart encoding, so path separators
+  cannot reach Homebox titles.
 - Destructive tools require `confirm=true` before they run. This covers deletes, duplicate-photo
   cleanup, inventory wipe, time-field zeroing, member removal, and mutating
   `homebox_api_request` calls.

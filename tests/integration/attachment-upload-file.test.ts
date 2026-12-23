@@ -87,6 +87,23 @@ describe("attachment upload from local file", () => {
     await client.close();
   });
 
+  it("sanitizes path separators in uploaded file names", async () => {
+    const { client } = await connectClient();
+
+    const result = await client.callTool({
+      name: "homebox_upload_entity_attachment",
+      arguments: { token: "Bearer test-token", entityId: "entity-1", fileName: "../evil/name.txt", base64: Buffer.from("x").toString("base64") },
+    });
+
+    expect(result.isError).not.toBe(true);
+    const upload = mock?.requests.find((request) => request.method === "POST" && request.path === "/api/v1/entities/entity-1/attachments");
+    expect(upload?.bodyText).toContain('filename=".._evil_name.txt"');
+    expect(upload?.bodyText).toContain('name=".._evil_name.txt"');
+    expect(upload?.bodyText).not.toContain('filename="../evil/name.txt"');
+
+    await client.close();
+  });
+
   it("rejects filePath outside HOMEBOX_MCP_LOCAL_FILE_ROOT", async () => {
     const outside = join(localRoot, "..", `homebox-outside-${process.pid}.txt`);
     await writeFile(outside, FILE_CONTENT);

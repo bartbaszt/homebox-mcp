@@ -439,14 +439,15 @@ export class HomeboxClient {
       throw new HomeboxMcpError("validation", "Provide exactly one of base64 or filePath.");
     }
     if (!input.filePath && !input.fileName) throw new HomeboxMcpError("validation", "fileName is required with base64.");
+    const displayName = input.fileName ? safeFileName(input.fileName, "attachment") : undefined;
     const form = input.filePath !== undefined
-      ? await this.multipartFileStream("file", input.filePath, input.fileName, input.contentType, {
-          name: input.fileName,
+      ? await this.multipartFileStream("file", input.filePath, displayName, input.contentType, {
+          name: displayName,
           type: input.type,
           primary: input.primary,
         })
       : this.multipartFile("file", input.fileName as string, input.base64 as string, input.contentType, {
-          name: input.fileName,
+          name: displayName,
           type: input.type,
           primary: input.primary,
         });
@@ -959,7 +960,7 @@ export class HomeboxClient {
     const { resolvedPath, handle, size } = await this.openLocalFile(filePath);
     try {
       const boundary = `----homebox-mcp-${randomUUID()}`;
-      const name = multipartHeaderValue(fileName ?? basename(resolvedPath));
+      const name = multipartHeaderValue(safeFileName(fileName ?? basename(resolvedPath), "attachment"));
       const head = Buffer.from(
         `--${boundary}\r\n` +
           `Content-Disposition: form-data; name="${multipartHeaderValue(fieldName)}"; filename="${name}"\r\n` +
@@ -1025,7 +1026,7 @@ export class HomeboxClient {
     }
     const form = new FormData();
     const blob = new Blob([bytes], { type: contentType ?? "application/octet-stream" });
-    form.append(fieldName, blob, fileName);
+    form.append(fieldName, blob, safeFileName(fileName, "attachment"));
     for (const [key, value] of Object.entries(fields)) {
       if (value !== undefined && value !== null) form.append(key, String(value));
     }
