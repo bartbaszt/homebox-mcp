@@ -113,7 +113,7 @@ Purchase, serial, notes and custom-field updates require `homebox_update_item`, 
 ## Entity Attachments
 
 - `homebox_list_entity_attachments`: reads attachments from `GET /api/v1/entities/{id}`.
-- `homebox_upload_entity_attachment`: `POST /api/v1/entities/{id}/attachments` with multipart `file` from base64.
+- `homebox_upload_entity_attachment`: `POST /api/v1/entities/{id}/attachments` with multipart `file` from base64 or a local `filePath`.
 - `homebox_create_external_entity_attachment`: `POST /api/v1/entities/{id}/attachments/external` (HTTP(S) link attachments, no blob storage).
 - `homebox_download_entity_attachment`: `GET /api/v1/entities/{id}/attachments/{attachmentId}`. Optional `saveTo` or `saveDirectory` writes beneath `HOMEBOX_MCP_LOCAL_FILE_ROOT` instead of returning base64; `fileName` names saveDirectory output.
 - `homebox_update_entity_attachment`: `PUT /api/v1/entities/{id}/attachments/{attachmentId}`.
@@ -155,7 +155,7 @@ Purchase, serial, notes and custom-field updates require `homebox_update_item`, 
 
 Workflow entity fields include `name`, `description`, `quantity`, `purchaseTime`, `purchaseFrom`, `purchasePrice`, `manufacturer`, `modelNumber`, `serialNumber`, `notes`, `labels`, `externalAssetId`, `orderId`, `sourceUrls`, `photoUrl`, `parentId` (via `locationId`/`locationName`) and the separate v0.27 override `locationOverrideId` (sent as Homebox `locationId`).
 
-Workflow `filePath` photo input and download `saveTo`/`saveDirectory` are disabled unless the operator configures `HOMEBOX_MCP_LOCAL_FILE_ROOT`. Resolved paths are confined beneath that root. Never configure the OAuth `HOMEBOX_MCP_DATA_DIR`, or any directory containing secrets, as the local-file root.
+Workflow `filePath` photo input, attachment upload `filePath`, and download `saveTo`/`saveDirectory` are disabled unless the operator configures `HOMEBOX_MCP_LOCAL_FILE_ROOT`. Resolved paths are confined beneath that root. Never configure the OAuth `HOMEBOX_MCP_DATA_DIR`, or any directory containing secrets, as the local-file root.
 
 ## Locations, Tags, Fields
 

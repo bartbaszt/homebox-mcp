@@ -160,7 +160,7 @@ Optional browser clients:
 
 Optional local photo access:
 
-- `HOMEBOX_MCP_LOCAL_FILE_ROOT`: optional root enabling workflow `filePath` photo uploads and attachment download `saveTo`/`saveDirectory`. Without it, both are disabled. Resolved files must remain beneath this root. Never point it at `HOMEBOX_MCP_DATA_DIR` or another directory containing OAuth data or secrets.
+- `HOMEBOX_MCP_LOCAL_FILE_ROOT`: optional root enabling workflow `filePath` photo uploads, attachment upload `filePath`, and attachment download `saveTo`/`saveDirectory`. Without it, these are disabled. Resolved files must remain beneath this root. Never point it at `HOMEBOX_MCP_DATA_DIR` or another directory containing OAuth data or secrets.
 
 Optional safety control:
 
@@ -226,7 +226,7 @@ With static MCP auth or local agents:
 - Assets/barcode/QR: `homebox_get_asset_by_asset_id`, `homebox_search_from_barcode`, `homebox_create_qr_code`.
 - Workflows: `homebox_resolve_tags`, `homebox_resolve_location`, `homebox_find_or_create_location`, `homebox_create_item_full`, `homebox_upload_primary_photo_from_file`, `homebox_replace_primary_photo`, `homebox_ensure_primary_photo`, `homebox_cleanup_duplicate_photos`, `homebox_upsert_items_bulk`, `homebox_import_items_bulk`.
 
-Workflow photo tools prefer public `imageUrl`/`photoUrl` values. Server-local `filePath` is an explicit operator opt-in: it is disabled unless `HOMEBOX_MCP_LOCAL_FILE_ROOT` is configured, and resolved paths are confined beneath that root. The same root enables `saveTo`/`saveDirectory` on attachment downloads, which writes the file to disk instead of returning base64. Never expose `HOMEBOX_MCP_DATA_DIR` through this setting. Direct `base64` is the fallback.
+Workflow photo tools prefer public `imageUrl`/`photoUrl` values. Server-local `filePath` is an explicit operator opt-in: it is disabled unless `HOMEBOX_MCP_LOCAL_FILE_ROOT` is configured, and resolved paths are confined beneath that root. The same root enables `filePath` on attachment uploads and `saveTo`/`saveDirectory` on attachment downloads, so file content does not pass through the model context. Never expose `HOMEBOX_MCP_DATA_DIR` through this setting. Direct `base64` is the fallback.
 
 Homebox UI field mapping for item/entity tools:
 

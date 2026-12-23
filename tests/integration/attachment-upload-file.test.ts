@@ -1,0 +1,116 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import type { AppConfig } from "../../src/config.js";
+import { startServer, type StartedServer } from "../../src/server.js";
+import { json, startMockHomebox, type MockHomeboxServer } from "../support/mock-homebox.js";
+
+const FILE_CONTENT = "hello from disk";
+
+let mock: MockHomeboxServer | undefined;
+let started: StartedServer | undefined;
+let localRoot: string;
+
+beforeEach(async () => {
+  localRoot = await mkdtemp(join(tmpdir(), "homebox-upload-"));
+});
+
+afterEach(async () => {
+  await started?.close();
+  await mock?.close();
+  await rm(localRoot, { recursive: true, force: true });
+  started = undefined;
+  mock = undefined;
+});
+
+describe("attachment upload from local file", () => {
+  it("uploads filePath content without base64 in the arguments", async () => {
+    await writeFile(join(localRoot, "note.txt"), FILE_CONTENT);
+    const { client } = await connectClient();
+
+    const result = await client.callTool({
+      name: "homebox_upload_entity_attachment",
+      arguments: { token: "Bearer test-token", entityId: "entity-1", filePath: "note.txt" },
+    });
+
+    expect(result.isError).not.toBe(true);
+    const upload = mock?.requests.find((request) => request.method === "POST" && request.path === "/api/v1/entities/entity-1/attachments");
+    expect(upload).toBeDefined();
+    expect(upload?.bodyText).toContain("note.txt");
+    expect(upload?.bodyText).toContain(FILE_CONTENT);
+
+    await client.close();
+  });
+
+  it("rejects filePath outside HOMEBOX_MCP_LOCAL_FILE_ROOT", async () => {
+    const outside = join(localRoot, "..", `homebox-outside-${process.pid}.txt`);
+    await writeFile(outside, FILE_CONTENT);
+    try {
+      const { client } = await connectClient();
+
+      const result = await client.callTool({
+        name: "homebox_upload_entity_attachment",
+        arguments: { token: "Bearer test-token", entityId: "entity-1", filePath: outside },
+      });
+
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("HOMEBOX_MCP_LOCAL_FILE_ROOT");
+      expect(mock?.requests.some((request) => request.method === "POST")).not.toBe(true);
+
+      await client.close();
+    } finally {
+      await rm(outside, { force: true });
+    }
+  });
+
+  it("requires exactly one of base64 or filePath", async () => {
+    await writeFile(join(localRoot, "note.txt"), FILE_CONTENT);
+    const { client } = await connectClient();
+
+    const result = await client.callTool({
+      name: "homebox_upload_entity_attachment",
+      arguments: { token: "Bearer test-token", entityId: "entity-1", filePath: "note.txt", fileName: "note.txt", base64: Buffer.from(FILE_CONTENT).toString("base64") },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("Provide exactly one of base64 or filePath");
+
+    await client.close();
+  });
+});
+
+async function connectClient(): Promise<{ client: Client }> {
+  mock = await startMockHomebox((req, res) => {
+    if (req.method === "POST" && req.path === "/api/v1/entities/entity-1/attachments") {
+      json(res, 201, { id: "att-new", title: "note.txt", type: "attachment" });
+      return;
+    }
+    json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });
+  });
+  started = await startServer(testConfig(mock.url, "mcp-secret", localRoot));
+
+  const client = new Client({ name: "homebox-attachment-upload-test", version: "0.1.0" });
+  const transport = new StreamableHTTPClientTransport(new URL(started.url), {
+    requestInit: { headers: { Authorization: "Bearer mcp-secret" } },
+  });
+  await client.connect(transport);
+  return { client };
+}
+
+function testConfig(homeboxBaseUrl: string, apiToken: string, localFileRoot: string): AppConfig {
+  return {
+    homeboxBaseUrl,
+    host: "127.0.0.1",
+    port: 0,
+    mcpPath: "/mcp",
+    apiToken,
+    localFileRoot,
+    timeoutMs: 5_000,
+    maxUploadBytes: 1024 * 1024,
+    maxDownloadBytes: 1024 * 1024,
+  };
+}

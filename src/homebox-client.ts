@@ -660,8 +660,30 @@ export class HomeboxClient {
   }
 
   async readLocalPhotoFile(filePath: string, fileName?: string, contentType?: string): Promise<LocalPhotoFile> {
+    const { resolvedPath, buffer } = await this.readLocalFile(filePath);
+    const detectedType = detectImageContentType(buffer);
+    if (!detectedType) throw new HomeboxMcpError("validation", "filePath must contain a recognized image file");
+    assertMatchingImageContentType(contentType, detectedType);
+    return {
+      fileName: safeFileName(fileName ?? basename(resolvedPath)),
+      contentType: detectedType,
+      contentLength: buffer.byteLength,
+      base64: buffer.toString("base64"),
+    };
+  }
+
+  async readLocalAttachmentFile(filePath: string, fileName?: string): Promise<{ fileName: string; contentLength: number; base64: string }> {
+    const { resolvedPath, buffer } = await this.readLocalFile(filePath);
+    return {
+      fileName: safeFileName(fileName ?? basename(resolvedPath), "attachment"),
+      contentLength: buffer.byteLength,
+      base64: buffer.toString("base64"),
+    };
+  }
+
+  private async readLocalFile(filePath: string): Promise<{ resolvedPath: string; buffer: Buffer }> {
     if (!this.localFileRoot) {
-      throw new HomeboxMcpError("validation", "filePath is disabled. Configure HOMEBOX_MCP_LOCAL_FILE_ROOT to enable local photo uploads.");
+      throw new HomeboxMcpError("validation", "filePath is disabled. Configure HOMEBOX_MCP_LOCAL_FILE_ROOT to enable local file access.");
     }
     const root = resolve(this.localFileRoot);
     const requestedPath = isAbsolute(filePath) ? filePath : resolve(root, filePath);
@@ -687,15 +709,7 @@ export class HomeboxClient {
         throw new HomeboxMcpError("validation", `Local file exceeds HOMEBOX_MCP_MAX_UPLOAD_BYTES (${this.maxUploadBytes})`);
       }
       const buffer = await readFileHandleLimited(handle, this.maxUploadBytes);
-      const detectedType = detectImageContentType(buffer);
-      if (!detectedType) throw new HomeboxMcpError("validation", "filePath must contain a recognized image file");
-      assertMatchingImageContentType(contentType, detectedType);
-      return {
-        fileName: safeFileName(fileName ?? basename(resolvedPath)),
-        contentType: detectedType,
-        contentLength: buffer.byteLength,
-        base64: buffer.toString("base64"),
-      };
+      return { resolvedPath, buffer };
     } finally {
       await handle.close();
     }
@@ -1248,8 +1262,8 @@ function fileNameFromUrl(url: URL): string | undefined {
   return name || undefined;
 }
 
-function safeFileName(value: string): string {
-  return value.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim() || "photo";
+function safeFileName(value: string, fallback = "photo"): string {
+  return value.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim() || fallback;
 }
 
 const MIME_EXTENSIONS: Record<string, string> = {

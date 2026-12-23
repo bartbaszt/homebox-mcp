@@ -43,6 +43,13 @@ const base64FileInput = {
   contentType: z.string().min(1).optional(),
 };
 
+const attachmentUploadInput = {
+  fileName: z.string().min(1).optional().describe("File name. Required with base64; defaults to the filePath basename."),
+  base64: z.string().min(1).optional().describe("Base64 file content. Provide exactly one of base64 or filePath."),
+  filePath: z.string().min(1).optional().describe("Local file path beneath HOMEBOX_MCP_LOCAL_FILE_ROOT. Provide exactly one of base64 or filePath."),
+  contentType: z.string().min(1).optional(),
+};
+
 const itemUiApiMapping = [
   "Homebox UI to API field mapping (v0.27 Entity API):",
   "- Purchase date / Data zakupu -> purchaseTime",
@@ -811,22 +818,24 @@ function registerEntityAttachmentTools(server: McpServer, state: ToolState): voi
     "homebox_upload_entity_attachment",
     {
       title: "Upload Entity Attachment",
-      description: "Upload file attachment via POST /api/v1/entities/{id}/attachments using multipart field file.",
-      inputSchema: { ...authInput, entityId, ...base64FileInput, type: z.string().min(1).optional(), primary: z.boolean().optional() },
+      description: "Upload file attachment via POST /api/v1/entities/{id}/attachments using multipart field file. Pass base64 with fileName, or filePath confined to HOMEBOX_MCP_LOCAL_FILE_ROOT to keep file content out of the model context.",
+      inputSchema: { ...authInput, entityId, ...attachmentUploadInput, type: z.string().min(1).optional(), primary: z.boolean().optional() },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) =>
       toolResult(
-        () =>
-          state.homebox.uploadEntityAttachment({
+        async () => {
+          const file = await attachmentUploadPayload(state, args);
+          return state.homebox.uploadEntityAttachment({
             token: tokenFrom(args, state),
             entityId: args.entityId,
-            fileName: args.fileName,
-            base64: args.base64,
+            fileName: file.fileName,
+            base64: file.base64,
             contentType: args.contentType,
             type: args.type,
             primary: args.primary,
-          }),
+          });
+        },
         "Entity attachment uploaded",
       ),
   );
@@ -1055,28 +1064,28 @@ function registerAttachmentTools(server: McpServer, state: ToolState): void {
     "homebox_upload_attachment",
     {
       title: "Upload Attachment",
-      description: "Upload a base64 file as a Homebox item attachment. If primary=true and contentType is image/jpeg or image/png, Homebox sets it as the primary item photo and may generate its own thumbnail. Do not upload externally generated thumbnails as primary photos unless the user explicitly wants the small image. For user local files, direct file paths are not supported by this tool; pass base64 or use workflow photo tools with public imageUrl/photoUrl.",
+      description: "Upload a file as a Homebox item attachment. Pass base64 with fileName, or filePath confined to HOMEBOX_MCP_LOCAL_FILE_ROOT to keep file content out of the model context. If primary=true and contentType is image/jpeg or image/png, Homebox sets it as the primary item photo and may generate its own thumbnail. Do not upload externally generated thumbnails as primary photos unless the user explicitly wants the small image.",
       inputSchema: {
         ...authInput,
         itemId,
-        fileName: z.string().min(1),
-        base64: z.string().min(1).describe("Base64 file content."),
-        contentType: z.string().min(1).optional().describe("MIME type. Use image/jpeg or image/png with primary=true for a primary item photo."),
+        ...attachmentUploadInput,
         primary: z.boolean().optional().describe("Set uploaded attachment as primary item photo when supported by Homebox."),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) =>
       toolResult(
-        () =>
-          state.homebox.uploadAttachment({
+        async () => {
+          const file = await attachmentUploadPayload(state, args);
+          return state.homebox.uploadAttachment({
             token: tokenFrom(args, state),
             itemId: args.itemId,
-            fileName: args.fileName,
-            base64: args.base64,
+            fileName: file.fileName,
+            base64: file.base64,
             contentType: args.contentType,
             primary: args.primary,
-          }),
+          });
+        },
         "Attachment uploaded",
       ),
   );
@@ -2039,6 +2048,15 @@ function ensureSessionToolsAllowed(state: ToolState): void {
 }
 
 export type DownloadResult = { contentType?: string; contentLength: number; base64: string; text?: string; itemId?: string; attachmentId?: string; entityId?: string };
+
+async function attachmentUploadPayload(state: ToolState, args: { base64?: string; filePath?: string; fileName?: string }): Promise<{ fileName: string; base64: string }> {
+  if ((args.base64 === undefined) === (args.filePath === undefined)) {
+    throw new HomeboxMcpError("validation", "Provide exactly one of base64 or filePath.");
+  }
+  if (args.filePath !== undefined) return state.homebox.readLocalAttachmentFile(args.filePath, args.fileName);
+  if (!args.fileName) throw new HomeboxMcpError("validation", "fileName is required with base64.");
+  return { fileName: args.fileName, base64: args.base64 as string };
+}
 
 async function downloadWithOptionalSave<T extends DownloadResult>(
   state: ToolState,
