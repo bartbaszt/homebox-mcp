@@ -53,6 +53,9 @@ jobs:
         env:
           HBOX_AUTH_API_KEY_PEPPER: disposable-ci-instance-not-a-secret
           HBOX_AUTH_RATE_LIMIT_ENABLED: "false"
+          # The default value plus _txlock=immediate and a longer busy_timeout. Without
+          # them Homebox fails at random with "database is locked".
+          HBOX_DATABASE_SQLITE_PATH: /data/homebox.db?_pragma=busy_timeout=10000&_pragma=journal_mode=WAL&_fk=1&_time_format=sqlite&_txlock=immediate
           HBOX_OPTIONS_ALLOW_REGISTRATION: "true"
           HBOX_OPTIONS_ALLOW_ANALYTICS: "false"
 

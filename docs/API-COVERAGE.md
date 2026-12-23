@@ -13,13 +13,17 @@ Targets **Homebox v0.27.1** (Entity API). The legacy `/v1/items/*` and `/v1/loca
 - `homebox_reset_password`: `POST /api/v1/users/reset-password`.
 - `homebox_register_token`: register an existing Homebox token as a session.
 - `homebox_logout`: remove an in-memory session.
-- MCP OAuth endpoints for ChatGPT connector login: `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/oauth/register`, `/oauth/authorize`, `/oauth/token`.
+- MCP OAuth endpoints for ChatGPT connector login: `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/oauth/register`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`.
 
 When `HOMEBOX_MCP_DATA_DIR` is configured, OAuth dynamic client registrations, authorization codes, access tokens, refresh tokens and mapped Homebox sessions are persisted to `oauth-store.json` in that directory. Raw OAuth token strings are not stored, only their hashes; mapped Homebox sessions still contain Homebox tokens and must be treated as secrets.
 
-OAuth refresh tokens are single-use, but rotation is committed only after Homebox actually returns a refreshed session. `beginRefreshTokenRotation` locks the token while the Homebox call is in flight, so a concurrent request with the same refresh token is rejected with `invalid_grant`; the old token is deleted in the same atomic mutation that stores the new pair. If the Homebox refresh fails transiently (timeout, network error, Homebox 5xx) the old refresh token stays valid and `POST /oauth/token` answers `503 temporarily_unavailable` with `Retry-After`, so the connector can simply retry. If Homebox rejects the session itself (401/403) the whole grant is revoked and the response is `400 invalid_grant`, which requires re-authorization.
+OAuth refresh tokens are single-use, but rotation is committed only after Homebox actually returns a refreshed session. `beginRefreshTokenRotation` locks the token while the Homebox call is in flight, so a concurrent request with the same refresh token is rejected with `invalid_grant`; the old token is deleted in the same atomic mutation that stores the new pair. If Homebox gives no clear answer (timeout, network error, any status other than 401, or a page without a token) the old refresh token stays valid and `POST /oauth/token` answers `503 temporarily_unavailable` with `Retry-After`, so the connector can simply retry. If Homebox rejects the session itself (401) the whole grant is revoked and the response is `400 invalid_grant`, which requires re-authorization.
+
+`POST /oauth/revoke` (RFC 7009) takes `client_id` and an access or refresh `token` and drops the whole grant. An unknown token is answered with `200`, a token of another client with `400 invalid_grant`.
 
 When an MCP request is authenticated by OAuth, tool-level `sessionKey` and raw Homebox `token` inputs are rejected; the connection's OAuth session is used instead.
+
+The Streamable HTTP endpoint is stateless and accepts only `POST`; an authenticated `GET` or `DELETE` gets `405`.
 
 The legacy SSE transport authenticates both the stream (`GET /mcp/sse`) and every message post (`POST /mcp/messages`); an expired or revoked access token is rejected on each post, and the post must belong to the same principal that opened the stream. The Homebox session is held by reference, so a refresh-token rotation is picked up by an already open stream instead of leaving it pinned to the old Homebox token. Open streams are additionally re-checked once a minute and closed when the OAuth grant no longer has any live token.
 

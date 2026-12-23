@@ -163,7 +163,7 @@ The proxy must forward traffic to the container and preserve standard headers:
 - `X-Forwarded-Host`
 - `X-Forwarded-For`
 
-Set `HOMEBOX_MCP_TRUST_PROXY` to the exact reverse-proxy addresses or CIDRs, comma-separated, so Express trusts forwarded headers only from those peers. Value `true` is retained as shorthand for loopback proxies only. Never trust all private networks on an externally reachable listener.
+Set `HOMEBOX_MCP_TRUST_PROXY` to the exact reverse-proxy addresses or CIDRs, comma-separated, so Express trusts forwarded headers only from those peers. Value `true` is retained as shorthand for loopback proxies only. Never trust all private networks on an externally reachable listener. Without this setting all clients behind the proxy count as one address and share one rate limit; the server then logs `proxy_header_ignored` once.
 
 ### Cloudflare Tunnel Example
 
@@ -203,6 +203,8 @@ Authorization: Bearer <HOMEBOX_MCP_API_TOKEN>
 
 Then call `homebox_login` with Homebox credentials and use the returned `sessionKey` for subsequent tool calls.
 
+A server with neither an API token nor OAuth listens on loopback only. It also answers `403` to requests from web pages (an `Origin` header with a DNS name other than `localhost`), so a page in your browser cannot reach it through DNS rebinding. Set `HOMEBOX_MCP_API_TOKEN` to use the server from a web page.
+
 ## OAuth Details
 
 OAuth requires HTTPS. `HOMEBOX_MCP_PUBLIC_URL` is required whenever `HOMEBOX_MCP_OAUTH_ENABLED=true` and must be the exact public MCP endpoint URL including the `HOMEBOX_MCP_PATH` path (`/mcp` by default) — access tokens are bound to this value as their `resource` identifier.
@@ -223,8 +225,9 @@ Endpoints exposed when OAuth is enabled:
 - `GET /oauth/authorize` — consent screen and Homebox login form
 - `POST /oauth/authorize` — consent decision plus credentials, returns auth code
 - `POST /oauth/token` — exchange auth code or refresh token
+- `POST /oauth/revoke` — end a connection (RFC 7009)
 
-`POST /oauth/token` with `grant_type=refresh_token` answers `503 temporarily_unavailable` plus `Retry-After` when Homebox is unreachable or fails with a 5xx. The refresh token is preserved in that case, so the client must retry instead of re-running the authorization flow. `400 invalid_grant` means the grant is gone for good and the connection has to be re-authorized.
+`POST /oauth/token` with `grant_type=refresh_token` answers `503 temporarily_unavailable` plus `Retry-After` when Homebox is unreachable or gives any answer other than a new token or `401`, for example a `5xx`, `429`, a `403` from a proxy or a maintenance page. The refresh token is preserved in that case, so the client must retry instead of re-running the authorization flow. `400 invalid_grant` means the grant is gone for good and the connection has to be re-authorized.
 
 Do not set `HOMEBOX_MCP_OAUTH_ALLOW_INSECURE_HTTP=true` in production.
 
@@ -236,6 +239,11 @@ Token lifetimes and issuer:
 | `HOMEBOX_MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS` | `3600` | access token lifetime |
 | `HOMEBOX_MCP_OAUTH_REFRESH_TOKEN_TTL_SECONDS` | `2592000` | refresh token lifetime |
 | `HOMEBOX_MCP_OAUTH_ISSUER` | `HOMEBOX_MCP_PUBLIC_URL` origin | external issuer origin when it differs from the public URL |
+
+### End A Connection
+
+- **Client:** `POST /oauth/revoke` with the form fields `client_id` and `token` (the access or the refresh token). Both tokens of the connection stop working at once. The endpoint is announced as `revocation_endpoint` in the authorization server metadata.
+- **User:** `homebox_logout_all_homebox` ends all Homebox sessions of the user. Tool calls of every connection fail from then on, and its next token refresh removes it. A password change alone does not do this: Homebox v0.27.1 keeps existing sessions.
 
 ### Consent And Redirect Allowlist
 
@@ -249,6 +257,35 @@ HOMEBOX_MCP_OAUTH_ALLOWED_REDIRECT_ORIGINS=https://chatgpt.com
 ```
 
 At most 16 bare origins, comma-separated, no path/query/fragment/credentials, `*` rejected. Requires `HOMEBOX_MCP_OAUTH_ENABLED=true`. A loopback entry without a port (`http://127.0.0.1`) matches any port, per RFC 8252 section 7.3. Unlisted origins get `400 invalid_redirect_uri` at `POST /oauth/register`; the same check runs at `/oauth/authorize`, so tightening the value also invalidates clients already persisted in `oauth-store.json`.
+
+## Logs
+
+The server writes warnings, errors and security events to stderr, one JSON object per line with `time`, `level` and `event`:
+
+| Event | Meaning |
+|---|---|
+| `mcp_auth_failed` | wrong or expired token on the MCP endpoint |
+| `web_origin_rejected` | a web page called a server without authentication |
+| `oauth_access_granted`, `oauth_login_failed` | result of the consent form |
+| `oauth_refresh_failed` | Homebox did not renew a session; `grantRevoked` tells whether the connection ended |
+| `oauth_access_revoked` | a client ended its connection |
+| `rate_limited` | a limit was reached; `allClients` marks a limit shared by all addresses |
+| `proxy_header_ignored` | a reverse proxy is in use, but `HOMEBOX_MCP_TRUST_PROXY` is not set |
+| `destructive_tool` | a confirmed destructive tool call and its outcome |
+| `unexpected_error`, `http_error`, `oauth_error` | internal errors with details that the client does not see |
+
+Passwords, tokens, user names and request bodies are not logged. `session` is a short hash that connects the lines of one Homebox session. Each event is limited to 20 lines per minute; `suppressed` counts the lines left out.
+
+## Homebox Reports A Locked Database
+
+With its default SQLite settings Homebox v0.27.1 can answer `database is locked` when several writes overlap, and can lose attachment uploads that it confirmed. Set this variable on the **Homebox** container (not on Homebox MCP) and restart it:
+
+```yaml
+environment:
+  HBOX_DATABASE_SQLITE_PATH: /data/homebox.db?_pragma=busy_timeout=10000&_pragma=journal_mode=WAL&_fk=1&_time_format=sqlite&_txlock=immediate
+```
+
+This is the default value of the Homebox image with a longer `busy_timeout` and `_txlock=immediate`, which makes overlapping writes wait for each other. If you already set this variable, keep your own database path and only add the two options. Back up the database first. The setting does not apply to PostgreSQL.
 
 ## Direct HTTPS in Container
 

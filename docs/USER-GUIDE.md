@@ -17,7 +17,7 @@ For static MCP auth or local clients:
 3. Reuse returned `sessionKey` for later tool calls.
 4. Call `homebox_logout` when done.
 
-`homebox_logout_all_homebox` revokes every Homebox session token for the user, including the current one; API keys are unaffected.
+`homebox_logout_all_homebox` revokes every Homebox session token for the user, including the current one; API keys are unaffected. It also ends the OAuth connections of the user, which then have to be authorized again.
 
 Account recovery tools: `homebox_register_user`, `homebox_forgot_password` and `homebox_reset_password`. Local login must be enabled on Homebox for registration.
 
@@ -248,7 +248,7 @@ Destructive tools require `confirm=true` in the tool call. This covers explicit 
 
 `homebox_upload_attachment` uploads base64 or streams a confined `filePath` as regular item attachments. `base64` holds only the encoded content, without a `data:` prefix; invalid data is rejected before anything is uploaded. If `primary=true` and `contentType` is `image/jpeg` or `image/png`, Homebox sets it as the primary item photo and may generate its own thumbnail.
 
-Upload files one at a time. Homebox v0.27.1 can report success for parallel uploads although it did not store every file. The attachment and photo tools detect this and return an error that names the file; that file is not saved, so repeat the upload.
+Upload files one at a time. Homebox v0.27.1 can report success for parallel uploads although it did not store every file. The attachment and photo tools detect this and return an error that names the file; that file is not saved, so repeat the upload. If you run Homebox yourself on SQLite, you can prevent this and other `database is locked` errors with a Homebox setting, see [Homebox Reports A Locked Database](DEPLOYMENT.md#homebox-reports-a-locked-database).
 
 Photo tools:
 

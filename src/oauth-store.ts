@@ -296,6 +296,8 @@ export class OAuthStore {
     const refreshKey = hashSecret(refreshToken);
     const replacedKey = options?.replaces?.key;
     const replacedRecord = replacedKey ? this.refreshTokens.get(replacedKey) : undefined;
+    // The grant was revoked while Homebox refreshed the session, so it must not come back to life.
+    if (replacedKey && !replacedRecord) throw new OAuthError("invalid_grant", "Refresh token is no longer valid");
     if (replacedKey) this.refreshTokens.delete(replacedKey);
     try {
       const account = sessionAccountKey(input.session);
@@ -339,16 +341,30 @@ export class OAuthStore {
     return record.session;
   }
 
-  /**
-   * True while a grant still has any live token. Used by long-lived transports to notice that the
-   * connection was revoked or expired, instead of trusting the authentication done at stream open.
-   */
   /** Drops every authorization code and token issued for a grant. */
   revokeGrant(sessionKey: string): void {
     this.revokeSessionTokens(sessionKey);
     this.persist();
   }
 
+  /**
+   * Revokes the whole grant behind an access or refresh token (RFC 7009).
+   * Returns the session key of the grant, or undefined for an unknown token, which is no error.
+   */
+  revokeToken(input: { clientId?: string; token?: string }): string | undefined {
+    const clientId = required(input.clientId, "client_id");
+    const key = hashSecret(required(input.token, "token"));
+    const record = this.refreshTokens.get(key) ?? this.accessTokens.get(key);
+    if (!record) return undefined;
+    if (record.clientId !== clientId) throw new OAuthError("invalid_grant", "client_id mismatch");
+    this.revokeGrant(record.session.sessionKey);
+    return record.session.sessionKey;
+  }
+
+  /**
+   * True while a grant still has any live token. Used by long-lived transports to notice that the
+   * connection was revoked or expired, instead of trusting the authentication done at stream open.
+   */
   hasActiveGrant(sessionKey: string): boolean {
     this.pruneExpired(Date.now());
     for (const record of this.accessTokens.values()) if (record.session.sessionKey === sessionKey) return true;
@@ -410,13 +426,6 @@ export class OAuthStore {
     this.refreshTokens.delete(rotation.handle.key);
     this.persist();
     return rotation.record;
-  }
-
-  revokeRefreshToken(refreshToken: string | undefined): void {
-    if (!refreshToken) return;
-    const key = hashSecret(refreshToken);
-    this.rotations.delete(key);
-    if (this.refreshTokens.delete(key)) this.persist();
   }
 
   private loadPersisted(): void {

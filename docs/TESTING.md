@@ -70,7 +70,12 @@ Coverage:
 - Rejection of tool-level `sessionKey` override on OAuth-authenticated MCP connections.
 - SSE session binding: message posts re-authenticate the bearer token, adopt the rotated Homebox session, and the stream is closed once the OAuth grant is revoked.
 - OAuth client/token persistence across server restarts when `HOMEBOX_MCP_DATA_DIR` is configured.
-- Atomic refresh token rotation: replay protection, rejection of concurrent rotations, rollback and retryable `503` on transient Homebox failures, grant revocation on Homebox `401`, and expiry of abandoned rotation locks.
+- Atomic refresh token rotation: replay protection, rejection of concurrent rotations, rollback and retryable `503` on every unclear Homebox answer, grant revocation only on Homebox `401`, and expiry of abandoned rotation locks.
+- OAuth login form: the stay-logged-in choice reaches Homebox, and an outage, throttling or missing input is not shown as a wrong password.
+- OAuth token revocation: either token ends the whole connection, other connections stay valid, and a refresh that is already running does not bring the connection back.
+- Web pages are rejected by a server without authentication, and the MCP endpoint answers `405` to everything except `POST`.
+- Rate limits: many addresses cannot use up the MCP limit of another client.
+- Log lines (`tests/integration/log.test.ts`): JSON on stderr, limited per event, without passwords, tokens or user names.
 - Tool calls through Streamable HTTP client.
 - Tool-contract discovery checks for strict v0.27 create/patch schemas and destructive annotations.
 - Confirmation gate: destructive tools reject calls without `confirm=true` before any Homebox request, and `homebox_api_request` gates only mutating methods.
@@ -94,6 +99,7 @@ This is what CI runs. Start a throwaway Homebox on any Docker host:
 docker run -d --name homebox-e2e -p 7745:7745 \
   -e HBOX_AUTH_API_KEY_PEPPER=disposable-instance-not-a-secret \
   -e HBOX_AUTH_RATE_LIMIT_ENABLED=false \
+  -e "HBOX_DATABASE_SQLITE_PATH=/data/homebox.db?_pragma=busy_timeout=10000&_pragma=journal_mode=WAL&_fk=1&_time_format=sqlite&_txlock=immediate" \
   -e HBOX_OPTIONS_ALLOW_REGISTRATION=true \
   ghcr.io/sysadminsmedia/homebox:0.27.1
 ```
@@ -109,7 +115,7 @@ npm run test:e2e
 
 `HOMEBOX_E2E_URL` takes precedence over `HOMEBOX_TEST_ACCESS_FILE`. Every suite registers its own new user there and leaves it behind, so never point it at an instance with real data.
 
-The suites run one after another on purpose. Under parallel writes Homebox v0.27.1 on SQLite can answer an attachment upload with 201 without storing the file, which makes parallel runs fail at random.
+With its default SQLite settings Homebox v0.27.1 fails at random with `database is locked` when writes overlap, also with its own background work: a request gets 500, or an attachment upload gets 201 although the file is not stored. `_txlock=immediate` in `HBOX_DATABASE_SQLITE_PATH` makes such writes wait for each other. The suites also run one after another on purpose, so that an instance without this setting fails less often.
 
 The workflow suite (`tests/e2e/homebox-workflows.e2e.test.ts`) runs only in this mode. It checks location creation, item workflows in a second collection, repeated bulk imports, half-failed creation and collection deletion.
 
