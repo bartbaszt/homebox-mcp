@@ -19,6 +19,13 @@ contain breaking changes to configuration or tool contracts.
 - Updated `@modelcontextprotocol/sdk` to 1.32.2, `@types/node` to 26.6.11, and
   `vitest` to 5.1.2.
 
+### Fixed
+
+- `homebox_create_qr_code` now uses Homebox's real contract, `GET /api/v1/qrcode?data=<data>`,
+  and returns the generated JPEG image instead of a JSON body sent to a non-existent
+  `POST /api/v1/qrcode` endpoint. The tool takes a required `data` string.
+  The integration test mock was corrected to match.
+
 ## [0.2.1] - 2026-09-30
 
 ### Security

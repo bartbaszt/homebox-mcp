@@ -1877,11 +1877,11 @@ function registerBarcodeAssetTools(server: McpServer, state: ToolState): void {
     "homebox_create_qr_code",
     {
       title: "Create QR Code",
-      description: "Generate a QR code for a Homebox entity via POST /api/v1/qrcode.",
-      inputSchema: { ...authInput, body: jsonObject.optional().describe("QR code payload: entityId, etc.") },
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      description: "Generate a QR code image via GET /api/v1/qrcode?data=<data>. Returns a JPEG image (base64) plus structured metadata.",
+      inputSchema: { ...authInput, data: z.string().min(1).describe("Data to encode in the QR code, such as an entity URL or asset ID.") },
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
-    (args) => toolResult(() => state.homebox.createQrCode(tokenFrom(args, state), args.body as JsonObject | undefined), "QR code created"),
+    (args) => toolResult(() => state.homebox.createQrCode(tokenFrom(args, state), args.data), "QR code generated"),
   );
 }
 

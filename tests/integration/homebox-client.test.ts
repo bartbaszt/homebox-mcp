@@ -299,7 +299,11 @@ describe("Homebox client", () => {
         expect(req.query.get("barcode")).toBe("5901234123457");
         return json(res, 200, { name: "Widget" });
       }
-      if (req.method === "POST" && req.path === "/api/v1/qrcode") return json(res, 201, { id: "qr-1" });
+      if (req.method === "GET" && req.path === "/api/v1/qrcode") {
+        expect(req.query.get("data")).toBe("https://homebox.example.com/api/v1/entities/entity-1");
+        res.setHeader("content-type", "image/jpeg");
+        return res.end(Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+      }
       if (req.method === "GET" && req.path === "/api/v1/users/self") return json(res, 200, { id: "user-1", name: "Alice" });
       if (req.method === "PUT" && req.path === "/api/v1/users/self") return json(res, 200, req.body);
       if (req.method === "DELETE" && req.path === "/api/v1/users/self") { res.statusCode = 204; return res.end(); }
@@ -344,7 +348,11 @@ describe("Homebox client", () => {
     await expect(client.zeroItemTimeFields("token")).resolves.toMatchObject({ ok: true });
     await expect(client.getAssetByAssetId("token", "asset-1")).resolves.toMatchObject({ assetId: "asset-1" });
     await expect(client.searchFromBarcode("token", "5901234123457")).resolves.toMatchObject({ name: "Widget" });
-    await expect(client.createQrCode("token", { entityId: "entity-1" })).resolves.toMatchObject({ id: "qr-1" });
+    await expect(client.createQrCode("token", "https://homebox.example.com/api/v1/entities/entity-1")).resolves.toMatchObject({
+      contentType: "image/jpeg",
+      contentLength: 4,
+      base64: Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString("base64"),
+    });
     await expect(client.getUserSelf("token")).resolves.toMatchObject({ name: "Alice" });
     await expect(client.updateUserSelf("token", { name: "Alice 2" })).resolves.toMatchObject({ name: "Alice 2" });
     await expect(client.deleteUserSelf("token")).resolves.toEqual(undefined);
