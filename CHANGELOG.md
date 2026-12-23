@@ -21,6 +21,8 @@ contain breaking changes to configuration or tool contracts.
   model context.
 - `filePath` upload source for attachment tools as an alternative to base64. It is confined to
   `HOMEBOX_MCP_LOCAL_FILE_ROOT` and keeps file content out of the model context.
+- `HOMEBOX_MCP_TOOL_PROFILE` with `full`, `core` and `attachments` surfaces for harnesses with
+  small tool budgets.
 - `HOMEBOX_MCP_READ_ONLY=true` blocks all Homebox writes at the client layer while keeping
   reads, tool discovery, login and logout available. `/health` reports the mode.
 

@@ -194,6 +194,10 @@ Use full-size product images for primary photos. Do not upload externally genera
 
 Operators can set `HOMEBOX_MCP_READ_ONLY=true` to reject every Homebox write at the client layer. This includes create, update and delete tools, destructive actions, and `homebox_api_request`. Reads, tool discovery, login and logout still work. Check `GET /health` for the `readOnly` flag. This is defense in depth for demos and audits; it does not replace Homebox user permissions.
 
+## Tool Profiles
+
+`HOMEBOX_MCP_TOOL_PROFILE` limits which tools the server advertises. `full` is the default and exposes everything. `core` keeps read-only tools, authentication and common inventory writes. `attachments` keeps attachment and photo tools plus authentication. Use a smaller profile when a harness or model struggles with the full 119-tool surface. Check `GET /health` for the active profile.
+
 `homebox_upload_attachment` uploads base64 or a confined `filePath` as regular item attachments. If `primary=true` and `contentType` is `image/jpeg` or `image/png`, Homebox sets it as the primary item photo and may generate its own thumbnail.
 
 Photo tools:

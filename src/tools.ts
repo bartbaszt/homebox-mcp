@@ -11,6 +11,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import type { ToolProfile } from "./config.js";
 import type { HomeboxClient, JsonObject, QueryValue } from "./homebox-client.js";
 import type { ConnectionSessionRef, SessionStore } from "./session-store.js";
 import { HomeboxMcpError, toSafeError } from "./errors.js";
@@ -22,6 +23,8 @@ export interface ToolState {
   connectionSession?: ConnectionSessionRef;
   /** Default stdio session registered from HOMEBOX_TOKEN. */
   defaultSessionKey?: string;
+  /** Tool surface to expose. Defaults to full. */
+  toolProfile?: ToolProfile;
 }
 
 const authInput = {
@@ -285,7 +288,51 @@ const bulkUpsertOutput = {
   errors: z.array(z.unknown()),
 };
 
+const AUTH_TOOL_PATTERN = /^homebox_(login|logout|refresh_session|register_token)/;
+const CORE_WRITE_TOOLS = new Set([
+  "homebox_create_item",
+  "homebox_update_item",
+  "homebox_create_item_full",
+  "homebox_upsert_items_bulk",
+  "homebox_import_items_bulk",
+  "homebox_resolve_tags",
+  "homebox_resolve_location",
+  "homebox_find_or_create_location",
+  "homebox_create_tag",
+  "homebox_create_location",
+  "homebox_upload_attachment",
+  "homebox_upload_entity_attachment",
+  "homebox_ensure_primary_photo",
+]);
+
+/**
+ * Harnesses differ in how many tools they can present to a model. Profiles filter
+ * registration before the MCP server advertises its capabilities, so hidden tools
+ * cost no schema tokens. `full` is the default.
+ */
+function applyToolProfile(server: McpServer, profile: ToolProfile): void {
+  if (profile === "full") return;
+  interface MinimalToolConfig {
+    annotations?: { readOnlyHint?: boolean };
+  }
+  const original = server.registerTool.bind(server) as unknown as (
+    name: string,
+    config: MinimalToolConfig,
+    handler: (...args: never[]) => unknown,
+  ) => unknown;
+  server.registerTool = ((name, config, handler) => {
+    const readOnly = config.annotations?.readOnlyHint === true;
+    const allowed =
+      profile === "core"
+        ? readOnly || AUTH_TOOL_PATTERN.test(name) || CORE_WRITE_TOOLS.has(name)
+        : AUTH_TOOL_PATTERN.test(name) || /attachment|photo/.test(name);
+    if (!allowed) return undefined;
+    return original(name, config, handler);
+  }) as typeof server.registerTool;
+}
+
 export function registerHomeboxTools(server: McpServer, state: ToolState): void {
+  applyToolProfile(server, state.toolProfile ?? "full");
   server.registerTool(
     "homebox_status",
     {

@@ -130,7 +130,13 @@ export function createMcpServer(state: RuntimeState, connectionSession?: Connect
       }`,
     },
   );
-  const toolState = { homebox: state.homebox, sessions: state.sessions, connectionSession, defaultSessionKey: state.defaultSessionKey };
+  const toolState = {
+    homebox: state.homebox,
+    sessions: state.sessions,
+    connectionSession,
+    defaultSessionKey: state.defaultSessionKey,
+    toolProfile: state.config.toolProfile ?? "full",
+  };
   registerHomeboxTools(server, toolState);
   registerHomeboxResources(server, toolState);
   return server;
@@ -159,6 +165,7 @@ export function createHttpApp(state: RuntimeState): express.Express {
       oauthEnabled: oauthConfig(state.config).enabled,
       oauthStorage: state.config.dataDir ? "disk" : "memory",
       readOnly: Boolean(state.config.readOnly),
+      toolProfile: state.config.toolProfile ?? "full",
       license: "AGPL-3.0-or-later",
       sourceUrl: "https://github.com/bartbaszt/homebox-mcp",
     });

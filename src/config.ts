@@ -13,6 +13,7 @@ import { isAbsolute, parse, relative, resolve, sep } from "node:path";
 import { HomeboxMcpError } from "./errors.js";
 
 export type TransportKind = "http" | "stdio";
+export type ToolProfile = "full" | "core" | "attachments";
 
 export interface AppConfig {
   homeboxBaseUrl: string;
@@ -34,6 +35,8 @@ export interface AppConfig {
   dataDir?: string;
   localFileRoot?: string;
   readOnly?: boolean;
+  /** Tool surface exposed over MCP. Defaults to full. */
+  toolProfile?: ToolProfile;
   timeoutMs: number;
   maxUploadBytes: number;
   maxDownloadBytes: number;
@@ -71,6 +74,13 @@ function readBool(env: NodeJS.ProcessEnv, key: string, fallback = false): boolea
   const raw = env[key];
   if (!raw) return fallback;
   return ["1", "true", "yes", "on"].includes(raw.trim().toLowerCase());
+}
+
+function readToolProfile(env: NodeJS.ProcessEnv): ToolProfile {
+  const raw = env.HOMEBOX_MCP_TOOL_PROFILE?.trim().toLowerCase();
+  if (!raw || raw === "full") return "full";
+  if (raw === "core" || raw === "attachments") return raw;
+  throw new HomeboxMcpError("config", "HOMEBOX_MCP_TOOL_PROFILE must be 'full', 'core' or 'attachments'");
 }
 
 function readTransport(env: NodeJS.ProcessEnv): TransportKind {
@@ -216,6 +226,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: { tran
     dataDir: env.HOMEBOX_MCP_DATA_DIR?.trim() || undefined,
     localFileRoot: env.HOMEBOX_MCP_LOCAL_FILE_ROOT?.trim() || undefined,
     readOnly: readBool(env, "HOMEBOX_MCP_READ_ONLY"),
+    toolProfile: readToolProfile(env),
     timeoutMs: readInt(env, "HOMEBOX_API_TIMEOUT_MS", 30_000),
     maxUploadBytes: readInt(env, "HOMEBOX_MCP_MAX_UPLOAD_BYTES", 10 * 1024 * 1024),
     maxDownloadBytes: readInt(env, "HOMEBOX_MCP_MAX_DOWNLOAD_BYTES", 10 * 1024 * 1024),
