@@ -309,7 +309,7 @@ describe("Homebox client", () => {
       if (req.method === "DELETE" && req.path === "/api/v1/users/self") { res.statusCode = 204; return res.end(); }
       if (req.method === "GET" && req.path === "/api/v1/users/self/settings") return json(res, 200, { theme: "dark" });
       if (req.method === "PUT" && req.path === "/api/v1/users/self/settings") return json(res, 200, req.body);
-      if (req.method === "PUT" && req.path === "/api/v1/users/change-password") return json(res, 200, { ok: true });
+      if (req.method === "PUT" && req.path === "/api/v1/users/self/change-password") return json(res, 200, { ok: true });
       if (req.method === "GET" && req.path === "/api/v1/users/self/api-keys") return json(res, 200, [{ id: "key-1" }]);
       if (req.method === "POST" && req.path === "/api/v1/users/self/api-keys") return json(res, 201, { id: "key-1", key: "hb_secret" });
       if (req.method === "DELETE" && req.path === "/api/v1/users/self/api-keys/key-1") { res.statusCode = 204; return res.end(); }
