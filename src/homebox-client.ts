@@ -6,6 +6,7 @@
 // the Free Software Foundation, either version 3 of the License, or
 // (at your option) any later version.
 
+import { randomUUID } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { constants as fsConstants } from "node:fs";
 import { open, realpath, stat, unlink, type FileHandle } from "node:fs/promises";
@@ -75,8 +76,9 @@ export interface SavedDownload {
 export interface UploadAttachmentInput {
   token: string;
   itemId: string;
-  fileName: string;
-  base64: string;
+  fileName?: string;
+  base64?: string;
+  filePath?: string;
   contentType?: string;
   primary?: boolean;
 }
@@ -92,8 +94,9 @@ export interface PublicUrlFile {
 export interface UploadEntityAttachmentInput {
   token: string;
   entityId: string;
-  fileName: string;
-  base64: string;
+  fileName?: string;
+  base64?: string;
+  filePath?: string;
   contentType?: string;
   type?: string;
   primary?: boolean;
@@ -109,6 +112,14 @@ export interface UploadCsvInput {
 const API_PREFIX = "/api/v1/";
 const BLOCKED_IPV6 = createBlockedIpv6List();
 const GLOBAL_IPV6 = createGlobalIpv6List();
+
+class StreamedMultipartBody {
+  constructor(
+    readonly stream: ReadableStream<Uint8Array>,
+    readonly contentType: string,
+    readonly contentLength: number,
+  ) {}
+}
 
 export class HomeboxClient {
   constructor(
@@ -424,11 +435,21 @@ export class HomeboxClient {
   }
 
   async uploadEntityAttachment(input: UploadEntityAttachmentInput): Promise<unknown> {
-    const form = this.multipartFile("file", input.fileName, input.base64, input.contentType, {
-      name: input.fileName,
-      type: input.type,
-      primary: input.primary,
-    });
+    if ((input.base64 === undefined) === (input.filePath === undefined)) {
+      throw new HomeboxMcpError("validation", "Provide exactly one of base64 or filePath.");
+    }
+    if (!input.filePath && !input.fileName) throw new HomeboxMcpError("validation", "fileName is required with base64.");
+    const form = input.filePath !== undefined
+      ? await this.multipartFileStream("file", input.filePath, input.fileName, input.contentType, {
+          name: input.fileName,
+          type: input.type,
+          primary: input.primary,
+        })
+      : this.multipartFile("file", input.fileName as string, input.base64 as string, input.contentType, {
+          name: input.fileName,
+          type: input.type,
+          primary: input.primary,
+        });
     return this.request("POST", `/api/v1/entities/${encodeURIComponent(input.entityId)}/attachments`, { token: input.token, body: form });
   }
 
@@ -627,6 +648,7 @@ export class HomeboxClient {
       entityId: input.itemId,
       fileName: input.fileName,
       base64: input.base64,
+      filePath: input.filePath,
       contentType: input.contentType,
       primary: input.primary,
     });
@@ -672,16 +694,7 @@ export class HomeboxClient {
     };
   }
 
-  async readLocalAttachmentFile(filePath: string, fileName?: string): Promise<{ fileName: string; contentLength: number; base64: string }> {
-    const { resolvedPath, buffer } = await this.readLocalFile(filePath);
-    return {
-      fileName: safeFileName(fileName ?? basename(resolvedPath), "attachment"),
-      contentLength: buffer.byteLength,
-      base64: buffer.toString("base64"),
-    };
-  }
-
-  private async readLocalFile(filePath: string): Promise<{ resolvedPath: string; buffer: Buffer }> {
+  private async openLocalFile(filePath: string): Promise<{ resolvedPath: string; handle: FileHandle; size: number }> {
     if (!this.localFileRoot) {
       throw new HomeboxMcpError("validation", "filePath is disabled. Configure HOMEBOX_MCP_LOCAL_FILE_ROOT to enable local file access.");
     }
@@ -708,6 +721,16 @@ export class HomeboxClient {
       if (info.size > this.maxUploadBytes) {
         throw new HomeboxMcpError("validation", `Local file exceeds HOMEBOX_MCP_MAX_UPLOAD_BYTES (${this.maxUploadBytes})`);
       }
+      return { resolvedPath, handle, size: info.size };
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async readLocalFile(filePath: string): Promise<{ resolvedPath: string; buffer: Buffer }> {
+    const { resolvedPath, handle } = await this.openLocalFile(filePath);
+    try {
       const buffer = await readFileHandleLimited(handle, this.maxUploadBytes);
       return { resolvedPath, buffer };
     } finally {
@@ -838,16 +861,22 @@ export class HomeboxClient {
     if (this.readOnly && !isReadOnlyAllowed(method, path)) {
       throw new HomeboxMcpError("validation", `Read-only mode (HOMEBOX_MCP_READ_ONLY) blocks ${method.toUpperCase()} ${path.split("?")[0]}. Disable read-only mode to make changes.`);
     }
+    const streamedBody = options.body instanceof StreamedMultipartBody ? options.body : undefined;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
       const headers = new Headers(options.headers);
       if (options.token) headers.set("Authorization", authHeader(options.token));
       const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
-      const init: RequestInit = { method: method.toUpperCase(), headers, signal: controller.signal, redirect: "manual" };
+      const init: RequestInit & { duplex?: "half" } = { method: method.toUpperCase(), headers, signal: controller.signal, redirect: "manual" };
       if (options.body !== undefined) {
         if (isFormData) {
           init.body = options.body as BodyInit;
+        } else if (streamedBody) {
+          headers.set("Content-Type", streamedBody.contentType);
+          headers.set("Content-Length", String(streamedBody.contentLength));
+          init.body = streamedBody.stream as BodyInit;
+          init.duplex = "half";
         } else {
           headers.set("Content-Type", "application/json");
           init.body = JSON.stringify(options.body);
@@ -862,6 +891,7 @@ export class HomeboxClient {
       if ((error as Error).name === "AbortError") throw new HomeboxMcpError("network", `Homebox API timed out after ${this.timeoutMs}ms`);
       throw new HomeboxMcpError("network", `Homebox API request failed: ${(error as Error).message}`);
     } finally {
+      if (streamedBody) await streamedBody.stream.cancel().catch(() => undefined);
       clearTimeout(timeout);
     }
   }
@@ -923,6 +953,69 @@ export class HomeboxClient {
       const buffer = await readFetchResponseLimited(response, this.maxDownloadBytes, `Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES (${this.maxDownloadBytes})`);
       return downloadedFile(buffer, response.headers.get("content-type") ?? undefined);
     });
+  }
+
+  private async multipartFileStream(fieldName: string, filePath: string, fileName?: string, contentType?: string, fields: Record<string, unknown> = {}): Promise<StreamedMultipartBody> {
+    const { resolvedPath, handle, size } = await this.openLocalFile(filePath);
+    try {
+      const boundary = `----homebox-mcp-${randomUUID()}`;
+      const name = multipartHeaderValue(fileName ?? basename(resolvedPath));
+      const head = Buffer.from(
+        `--${boundary}\r\n` +
+          `Content-Disposition: form-data; name="${multipartHeaderValue(fieldName)}"; filename="${name}"\r\n` +
+          `Content-Type: ${contentType ?? "application/octet-stream"}\r\n\r\n`,
+      );
+      const tailParts: string[] = [];
+      for (const [key, value] of Object.entries(fields)) {
+        if (value === undefined || value === null) continue;
+        tailParts.push(`--${boundary}\r\nContent-Disposition: form-data; name="${multipartHeaderValue(key)}"\r\n\r\n${String(value)}\r\n`);
+      }
+      tailParts.push(`--${boundary}--\r\n`);
+      const tail = Buffer.from(tailParts.join(""));
+
+      let position = 0;
+      let phase: "head" | "file" | "tail" | "done" = "head";
+      let closed = false;
+      const closeHandle = async () => {
+        if (closed) return;
+        closed = true;
+        await handle.close().catch(() => undefined);
+      };
+      const stream = new ReadableStream<Uint8Array>({
+        pull: async (controller) => {
+          try {
+            if (phase === "head") {
+              phase = "file";
+              controller.enqueue(head);
+              return;
+            }
+            if (phase === "file") {
+              if (position < size) {
+                const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, size - position));
+                const { bytesRead } = await handle.read(chunk, 0, chunk.byteLength, position);
+                if (bytesRead === 0) throw new HomeboxMcpError("validation", "Local file changed while it was being uploaded");
+                position += bytesRead;
+                controller.enqueue(chunk.subarray(0, bytesRead));
+                return;
+              }
+              phase = "tail";
+            }
+            phase = "done";
+            controller.enqueue(tail);
+            controller.close();
+            await closeHandle();
+          } catch (error) {
+            await closeHandle();
+            controller.error(error);
+          }
+        },
+        cancel: closeHandle,
+      });
+      return new StreamedMultipartBody(stream, `multipart/form-data; boundary=${boundary}`, head.byteLength + size + tail.byteLength);
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      throw error;
+    }
   }
 
   private multipartFile(fieldName: string, fileName: string, base64: string, contentType?: string, fields: Record<string, unknown> = {}): FormData {
@@ -1260,6 +1353,10 @@ function normalizeTokenResponse(response: LoginResponse, operation: string): Log
 function fileNameFromUrl(url: URL): string | undefined {
   const name = decodeURIComponent(url.pathname.split("/").filter(Boolean).pop() ?? "").trim();
   return name || undefined;
+}
+
+function multipartHeaderValue(value: string): string {
+  return value.replace(/[\r\n"]/g, "_");
 }
 
 function safeFileName(value: string, fallback = "photo"): string {

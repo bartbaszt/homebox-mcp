@@ -186,7 +186,7 @@ Use `homebox_resolve_tags` with `labels` or `names`. It dedupes names, prefers e
 
 ## Photos And Attachments
 
-Workflow photo tools prefer public `imageUrl` or `photoUrl` values. Server-local `filePath` is disabled unless the operator explicitly configures `HOMEBOX_MCP_LOCAL_FILE_ROOT`. The server confines resolved paths beneath that root, reads the file, base64-encodes it and uploads it. The same root lets attachment upload tools read `filePath` and attachment download tools save with `saveTo` or `saveDirectory`, so large files stay out of the model context. Never set this root to `HOMEBOX_MCP_DATA_DIR` or another directory containing OAuth data or secrets. Direct `base64` with `fileName` is the fallback.
+Workflow photo tools prefer public `imageUrl` or `photoUrl` values. Server-local `filePath` is disabled unless the operator explicitly configures `HOMEBOX_MCP_LOCAL_FILE_ROOT`. The server confines resolved paths beneath that root. Photo uploads are read and base64-encoded; attachment uploads stream from disk in bounded chunks. The same root lets attachment download tools save with `saveTo` or `saveDirectory`, so large files stay out of the model context. Never set this root to `HOMEBOX_MCP_DATA_DIR` or another directory containing OAuth data or secrets. Direct `base64` with `fileName` is the fallback.
 
 Use full-size product images for primary photos. Do not upload externally generated thumbnails as primary photos unless the user explicitly wants the small image.
 
@@ -202,7 +202,7 @@ Destructive tools require `confirm=true` in the tool call. This covers explicit 
 
 `HOMEBOX_MCP_TOOL_PROFILE` limits which tools the server advertises. `full` is the default and exposes everything. `core` keeps read-only tools, authentication and common inventory writes. `attachments` keeps attachment and photo tools plus authentication. Use a smaller profile when a harness or model struggles with the full 119-tool surface. Check `GET /health` for the active profile.
 
-`homebox_upload_attachment` uploads base64 or a confined `filePath` as regular item attachments. If `primary=true` and `contentType` is `image/jpeg` or `image/png`, Homebox sets it as the primary item photo and may generate its own thumbnail.
+`homebox_upload_attachment` uploads base64 or streams a confined `filePath` as regular item attachments. If `primary=true` and `contentType` is `image/jpeg` or `image/png`, Homebox sets it as the primary item photo and may generate its own thumbnail.
 
 Photo tools:
 

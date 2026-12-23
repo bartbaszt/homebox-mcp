@@ -46,6 +46,26 @@ describe("attachment upload from local file", () => {
     await client.close();
   });
 
+  it("streams a multi-chunk filePath upload with an exact content length", async () => {
+    const content = "A".repeat(256 * 1024);
+    await writeFile(join(localRoot, "large.txt"), content);
+    const { client } = await connectClient();
+
+    const result = await client.callTool({
+      name: "homebox_upload_entity_attachment",
+      arguments: { token: "Bearer test-token", entityId: "entity-1", filePath: "large.txt" },
+    });
+
+    expect(result.isError).not.toBe(true);
+    const upload = mock?.requests.find((request) => request.method === "POST" && request.path === "/api/v1/entities/entity-1/attachments");
+    expect(upload).toBeDefined();
+    expect(upload?.bodyText).toContain('filename="large.txt"');
+    expect(upload?.bodyText).toContain(content);
+    expect(Number(upload?.headers["content-length"])).toBe(Buffer.byteLength(upload?.bodyText ?? ""));
+
+    await client.close();
+  });
+
   it("rejects filePath outside HOMEBOX_MCP_LOCAL_FILE_ROOT", async () => {
     const outside = join(localRoot, "..", `homebox-outside-${process.pid}.txt`);
     await writeFile(outside, FILE_CONTENT);
