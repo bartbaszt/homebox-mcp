@@ -76,7 +76,7 @@ path such as `/opt/homebox-mcp/dist/index.js`.
 | `HOMEBOX_TOKEN` | Optional Homebox token for the `default` session. |
 | `HOMEBOX_USERNAME` | Optional label for the `default` session. |
 | `HOMEBOX_MCP_TRANSPORT` | `stdio` or `http`. CLI flags override it. |
-| `HOMEBOX_MCP_LOCAL_FILE_ROOT` | Optional dedicated directory for `filePath` photo uploads. |
+| `HOMEBOX_MCP_LOCAL_FILE_ROOT` | Optional dedicated directory for `filePath` photo uploads and `saveTo`/`saveDirectory` attachment downloads. |
 | `HOMEBOX_API_TIMEOUT_MS` | Homebox request timeout. |
 | `HOMEBOX_MCP_MAX_UPLOAD_BYTES` | Upload size limit. |
 | `HOMEBOX_MCP_MAX_DOWNLOAD_BYTES` | Download size limit. |
@@ -91,7 +91,8 @@ HTTP-only settings such as `HOMEBOX_MCP_HOST`, `HOMEBOX_MCP_PORT`, `HOMEBOX_MCP_
 - Never log to stdout in stdio mode. Stdout is the MCP protocol stream; write diagnostics to
   stderr.
 - `HOMEBOX_MCP_LOCAL_FILE_ROOT` remains confined in stdio mode: file paths must resolve beneath
-  that directory, and it must not contain the OAuth data directory or TLS material.
+  that directory, and it must not contain the OAuth data directory or TLS material. Saved
+  downloads use exclusive creation and never overwrite existing files.
 - Public URL downloads keep the same SSRF checks in both transports.
 
 ## Tests

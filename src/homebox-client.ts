@@ -8,14 +8,14 @@
 
 import { lookup as dnsLookup } from "node:dns/promises";
 import { constants as fsConstants } from "node:fs";
-import { open, realpath, stat, type FileHandle } from "node:fs/promises";
+import { open, realpath, stat, unlink, type FileHandle } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
 import tls from "node:tls";
 import { isIP } from "node:net";
 import type { IncomingMessage } from "node:http";
-import { basename, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { HomeboxMcpError } from "./errors.js";
 
@@ -56,6 +56,20 @@ export interface DownloadedFile {
   contentLength: number;
   base64: string;
   text?: string;
+}
+
+export interface SaveDownloadOptions {
+  saveTo?: string;
+  saveDirectory?: string;
+  fileName?: string;
+}
+
+export interface SavedDownload {
+  savedPath: string;
+  relativePath: string;
+  fileName: string;
+  contentType?: string;
+  contentLength: number;
 }
 
 export interface UploadAttachmentInput {
@@ -707,6 +721,91 @@ export class HomeboxClient {
     };
   }
 
+  async saveDownload(file: DownloadedFile, options: SaveDownloadOptions): Promise<SavedDownload> {
+    if (!this.localFileRoot) {
+      throw new HomeboxMcpError("validation", "saveTo/saveDirectory is disabled. Configure HOMEBOX_MCP_LOCAL_FILE_ROOT to enable saving downloads.");
+    }
+    if ((options.saveTo === undefined) === (options.saveDirectory === undefined)) {
+      throw new HomeboxMcpError("validation", "Provide exactly one of saveTo or saveDirectory");
+    }
+    const bytes = Buffer.from(file.base64, "base64");
+    if (bytes.byteLength > this.maxDownloadBytes) {
+      throw new HomeboxMcpError("validation", `Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES (${this.maxDownloadBytes})`);
+    }
+
+    const root = resolve(this.localFileRoot);
+    let directory: string;
+    let preferredName: string;
+    let unique = false;
+
+    if (options.saveTo !== undefined) {
+      const requested = isAbsolute(options.saveTo) ? options.saveTo : resolve(root, options.saveTo);
+      directory = await realpath(dirname(requested)).catch(() => {
+        throw new HomeboxMcpError("validation", "saveTo parent directory must exist");
+      });
+      if (!pathIsWithin(root, directory)) {
+        throw new HomeboxMcpError("validation", "saveTo must resolve beneath HOMEBOX_MCP_LOCAL_FILE_ROOT");
+      }
+      preferredName = basename(requested);
+      if (!preferredName || preferredName === "." || preferredName === "..") {
+        throw new HomeboxMcpError("validation", "saveTo must include a file name");
+      }
+    } else {
+      const requestedDirectory = isAbsolute(options.saveDirectory!) ? options.saveDirectory! : resolve(root, options.saveDirectory!);
+      directory = await realpath(requestedDirectory).catch(() => {
+        throw new HomeboxMcpError("validation", "saveDirectory must exist");
+      });
+      if (!pathIsWithin(root, directory)) {
+        throw new HomeboxMcpError("validation", "saveDirectory must resolve beneath HOMEBOX_MCP_LOCAL_FILE_ROOT");
+      }
+      if (!(await stat(directory)).isDirectory()) {
+        throw new HomeboxMcpError("validation", "saveDirectory must be a directory");
+      }
+      preferredName = options.fileName ?? "attachment";
+      unique = true;
+    }
+
+    const fileName = safeDownloadFileName(preferredName, file.contentType);
+    const savedPath = await this.writeDownloadFile(directory, fileName, bytes, unique);
+    return {
+      savedPath,
+      relativePath: relative(root, savedPath),
+      fileName: basename(savedPath),
+      contentType: file.contentType,
+      contentLength: bytes.byteLength,
+    };
+  }
+
+  private async writeDownloadFile(directory: string, fileName: string, bytes: Buffer, unique: boolean): Promise<string> {
+    const extension = extname(fileName);
+    const stem = extension ? fileName.slice(0, -extension.length) : fileName;
+    const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
+    const attempts = unique ? 100 : 1;
+
+    for (let index = 0; index < attempts; index += 1) {
+      const candidate = join(directory, index === 0 ? fileName : `${stem}-${index}${extension}`);
+      let handle: FileHandle;
+      try {
+        handle = await open(candidate, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (unique && code === "EEXIST") continue;
+        if (code === "EEXIST") throw new HomeboxMcpError("validation", "saveTo already exists; choose another path or use saveDirectory");
+        throw new HomeboxMcpError("validation", "Could not create the download file");
+      }
+      try {
+        await handle.writeFile(bytes);
+      } catch {
+        await handle.close().catch(() => undefined);
+        await unlink(candidate).catch(() => undefined);
+        throw new HomeboxMcpError("validation", "Could not write the download file");
+      }
+      await handle.close();
+      return candidate;
+    }
+    throw new HomeboxMcpError("validation", "Could not find a free file name in saveDirectory");
+  }
+
   async apiRequest(method: string, path: string, options: RequestOptions = {}): Promise<unknown> {
     return this.request(method, this.safeApiPath(path), options);
   }
@@ -1139,6 +1238,27 @@ function fileNameFromUrl(url: URL): string | undefined {
 
 function safeFileName(value: string): string {
   return value.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim() || "photo";
+}
+
+const MIME_EXTENSIONS: Record<string, string> = {
+  "application/json": ".json",
+  "application/pdf": ".pdf",
+  "application/xml": ".xml",
+  "application/zip": ".zip",
+  "image/gif": ".gif",
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/webp": ".webp",
+  "text/csv": ".csv",
+  "text/plain": ".txt",
+  "text/xml": ".xml",
+};
+
+function safeDownloadFileName(value: string, contentType?: string): string {
+  const sanitized = value.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim() || "attachment";
+  if (extname(sanitized)) return sanitized;
+  const extension = contentType ? MIME_EXTENSIONS[mediaType(contentType) ?? ""] : undefined;
+  return extension ? `${sanitized}${extension}` : sanitized;
 }
 
 function isBlockedIp(host: string): boolean {

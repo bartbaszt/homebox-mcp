@@ -160,12 +160,20 @@ const logoutOutput = { removed: z.boolean() };
 const downloadedFileOutput = {
   contentType: z.string().optional(),
   contentLength: z.number().int().nonnegative(),
-  base64: z.string(),
+  base64: z.string().optional().describe("Base64 content when the file was not saved to disk."),
   text: z.string().optional(),
+  savedPath: z.string().optional().describe("Absolute path when the file was saved to disk."),
+  relativePath: z.string().optional().describe("Path relative to HOMEBOX_MCP_LOCAL_FILE_ROOT when saved."),
+  fileName: z.string().optional(),
 };
 const downloadedAttachmentOutput = { ...downloadedFileOutput, itemId: z.string(), attachmentId: z.string() };
 const downloadedEntityAttachmentOutput = { ...downloadedFileOutput, entityId: z.string(), attachmentId: z.string() };
 const downloadedGroupExportOutput = { ...downloadedFileOutput, exportId: z.string() };
+const saveDownloadInput = {
+  saveTo: z.string().min(1).optional().describe("Save inside HOMEBOX_MCP_LOCAL_FILE_ROOT at this relative or absolute file path. Fails if the file exists."),
+  saveDirectory: z.string().min(1).optional().describe("Save into this directory inside HOMEBOX_MCP_LOCAL_FILE_ROOT with a unique file name."),
+  fileName: z.string().min(1).optional().describe("Preferred file name for saveDirectory; extension is inferred from contentType when missing."),
+};
 const workflowFieldValue = z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(z.union([z.string(), z.number(), z.boolean()]))]);
 const itemWorkflowInput = {
   name: z.string().min(1),
@@ -838,12 +846,16 @@ function registerEntityAttachmentTools(server: McpServer, state: ToolState): voi
     "homebox_download_entity_attachment",
     {
       title: "Download Entity Attachment",
-      description: "Download entity attachment via GET /api/v1/entities/{id}/attachments/{attachmentId}; returns base64 within configured size limit. For image content types, returns image content viewable by multimodal models.",
-      inputSchema: { ...authInput, entityId, attachmentId },
+      description: "Download entity attachment via GET /api/v1/entities/{id}/attachments/{attachmentId}; returns base64 within configured size limit. For image content types, returns image content viewable by multimodal models. Set saveTo or saveDirectory to write the file beneath HOMEBOX_MCP_LOCAL_FILE_ROOT instead and keep base64 out of the model context.",
+      inputSchema: { ...authInput, entityId, attachmentId, ...saveDownloadInput },
       outputSchema: downloadedEntityAttachmentOutput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
-    (args) => toolResult(() => state.homebox.downloadEntityAttachment(tokenFrom(args, state), args.entityId, args.attachmentId), "Entity attachment downloaded"),
+    (args) =>
+      toolResult(
+        () => downloadWithOptionalSave(state, () => state.homebox.downloadEntityAttachment(tokenFrom(args, state), args.entityId, args.attachmentId), args),
+        "Entity attachment downloaded",
+      ),
   );
 
   server.registerTool(
@@ -1027,12 +1039,16 @@ function registerAttachmentTools(server: McpServer, state: ToolState): void {
     "homebox_download_attachment",
     {
       title: "Download Attachment",
-      description: "Download an attachment and return base64 content within configured size limit. For image attachments, returns image content viewable by multimodal models.",
-      inputSchema: { ...authInput, itemId, attachmentId },
+      description: "Download an attachment and return base64 content within configured size limit. For image attachments, returns image content viewable by multimodal models. Set saveTo or saveDirectory to write the file beneath HOMEBOX_MCP_LOCAL_FILE_ROOT instead and keep base64 out of the model context.",
+      inputSchema: { ...authInput, itemId, attachmentId, ...saveDownloadInput },
       outputSchema: downloadedAttachmentOutput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     },
-    (args) => toolResult(() => state.homebox.downloadAttachment(tokenFrom(args, state), args.itemId, args.attachmentId), "Attachment downloaded"),
+    (args) =>
+      toolResult(
+        () => downloadWithOptionalSave(state, () => state.homebox.downloadAttachment(tokenFrom(args, state), args.itemId, args.attachmentId), args),
+        "Attachment downloaded",
+      ),
   );
 
   server.registerTool(
@@ -2024,10 +2040,24 @@ function ensureSessionToolsAllowed(state: ToolState): void {
 
 export type DownloadResult = { contentType?: string; contentLength: number; base64: string; text?: string; itemId?: string; attachmentId?: string; entityId?: string };
 
+async function downloadWithOptionalSave<T extends DownloadResult>(
+  state: ToolState,
+  action: () => Promise<T>,
+  options: { saveTo?: string; saveDirectory?: string; fileName?: string },
+): Promise<Record<string, unknown>> {
+  const file = await action();
+  if (!options.saveTo && !options.saveDirectory) return file as unknown as Record<string, unknown>;
+  const metadata: Record<string, unknown> = { ...file };
+  delete metadata.base64;
+  delete metadata.text;
+  const saved = await state.homebox.saveDownload(file, options);
+  return { ...metadata, ...saved };
+}
+
 async function toolResult<T>(action: () => T | Promise<T>, message: string): Promise<CallToolResult> {
   try {
     const data = await action();
-    const content = downloadImageContent(data);
+    const content = downloadImageContent(data) ?? savedDownloadContent(data);
     return {
       content: content ?? [{ type: "text", text: `${message}.` }],
       structuredContent: toStructuredContent(data),
@@ -2040,6 +2070,14 @@ async function toolResult<T>(action: () => T | Promise<T>, message: string): Pro
       structuredContent: safe,
     };
   }
+}
+
+function savedDownloadContent(data: unknown): CallToolResult["content"] | undefined {
+  if (!data || typeof data !== "object") return undefined;
+  const saved = data as { savedPath?: unknown; contentLength?: unknown };
+  if (typeof saved.savedPath !== "string") return undefined;
+  const size = typeof saved.contentLength === "number" ? ` (${saved.contentLength} bytes)` : "";
+  return [{ type: "text", text: `Saved to ${saved.savedPath}${size}.` }];
 }
 
 function downloadImageContent(data: unknown): CallToolResult["content"] | undefined {

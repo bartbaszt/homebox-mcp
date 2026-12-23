@@ -16,6 +16,9 @@ contain breaking changes to configuration or tool contracts.
   stdio mode, so tools work without a `homebox_login` round-trip.
 - stdio integration test that launches the real CLI with the MCP SDK stdio client.
 - `docs/STDIO.md` with local harness setup, environment variables, and security notes.
+- `saveTo`/`saveDirectory`/`fileName` options on attachment download tools. Saved files stay
+  beneath `HOMEBOX_MCP_LOCAL_FILE_ROOT`, use exclusive creation, and keep base64 out of the
+  model context.
 
 ## [0.3.0] - 2026-12-23
 
