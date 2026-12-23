@@ -245,7 +245,7 @@ This server targets Homebox v0.27.1 (Entity API). Items and locations are unifie
 | `homebox_export_entities` / `homebox_import_entities` | `/api/v1/entities/(export\|import)` |
 | `homebox_list_entity_maintenance`               | `/api/v1/entities/{id}/maintenance` |
 
-`homebox_create_item` uses Homebox's strict POST schema; use `homebox_create_item_full` when purchase, serial, notes or custom fields are needed. Homebox `assetId` may be auto-generated; external order IDs such as AliExpress `AE-*` belong in `notes` or custom fields unless overwriting `assetId` is explicitly intended.
+`homebox_create_item` accepts only basic item fields; use `homebox_create_item_full` when purchase, serial, notes or custom fields are needed. Homebox `assetId` may be auto-generated; external order IDs such as AliExpress `AE-*` belong in `notes` or custom fields unless overwriting `assetId` is explicitly intended.
 
 Update rules: see [Update Rules](#update-rules).
 

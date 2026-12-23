@@ -20,6 +20,14 @@ export interface FakeEntity extends JsonObject {
   entityType: EntityType;
   tags: Array<{ id: string; name: string }>;
   fields: JsonObject[];
+  attachments: Attachment[];
+}
+
+interface Attachment extends JsonObject {
+  id: string;
+  title: string;
+  type: string;
+  primary: boolean;
 }
 
 interface Collection {
@@ -71,6 +79,7 @@ const UPDATE_DEFAULTS: JsonObject = {
 };
 const UPDATE_KEYS = new Set([...Object.keys(UPDATE_DEFAULTS), "id", "name", "parentId", "locationId", "entityTypeId", "tagIds", "fields", "syncChildEntityLocations"]);
 const LIST_QUERY_KEYS = new Set(["q", "page", "pageSize", "tags", "negateTags", "matchAllTags", "parentIds", "filterChildren", "entityTypeIds", "isLocation", "includeArchived", "orderBy", "orderDirection", "fields", "tenant"]);
+const PHOTO_NAME = /\.(jpe?g|png|webp|gif|bmp|tiff|avif|ico|heic|jxl)$/i;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /**
@@ -80,6 +89,7 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export async function startFakeHomebox(): Promise<FakeHomebox> {
   const failures: Array<{ method: string; path: RegExp; status: number }> = [];
   let uploadsToLose = 0;
+  const contents = new Map<string, string>();
   const collections = new Map<string, Collection>();
   const addCollection = (name: string): Collection => {
     const id = randomUUID();
@@ -155,6 +165,37 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     return json(res, 200, updated);
   };
 
+  /** Homebox keeps one primary photo per entity and makes the first photo primary by itself. Other files are never primary. */
+  const settlePrimary = (entity: FakeEntity, attachment: Attachment): void => {
+    const otherPhotos = entity.attachments.filter((other) => other !== attachment && other.type === "photo");
+    if (attachment.type !== "photo") attachment.primary = false;
+    else if (attachment.primary) for (const other of otherPhotos) other.primary = false;
+  };
+
+  const upload = (entity: FakeEntity, bodyText: string, res: ServerResponse): void => {
+    if (uploadsToLose > 0) {
+      uploadsToLose -= 1;
+      return json(res, 201, entity);
+    }
+    const form = Object.fromEntries([...bodyText.matchAll(/name="(\w+)"\r\n\r\n([^\r\n]*)/g)].map(([, name, value]) => [name, value]));
+    const title = (form.name ?? "").replaceAll("..", "");
+    const type = form.type ?? (PHOTO_NAME.test(title) ? "photo" : "attachment");
+    const isFirstPhoto = !entity.attachments.some((other) => other.type === "photo");
+    const attachment: Attachment = { id: randomUUID(), title, type, primary: form.primary === "true" || isFirstPhoto };
+    contents.set(attachment.id, /filename="[^\r\n]*\r\n(?:[^\r\n]+\r\n)*\r\n([\s\S]*?)\r\n--/.exec(bodyText)?.[1] ?? "");
+    entity.attachments = [...entity.attachments, attachment];
+    settlePrimary(entity, attachment);
+    return json(res, 201, entity);
+  };
+
+  /** Like Homebox, replaces title, type and primary: a key that is missing in the body loses its value. */
+  const replaceAttachment = (entity: FakeEntity, attachment: Attachment, body: JsonObject, res: ServerResponse): void => {
+    if (typeof body.type !== "string" || !body.type) return json(res, 500, { error: "Unknown Error" });
+    Object.assign(attachment, { title: body.title ?? "", type: body.type, primary: body.primary === true });
+    settlePrimary(entity, attachment);
+    return json(res, 200, entity);
+  };
+
   const list = ({ entities }: Collection, query: URLSearchParams, res: ServerResponse): void => {
     const unknown = [...query.keys()].filter((name) => !LIST_QUERY_KEYS.has(name));
     if (unknown.length > 0) return json(res, 400, { error: `GET /entities ignores: ${unknown.join(", ")}` });
@@ -204,19 +245,15 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     if (route === "GET /api/v1/entities") return list(collection, req.query, res);
     if (route === "POST /api/v1/entities") return create(collection, body, res);
 
-    const [, entityId = "", attachments] = /^\/api\/v1\/entities\/([^/]+)(\/attachments)?$/.exec(req.path) ?? [];
+    const [, entityId = "", attachments, attachmentId] = /^\/api\/v1\/entities\/([^/]+)(\/attachments(?:\/([^/]+))?)?$/.exec(req.path) ?? [];
     const entity = entities.get(entityId);
-    if (entity && attachments && req.method === "POST") {
-      if (uploadsToLose > 0) {
-        uploadsToLose -= 1;
-        return json(res, 201, entity);
-      }
-      const form = Object.fromEntries([...req.bodyText.matchAll(/name="(\w+)"\r\n\r\n([^\r\n]*)/g)].map(([, name, value]) => [name, value]));
-      const attachment = { id: randomUUID(), title: form.name?.replaceAll("..", ""), type: form.type ?? "attachment", primary: form.primary === "true" };
-      entity.attachments = [...(entity.attachments as JsonObject[]), attachment];
-      return json(res, 201, entity);
+    if (attachments) {
+      const attachment = entity?.attachments.find((candidate) => candidate.id === attachmentId);
+      if (entity && !attachmentId && req.method === "POST") return upload(entity, req.bodyText, res);
+      if (entity && attachment && req.method === "PUT") return replaceAttachment(entity, attachment, body, res);
+      if (attachment && req.method === "GET") return void res.writeHead(200, { "Content-Type": "application/octet-stream" }).end(contents.get(attachment.id));
+      return json(res, 404, { error: route });
     }
-    if (attachments) return json(res, 404, { error: route });
     if (entity && req.method === "GET") return json(res, 200, entity);
     if (entity && req.method === "PUT") return replace(collection, entity, body, res);
     return json(res, 404, { error: route });

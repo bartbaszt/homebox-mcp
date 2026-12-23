@@ -16,7 +16,7 @@ import type { HomeboxClient, JsonObject, QueryValue } from "./homebox-client.js"
 import type { ConnectionSessionRef, SessionStore } from "./session-store.js";
 import { HomeboxMcpError, toSafeError } from "./errors.js";
 import { currentResultMode, requestSignal, runWithCollection, runWithRequestSignal, runWithResultMode } from "./request-context.js";
-import { cleanupDuplicatePhotos, createItemFull, ensurePrimaryPhoto, findOrCreateLocation, replacePrimaryPhoto, resolveTags, uploadPrimaryPhoto, upsertItemsBulk, type BulkUpsertInput, type BulkUpsertResult, type CreateItemFullResult, type ItemWorkflowInput } from "./workflows.js";
+import { cleanupDuplicatePhotos, createItem, createItemFull, ensurePrimaryPhoto, findOrCreateLocation, replacePrimaryPhoto, resolveTags, uploadPrimaryPhoto, upsertItemsBulk, type BulkUpsertInput, type BulkUpsertResult, type CreateItemFullResult, type ItemWorkflowInput } from "./workflows.js";
 
 export interface ToolState {
   homebox: HomeboxClient;
@@ -86,8 +86,8 @@ const entityPatchFields = [
   "Supported fields for Homebox v0.27 entities:",
   "name, description, quantity, insured, archived, assetId, serialNumber,",
   "modelNumber, manufacturer, lifetimeWarranty, warrantyExpires,",
-  "warrantyDetails, purchaseTime, purchaseFrom, purchasePrice, currency,",
-  "soldTime, soldTo, soldPrice, soldNotes, notes, parentId, locationId,",
+  "warrantyDetails, purchaseTime, purchaseFrom, purchasePrice,",
+  "soldTime (stored as soldDate), soldTo, soldPrice, soldNotes, notes, parentId, locationId,",
   "entityTypeId, tagIds, fields, syncChildEntityLocations.",
 ].join("\n");
 
@@ -130,14 +130,15 @@ const itemPayloadFields = {
   purchaseDate: z.string().min(1).optional().describe("Direct Homebox purchase date. Prefer purchaseTime which is translated to purchaseDate automatically."),
   purchaseFrom: z.string().min(1).optional().describe("Homebox UI: Purchased from / Zakupiono od."),
   purchasePrice: z.number().nonnegative().optional().describe("Homebox UI: Purchase price / Cena zakupu."),
-  soldTime: z.string().min(1).optional(),
+  soldTime: z.string().min(1).optional().describe("Homebox UI: Sold date / Data sprzedaży. Sent to Homebox as soldDate. Format YYYY-MM-DD or ISO 8601."),
+  soldDate: z.string().min(1).optional().describe("Direct Homebox sold date. Same as soldTime."),
   soldTo: z.string().min(1).optional(),
   soldPrice: z.number().nonnegative().optional(),
   soldNotes: z.string().min(1).optional(),
   notes: z.string().min(1).optional().describe("Homebox UI: Notes / Notatki."),
   locationId: z.string().min(1).optional().describe("Homebox v0.27 location override. With no parentId, Homebox uses it as the parent location. With an item parent, it records where the item lives without changing containment. Rejected when parentId is a different location."),
   parentId: z.string().min(1).optional().describe("Parent entity ID (container). May be a location or another item."),
-  tagIds: z.array(z.string().min(1)).optional().describe("Homebox tag IDs. Resolve names with homebox_resolve_tags first."),
+  tagIds: z.array(z.string().min(1)).optional().describe("Homebox tag IDs. Resolve names with homebox_resolve_tags first. An update replaces all tags of the item, so include the ones to keep."),
   fields: z.array(jsonObject).optional().describe("Custom fields. homebox_update_item preserves existing fields and merges by id/name."),
   syncChildItemsLocations: z.boolean().optional(),
   syncChildEntityLocations: z.boolean().optional(),
@@ -197,7 +198,7 @@ const saveDownloadInput = {
   fileName: z.string().min(1).optional().describe("Preferred file name for saveDirectory; extension is inferred from contentType when missing."),
 };
 const workflowFieldValue = z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(z.union([z.string(), z.number(), z.boolean()]))]);
-const itemWorkflowInput = {
+const itemWorkflowFields = {
   name: z.string().min(1),
   description: z.string().min(1).optional(),
   quantity: z.number().nonnegative().optional(),
@@ -213,9 +214,9 @@ const itemWorkflowInput = {
   purchaseTime: z.string().min(1).optional().describe("Homebox UI: Purchase date / Data zakupu. Sent to Homebox as purchaseDate (Homebox expects purchaseDate, not purchaseTime). Format YYYY-MM-DD or ISO 8601."),
   purchaseDate: z.string().min(1).optional().describe("Direct Homebox purchase date. Prefer purchaseTime which is translated to purchaseDate automatically."),
   purchasePrice: z.number().nonnegative().optional(),
-  currency: z.string().min(1).optional(),
   purchaseFrom: z.string().min(1).optional(),
-  soldTime: z.string().min(1).optional(),
+  soldTime: z.string().min(1).optional().describe("Homebox UI: Sold date / Data sprzedaży. Sent to Homebox as soldDate. Format YYYY-MM-DD or ISO 8601."),
+  soldDate: z.string().min(1).optional().describe("Direct Homebox sold date. Same as soldTime."),
   soldTo: z.string().min(1).optional(),
   soldPrice: z.number().nonnegative().optional(),
   soldNotes: z.string().min(1).optional(),
@@ -228,15 +229,35 @@ const itemWorkflowInput = {
   locationId: locationId.optional().describe("Location used as the parent when no item parent is given."),
   locationOverrideId: z.string().min(1).optional().describe("Homebox v0.27 locationId override. With an item parent, records where the item lives without changing containment."),
   locationName: z.string().min(1).optional().describe("Location name or path like Garage/Shelf. Created when createMissingLocation is true."),
-  createMissingTags: z.boolean().optional().default(false),
-  createMissingLocation: z.boolean().optional().default(true),
   customFields: z.record(z.string(), workflowFieldValue).optional(),
   body: jsonObject.optional().describe("Additional Homebox payload merged before workflow fields."),
   photoUrl: z.string().url().optional().describe("Direct image file URL only. Must return image/jpeg, image/png or image/webp. Do NOT pass product page URLs (Amazon /dp/..., AliExpress /item/...) — store those in sourceUrls instead. Local file paths are not supported."),
   photoFileName: z.string().min(1).optional(),
   photoContentType: z.string().min(1).optional(),
-  photoIsPrimary: z.boolean().optional().default(true),
+  photoIsPrimary: z.boolean().optional().default(true).describe("false adds the photo without making it the primary one. Homebox always makes the first photo of an item primary."),
+};
+const itemWorkflowInput = {
+  ...itemWorkflowFields,
+  createMissingTags: z.boolean().optional().default(false),
+  createMissingLocation: z.boolean().optional().default(true),
   dryRun: z.boolean().optional().default(false),
+};
+const bulkUpsertInput = {
+  ...collectionInput,
+  locationId: locationId.optional().describe("Default location for entries without their own locationId or locationName."),
+  locationOverrideId: z.string().min(1).optional().describe("Homebox v0.27 locationId override for items whose parent is another item."),
+  locationName: z.string().min(1).optional(),
+  createMissingTags: z.boolean().optional().default(false),
+  createMissingLocation: z.boolean().optional().default(true),
+  dedupeBy: z.array(z.enum(["externalAssetId", "orderId", "name"])).min(1).optional(),
+  tagMode: z.enum(["merge", "replace"]).optional().default("merge").describe("merge keeps the tags that a matched item already has and adds the labels. replace sets exactly the labels of the entry; entries without labels keep their tags."),
+  dryRun: z.boolean().optional().default(false),
+  items: z.array(z.object({
+    ...itemWorkflowFields,
+    // No defaults here: a default would override the value given for the whole call.
+    createMissingTags: z.boolean().optional().describe("Overrides createMissingTags of the call."),
+    createMissingLocation: z.boolean().optional().describe("Overrides createMissingLocation of the call."),
+  })).min(1),
 };
 const tagResolutionOutput = {
   requested: z.array(z.string()),
@@ -291,6 +312,7 @@ const createItemFullOutput = {
   itemId: z.string().optional(),
   item: z.unknown().optional(),
   photo: z.unknown().optional(),
+  warnings: z.array(z.string()).optional().describe("Requested tags or locations that were not found and therefore not set."),
   errors: z.array(z.unknown()).optional(),
 };
 const bulkUpsertOutput = {
@@ -561,14 +583,15 @@ export function registerHomeboxTools(httpServer: McpServer, state: ToolState): v
       title: "Create Homebox Item",
       description: [
         "Low-level strict create via POST /api/v1/entities.",
-        "body accepts only Homebox v0.27 POST core fields: name, description, quantity, parentId, locationId, manufacturer, modelNumber, entityTypeId, tagIds, insured, archived, assetId and syncChildEntityLocations/syncChildItemsLocations.",
+        "Homebox v0.27 stores only name, description, quantity, parentId, locationId, manufacturer, modelNumber, entityTypeId and tagIds on POST. insured, archived, assetId and syncChildEntityLocations/syncChildItemsLocations are saved with a follow-up GET-merge-PUT.",
+        "If that update fails, the error names the created item ID. Do not create the item again; finish it with homebox_update_item.",
         "Purchase, serial, notes and custom-field values are not accepted here. Use homebox_create_item_full, which creates core fields then applies detail fields through safe GET-merge-PUT.",
         v027Notes,
       ].join("\n\n"),
       inputSchema: z.object({ ...collectionInput, body: itemCreateBody.describe("Strict Homebox v0.27 entity create payload.") }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    (args) => toolResult(() => state.homebox.createItem(tokenFrom(args, state), args.body as JsonObject), "Entity created"),
+    (args) => toolResult(() => createItem(state.homebox, tokenFrom(args, state), args.body as JsonObject), "Entity created"),
   );
 
   server.registerTool(
@@ -776,7 +799,7 @@ function registerEntityTools(server: ToolRegistrar, state: ToolState): void {
     "homebox_create_entity",
     {
       title: "Create Entity",
-      description: "Create an entity via POST /api/v1/entities. For natural-language purchase/import workflows, prefer homebox_create_item_full or homebox_upsert_items_bulk.",
+      description: "Create an entity via POST /api/v1/entities. Homebox v0.27 stores only name, description, quantity, parentId, locationId, manufacturer, modelNumber, entityTypeId and tagIds here and ignores all other fields without an error; set those with homebox_update_item. For natural-language purchase/import workflows, prefer homebox_create_item_full or homebox_upsert_items_bulk.",
       inputSchema: { ...collectionInput, body: jsonObject.describe("Entity create payload.") },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
@@ -1433,17 +1456,7 @@ function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
         itemUiApiMapping,
         v027Notes,
       ].join("\n\n"),
-      inputSchema: {
-        ...collectionInput,
-        locationId: locationId.optional(),
-        locationOverrideId: z.string().min(1).optional().describe("Homebox v0.27 locationId override for items whose parent is another item."),
-        locationName: z.string().min(1).optional(),
-        createMissingTags: z.boolean().optional().default(false),
-        createMissingLocation: z.boolean().optional().default(true),
-        dedupeBy: z.array(z.enum(["externalAssetId", "orderId", "name"])).min(1).optional(),
-        dryRun: z.boolean().optional().default(false),
-        items: z.array(z.object(itemWorkflowInput)).min(1),
-      },
+      inputSchema: bulkUpsertInput,
       outputSchema: bulkUpsertOutput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
@@ -1460,17 +1473,7 @@ function registerWorkflowTools(server: ToolRegistrar, state: ToolState): void {
         itemUiApiMapping,
         v027Notes,
       ].join("\n\n"),
-      inputSchema: {
-        ...collectionInput,
-        locationId: locationId.optional(),
-        locationOverrideId: z.string().min(1).optional().describe("Homebox v0.27 locationId override for items whose parent is another item."),
-        locationName: z.string().min(1).optional(),
-        createMissingTags: z.boolean().optional().default(false),
-        createMissingLocation: z.boolean().optional().default(true),
-        dedupeBy: z.array(z.enum(["externalAssetId", "orderId", "name"])).min(1).optional(),
-        dryRun: z.boolean().optional().default(false),
-        items: z.array(z.object(itemWorkflowInput)).min(1),
-      },
+      inputSchema: bulkUpsertInput,
       outputSchema: bulkUpsertOutput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
@@ -2211,16 +2214,20 @@ async function downloadWithOptionalSave<T extends DownloadResult>(
 }
 
 function createItemFullMessage(result: CreateItemFullResult): string {
-  if (!result.errors) return "Item workflow completed";
+  const warnings = result.warnings?.join(" ");
+  if (!result.errors) return warnings ? `Item workflow completed with warnings (${warnings})` : "Item workflow completed";
   const failures = result.errors.map(({ stage, error }) => `${stage}: ${error.message}`).join("; ");
   return `Item ${result.itemId} was created but is incomplete (${failures}). Do not create it again; finish it with homebox_update_item or homebox_ensure_primary_photo`;
 }
 
 function bulkMessage(label: string): (result: BulkUpsertResult) => string {
-  return ({ created, updated, errors }) =>
-    errors.length === 0
-      ? `${label} completed`
-      : `${label} finished with errors: ${errors.length} error(s), ${created.length} created, ${updated.length} updated. See errors in the structured result`;
+  return ({ created, updated, errors }) => {
+    const warned = [...created, ...updated].filter((entry) => Boolean((entry as { warnings?: unknown }).warnings)).length;
+    const warningText = warned > 0 ? `. ${warned} item(s) have warnings, for example tags or locations that were not found` : "";
+    return errors.length === 0
+      ? `${label} completed${warningText}`
+      : `${label} finished with errors: ${errors.length} error(s), ${created.length} created, ${updated.length} updated. See errors in the structured result${warningText}`;
+  };
 }
 
 async function toolResult<T>(action: () => T | Promise<T>, message: string | ((data: T) => string)): Promise<CallToolResult> {

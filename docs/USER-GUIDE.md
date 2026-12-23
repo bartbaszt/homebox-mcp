@@ -69,15 +69,15 @@ Use API field names in tool payloads.
 | Tags / Tagi | `tagIds` |
 | Primary photo / thumbnail | primary attachment or `imageId` |
 
-Use `purchaseTime` (alias) or `purchaseDate` for the purchase date. Workflows emit `purchaseDate` because Homebox ignores `purchaseTime` on POST/PUT/PATCH. Purchase, serial, notes and custom-field updates require `homebox_update_item` GET-merge-PUT; never send them through PATCH.
+Use `purchaseTime` (alias) or `purchaseDate` for the purchase date. Workflows emit `purchaseDate` because Homebox ignores `purchaseTime` on POST/PUT/PATCH. `soldTime` is the same kind of alias for the sale date `soldDate`. Homebox has no currency per item: it belongs to the collection (`homebox_update_group`). Purchase, serial, notes and custom-field updates require `homebox_update_item` GET-merge-PUT; never send them through PATCH.
 
 `homebox_create_item_full` and `homebox_upsert_items_bulk` accept `customFields` as a simple `{ name: value }` object and translate it to Homebox `fields[]` with `type:"text"` and `textValue`. Non-string values are serialized as text because Homebox returns 500 when `PUT /entities/{id}` receives `type:"number"` or `type:"boolean"` fields (POST create accepts them). Fields without `type` also return 500, so always include `type` when constructing `fields` manually.
 
 ## Safe Entity Updates
 
-`PUT /entities/{id}` requires a full entity payload. Use `homebox_update_item` for partial updates. It reads the current entity, merges `patch`, preserves custom fields/tags and converts `parent` to `parentId`, then sends a full PUT payload.
+`PUT /entities/{id}` requires a full entity payload. Use `homebox_update_item` for partial updates. It reads the current entity, merges `patch`, preserves custom fields/tags and converts `parent` to `parentId`, then sends a full PUT payload. `tagIds` in a patch replaces all tags of the item.
 
-`homebox_create_item` is intentionally strict and accepts only Homebox v0.27 POST core fields: `name`, `description`, `quantity`, `parentId`, `locationId`, `manufacturer`, `modelNumber`, `entityTypeId`, `tagIds`, `insured`, `archived`, `assetId` and `syncChildEntityLocations`/`syncChildItemsLocations`. Use `homebox_create_item_full` when purchase, serial, notes or custom fields are needed.
+`homebox_create_item` is intentionally strict and accepts only these fields: `name`, `description`, `quantity`, `parentId`, `locationId`, `manufacturer`, `modelNumber`, `entityTypeId`, `tagIds`, `insured`, `archived`, `assetId` and `syncChildEntityLocations`/`syncChildItemsLocations`. Use `homebox_create_item_full` when purchase, serial, notes or custom fields are needed. Homebox drops `insured`, `archived`, `assetId` and the sync option on create, so the tool saves them with a second request. When only that request fails, the error names the created item: do not create it again, finish it with `homebox_update_item`.
 
 `homebox_patch_item` and `homebox_patch_entity` require at least one mutation and accept only `entityTypeId`, `parentId`, `locationId`, `quantity` and `tagIds`. Use `homebox_update_item` for every broader change.
 
@@ -86,7 +86,7 @@ Supported `homebox_update_item.patch` fields for v0.27 entities include:
 ```text
 name, description, quantity, insured, archived, assetId, serialNumber,
 modelNumber, manufacturer, lifetimeWarranty, warrantyExpires,
-warrantyDetails, purchaseTime, purchaseFrom, purchasePrice, currency,
+warrantyDetails, purchaseTime, purchaseFrom, purchasePrice,
 soldTime, soldTo, soldPrice, soldNotes, notes, parentId, locationId,
 entityTypeId, tagIds, fields, syncChildEntityLocations
 ```
@@ -160,6 +160,10 @@ Example:
 
 Set `dryRun=true` to inspect the payload before writing.
 
+Tags and locations that do not exist and are not created are listed in `warnings`. The item is saved without them.
+
+Set `photoIsPrimary=false` to add the photo without replacing the current primary photo. Homebox itself makes the first photo of an item primary.
+
 ## Bulk Import Or Upsert Items
 
 `homebox_import_items_bulk` and `homebox_upsert_items_bulk` create or update many items in one call. An entry updates an existing item when one of these keys matches, checked in this order:
@@ -171,6 +175,12 @@ Set `dryRun=true` to inspect the payload before writing.
 `dedupeBy` limits which keys are used. An item that already carries a different external asset ID or order ID is never matched by a weaker key, so products of one order and repeated purchases of the same product stay separate. Give every product its own `externalAssetId` when the source has one.
 
 An entry that repeats an earlier entry of the same call is reported in `errors` and not written. An `errors` entry with an `itemId` means that the item exists but the named `stage` failed. Repeating the same import with the default `dedupeBy` completes it. With `dedupeBy` limited to `externalAssetId` or `orderId`, finish an item that failed in stage `details` by its `itemId` instead: its identifiers were not saved, so a repeated import would create a second item.
+
+Options of the call apply to every entry:
+
+- `createMissingTags` (default `false`) and `createMissingLocation` (default `true`). An entry can override both. Tags and locations that were not found are listed in the `warnings` of the entry, also in a dry run.
+- `locationId` or `locationName` for entries without their own location.
+- `tagMode`: `merge` (default) adds `labels` to the current tags of an updated item, `replace` removes the other tags. An entry without `labels` keeps the tags in both modes.
 
 Example:
 

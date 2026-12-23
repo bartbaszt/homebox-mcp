@@ -38,9 +38,27 @@ contain breaking changes to configuration or tool contracts.
   made `homebox_ensure_primary_photo` and repeated imports with a photo upload a duplicate. A photo that
   lost its title is now recognized by its content and gets the title back; duplicates that already
   exist have to be deleted with `homebox_delete_attachment`.
+- `homebox_create_item` saves `insured`, `archived`, `assetId` and `syncChildEntityLocations`, which
+  Homebox drops on create.
+- The sale date is saved. `soldTime` is now sent as `soldDate`, the only key that Homebox reads.
+- Bulk upsert and import apply `createMissingTags` and `createMissingLocation` of the call. Before, the
+  defaults of each entry overrode them, so `createMissingTags: true` had no effect and labels were lost.
+  An entry's `locationName` now also takes precedence over the `locationId` of the call.
+- Item workflows report tags and locations that were not found in `warnings`. Before, the item was
+  saved without them and the result did not say so.
+- Importing an item again keeps tags that were added to it in the meantime. Before, they were removed.
+- `photoIsPrimary: false` uploads the photo as an additional one. Before, the photo was skipped.
+
+### Removed
+
+- `currency` in the item tools. Homebox has no currency per item and ignored the value. Use
+  `homebox_update_group` for the currency of a collection.
+- `dryRun` in single entries of a bulk call, which was accepted but ignored. Use `dryRun` of the call.
 
 ### Added
 
+- `tagMode` for bulk upsert and import: `merge` (default) adds labels to the tags of an existing item,
+  `replace` replaces them.
 - Optional `collectionId` on every tool that works on collection data, including writes, workflows,
   attachments, group administration and `homebox_api_request`. Without it, tools keep using the
   user's default collection.
