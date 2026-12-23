@@ -31,6 +31,9 @@ contain breaking changes to configuration or tool contracts.
   file is always closed when an upload fails.
 - Servers that share one `HOMEBOX_MCP_LOCAL_FILE_ROOT` no longer break each other's downloads and photo
   uploads when one of them removes temporary directories older than 24 hours.
+- Attachment and photo tools return an error when Homebox reports success but does not store the file.
+  Homebox v0.27.1 does this when several writes run at the same time. `homebox_replace_primary_photo`
+  then keeps the previous photo, even if another file was added to the item in the meantime.
 
 ### Added
 

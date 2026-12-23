@@ -39,6 +39,8 @@ export interface FakeHomebox extends MockHomeboxServer {
   locations: (collectionId?: string) => FakeEntity[];
   /** Fails the next request that matches, before it changes any data. */
   failNext: (method: string, path: RegExp, status?: number) => void;
+  /** Answers the next upload with 201 but does not store the file, as Homebox v0.27.1 does when its database is busy. */
+  loseNextUpload: () => void;
 }
 
 /**
@@ -77,6 +79,7 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
  */
 export async function startFakeHomebox(): Promise<FakeHomebox> {
   const failures: Array<{ method: string; path: RegExp; status: number }> = [];
+  let uploadsToLose = 0;
   const collections = new Map<string, Collection>();
   const addCollection = (name: string): Collection => {
     const id = randomUUID();
@@ -204,7 +207,13 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     const [, entityId = "", attachments] = /^\/api\/v1\/entities\/([^/]+)(\/attachments)?$/.exec(req.path) ?? [];
     const entity = entities.get(entityId);
     if (entity && attachments && req.method === "POST") {
-      entity.attachments = [...(entity.attachments as JsonObject[]), { id: randomUUID(), type: "attachment", primary: false }];
+      if (uploadsToLose > 0) {
+        uploadsToLose -= 1;
+        return json(res, 201, entity);
+      }
+      const form = Object.fromEntries([...req.bodyText.matchAll(/name="(\w+)"\r\n\r\n([^\r\n]*)/g)].map(([, name, value]) => [name, value]));
+      const attachment = { id: randomUUID(), title: form.name?.replaceAll("..", ""), type: form.type ?? "attachment", primary: form.primary === "true" };
+      entity.attachments = [...(entity.attachments as JsonObject[]), attachment];
       return json(res, 201, entity);
     }
     if (attachments) return json(res, 404, { error: route });
@@ -223,5 +232,6 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     items: (collectionId) => byKind(false, collectionId),
     locations: (collectionId) => byKind(true, collectionId),
     failNext: (method, path, status = 500) => void failures.push({ method, path, status }),
+    loseNextUpload: () => void (uploadsToLose += 1),
   };
 }

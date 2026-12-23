@@ -238,6 +238,8 @@ Destructive tools require `confirm=true` in the tool call. This covers explicit 
 
 `homebox_upload_attachment` uploads base64 or streams a confined `filePath` as regular item attachments. If `primary=true` and `contentType` is `image/jpeg` or `image/png`, Homebox sets it as the primary item photo and may generate its own thumbnail.
 
+Upload files one at a time. Homebox v0.27.1 can report success for parallel uploads although it did not store every file. The attachment and photo tools detect this and return an error that names the file; that file is not saved, so repeat the upload.
+
 Photo tools:
 
 - `homebox_ensure_primary_photo` (preferred for agents): idempotent. `dedupeMode` controls reuse: `name-and-hash` (default) narrows by title then confirms SHA-256, `name` trusts the title, `hash` checks every photo, `none` always uploads. Only uploads a new photo when no match exists. Pass `cleanupDuplicates=true` to also delete duplicate photos; deletion requires identical SHA-256 and unhashable photos are kept. Because that option deletes attachments, the tool is marked destructive and requires `confirm=true` when `cleanupDuplicates=true`.

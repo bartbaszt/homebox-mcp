@@ -84,6 +84,8 @@ export interface UploadAttachmentInput {
   filePath?: string;
   contentType?: string;
   primary?: boolean;
+  /** Attachment IDs of the item before the upload. Read from Homebox when omitted. */
+  knownAttachmentIds?: string[];
 }
 
 export interface PublicUrlFile {
@@ -103,6 +105,8 @@ export interface UploadEntityAttachmentInput {
   contentType?: string;
   type?: string;
   primary?: boolean;
+  /** Attachment IDs of the item before the upload. Read from Homebox when omitted. */
+  knownAttachmentIds?: string[];
 }
 
 export interface UploadCsvInput {
@@ -452,19 +456,15 @@ export class HomeboxClient {
       throw new HomeboxMcpError("validation", "Provide exactly one of base64 or filePath.");
     }
     if (!input.filePath && !input.fileName) throw new HomeboxMcpError("validation", "fileName is required with base64.");
-    const displayName = input.fileName ? safeFileName(input.fileName, "attachment") : undefined;
+    const title = safeFileName(input.fileName ?? basename(input.filePath as string), "attachment");
+    const fields = { name: title, type: input.type, primary: input.primary };
+    const knownIds = new Set<unknown>(input.knownAttachmentIds ?? attachmentsOf(await this.getEntity(input.token, input.entityId)).map(({ id }) => id));
     const form = input.filePath !== undefined
-      ? await this.multipartFileStream("file", input.filePath, displayName, input.contentType, {
-          name: displayName,
-          type: input.type,
-          primary: input.primary,
-        })
-      : this.multipartFile("file", input.fileName as string, input.base64 as string, input.contentType, {
-          name: displayName,
-          type: input.type,
-          primary: input.primary,
-        });
-    return this.request("POST", `/api/v1/entities/${encodeURIComponent(input.entityId)}/attachments`, { token: input.token, body: form });
+      ? await this.multipartFileStream("file", input.filePath, title, input.contentType, fields)
+      : this.multipartFile("file", input.fileName as string, input.base64 as string, input.contentType, fields);
+    const response = await this.request("POST", `/api/v1/entities/${encodeURIComponent(input.entityId)}/attachments`, { token: input.token, body: form });
+    assertAttachmentStored(response, knownIds, title);
+    return response;
   }
 
   async createExternalEntityAttachment(token: string, entityId: string, body: JsonObject): Promise<unknown> {
@@ -682,6 +682,7 @@ export class HomeboxClient {
       filePath: input.filePath,
       contentType: input.contentType,
       primary: input.primary,
+      knownAttachmentIds: input.knownAttachmentIds,
     });
   }
 
@@ -1687,6 +1688,28 @@ async function removeStaleDirectories(base: string, prefix: string, cutoff: numb
 
 function errorCode(error: unknown): string {
   return (error as NodeJS.ErrnoException).code ?? "unknown error";
+}
+
+function attachmentsOf(entity: unknown): JsonObject[] {
+  const attachments = (entity as JsonObject | null | undefined)?.attachments;
+  return Array.isArray(attachments) ? (attachments as JsonObject[]) : [];
+}
+
+/**
+ * Homebox v0.27.1 answers 201 with the unchanged entity when its database is busy and the attachment is lost.
+ * A response without an attachment list says nothing about the result, so it passes.
+ * Homebox removes ".." from file names, so titles are compared without it.
+ */
+function assertAttachmentStored(response: unknown, knownIds: Set<unknown>, title: string): void {
+  if (typeof response !== "object" || response === null || !("attachments" in response)) return;
+  const storedTitle = (value: string) => value.replaceAll("..", "");
+  const stored = attachmentsOf(response).some((attachment) =>
+    !knownIds.has(attachment.id) && (typeof attachment.title !== "string" || storedTitle(attachment.title) === storedTitle(title)));
+  if (stored) return;
+  throw new HomeboxMcpError(
+    "homebox",
+    `Homebox reported success but did not store "${title}". This can happen when Homebox handles several writes at the same time. The file is not saved: upload it again, one upload at a time.`,
+  );
 }
 
 function pathIsWithin(root: string, candidate: string): boolean {

@@ -71,6 +71,7 @@ describe("attachment upload from local file", () => {
     const shrinkPath = join(localRoot, "shrink.txt");
     await writeFile(shrinkPath, "B".repeat(8 * 1024 * 1024));
     const { client } = await connectClient(async (req) => {
+      if (req.method !== "POST") return;
       req.pause();
       await truncate(shrinkPath, 0);
       req.resume();
@@ -188,6 +189,7 @@ describe("attachment upload from local file", () => {
 
 async function connectClient(beforeBody?: (req: IncomingMessage) => void | Promise<void>): Promise<{ client: Client }> {
   mock = await startMockHomebox((req, res) => {
+    if (req.method === "GET" && req.path === "/api/v1/entities/entity-1") return json(res, 200, { id: "entity-1", attachments: [] });
     if (req.method === "POST" && req.path === "/api/v1/entities/entity-1/attachments") {
       json(res, 201, { id: "att-new", title: "note.txt", type: "attachment" });
       return;

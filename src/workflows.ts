@@ -396,9 +396,10 @@ export async function uploadPrimaryPhoto(client: HomeboxClient, token: string, i
   try {
     assertImage(resolved);
     throwIfAborted();
+    const knownAttachmentIds = attachmentIds(attachments);
     const uploadResponse = resolved.filePath
-      ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolved.fileName, contentType: resolved.contentType, primary: true })
-      : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolved.fileName, base64: resolved.base64 as string, contentType: resolved.contentType, primary: true });
+      ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolved.fileName, contentType: resolved.contentType, primary: true, knownAttachmentIds })
+      : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolved.fileName, base64: resolved.base64 as string, contentType: resolved.contentType, primary: true, knownAttachmentIds });
     const attachment = await resolveUploadedAttachment(client, token, input.itemId, attachments, uploadResponse, resolved.fileName);
     return { itemId: input.itemId, primary: true, source: resolved.source, url: resolved.url, fileName: resolved.fileName, contentType: resolved.contentType, contentLength: resolved.contentLength, attachment, warnings };
   } finally {
@@ -406,8 +407,12 @@ export async function uploadPrimaryPhoto(client: HomeboxClient, token: string, i
   }
 }
 
+function attachmentIds(attachments: JsonObject[]): string[] {
+  return attachments.map(readId).filter((id): id is string => Boolean(id));
+}
+
 async function resolveUploadedAttachment(client: HomeboxClient, token: string, itemId: string, before: JsonObject[], uploadResponse: unknown, fileName: string): Promise<unknown> {
-  const beforeIds = new Set(before.map(readId).filter((id): id is string => Boolean(id)));
+  const beforeIds = new Set(attachmentIds(before));
   const responseRecord = toRecord(uploadResponse);
   const responseAttachments = asRecords(responseRecord);
   const fromResponse = responseAttachments.find((attachment) => !beforeIds.has(readId(attachment) ?? "") && readString(attachment.title) === fileName)
@@ -513,9 +518,10 @@ export async function ensurePrimaryPhoto(client: HomeboxClient, token: string, i
     }
 
     throwIfAborted();
+    const knownAttachmentIds = attachmentIds(attachments);
     const uploadResponse = resolved.filePath
-      ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, primary: true })
-      : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolvedFile.fileName, base64: resolved.base64 as string, contentType: resolvedFile.contentType, primary: true });
+      ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, primary: true, knownAttachmentIds })
+      : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolvedFile.fileName, base64: resolved.base64 as string, contentType: resolvedFile.contentType, primary: true, knownAttachmentIds });
     const attachment = await resolveUploadedAttachment(client, token, input.itemId, attachments, uploadResponse, resolvedFile.fileName);
     resultAttachment = attachment;
     primaryAttachmentId = readId(toRecord(attachment));
