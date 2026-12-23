@@ -14,6 +14,12 @@ contain breaking changes to configuration or tool contracts.
 - `npm run check` also type-checks the tests, runs oxlint with type-aware rules, and reports
   unused files, exports and dependencies with knip.
 
+### Security
+
+- The Docker image installs pending Alpine security updates at build time and no longer contains
+  npm, which the server does not use. This removes the known vulnerabilities in `busybox` and in
+  the packages bundled with npm.
+
 ## [0.4.0] - 2026-12-23
 
 ### Added

@@ -30,7 +30,12 @@ ENV APP_VERSION=${APP_VERSION} \
     HOMEBOX_MCP_DATA_DIR=/data
 
 COPY package.json package-lock.json ./
-RUN mkdir -p /data && chown node:node /data && npm ci --omit=dev && npm cache clean --force
+# Take Alpine fixes that the base image does not ship yet. Drop npm after the install:
+# the server never runs it, and its bundled packages carry their own vulnerabilities.
+RUN apk upgrade --no-cache \
+  && mkdir -p /data && chown node:node /data \
+  && npm ci --omit=dev && npm cache clean --force \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
 COPY --from=build /app/dist ./dist
 
