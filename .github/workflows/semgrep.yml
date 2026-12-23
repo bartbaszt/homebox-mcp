@@ -37,7 +37,9 @@ jobs:
             -w /src \
             semgrep/semgrep:1.190.0 \
             semgrep scan \
-              --config auto \
+              --config p/typescript \
+              --config p/nodejs \
+              --config p/expressjs \
               --metrics off \
               --severity ERROR \
               --sarif \
