@@ -85,14 +85,15 @@ describe("HTTP MCP server", () => {
   });
 
   it("restricts local file roots from sensitive paths and filesystem roots", () => {
-    tempDir = mkdtempSync(join(tmpdir(), "homebox-mcp-files-"));
+    const root = mkdtempSync(join(tmpdir(), "homebox-mcp-files-"));
+    tempDir = root;
     const baseEnv = { HOMEBOX_BASE_URL: "http://homebox.local" };
-    expect(() => loadConfig({ ...baseEnv, HOMEBOX_MCP_LOCAL_FILE_ROOT: parse(tempDir).root })).toThrow(/filesystem root/);
+    expect(() => loadConfig({ ...baseEnv, HOMEBOX_MCP_LOCAL_FILE_ROOT: parse(root).root })).toThrow(/filesystem root/);
     expect(() =>
       loadConfig({
         ...baseEnv,
-        HOMEBOX_MCP_LOCAL_FILE_ROOT: tempDir,
-        HOMEBOX_MCP_DATA_DIR: join(tempDir, "private", "data"),
+        HOMEBOX_MCP_LOCAL_FILE_ROOT: root,
+        HOMEBOX_MCP_DATA_DIR: join(root, "private", "data"),
       }),
     ).toThrow(/HOMEBOX_MCP_DATA_DIR/);
     mkdirSync(join(tempDir, "files"));
@@ -862,7 +863,7 @@ describe("HTTP MCP server", () => {
       refreshGrant(origin, resource, grant.clientId, grant.refreshToken),
       refreshGrant(origin, resource, grant.clientId, grant.refreshToken),
     ]);
-    expect(responses.map((response) => response.status).sort()).toEqual([200, 400]);
+    expect(responses.map((response) => response.status).sort((a, b) => a - b)).toEqual([200, 400]);
     const rejected = responses.find((response) => response.status === 400);
     await expect(rejected?.json()).resolves.toMatchObject({ error: "invalid_grant", error_description: expect.stringContaining("rotation is already in progress") });
   });
@@ -993,11 +994,11 @@ describe("HTTP MCP server", () => {
     tempDir = mkdtempSync(join(tmpdir(), "homebox-mcp-oauth-"));
     const config = oauthTestConfig(mock.url);
     config.dataDir = tempDir;
-    config.oauth = { ...config.oauth!, publicUrl: "http://homebox-mcp.test/mcp" };
+    const resource = "http://homebox-mcp.test/mcp";
+    config.oauth = { ...config.oauth!, publicUrl: resource };
     started = await startServer(config);
     const origin = new URL(started.url).origin;
     const redirectUri = "http://127.0.0.1/callback";
-    const resource = config.oauth.publicUrl;
 
     const registration = await fetch(`${origin}/oauth/register`, {
       method: "POST",

@@ -9,7 +9,7 @@ export interface MockHomeboxRequest {
   body: unknown;
 }
 
-export type MockHomeboxHandler = (request: MockHomeboxRequest, response: ServerResponse) => void | Promise<void>;
+export type MockHomeboxHandler = (request: MockHomeboxRequest, response: ServerResponse) => unknown;
 
 export interface MockHomeboxServer {
   url: string;
@@ -23,7 +23,7 @@ export interface MockHomeboxOptions {
 
 export async function startMockHomebox(handler: MockHomeboxHandler, options: MockHomeboxOptions = {}): Promise<MockHomeboxServer> {
   const requests: MockHomeboxRequest[] = [];
-  const server = createServer(async (req, res) => {
+  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     let bodyText: string;
     try {
@@ -48,7 +48,8 @@ export async function startMockHomebox(handler: MockHomeboxHandler, options: Moc
     } catch (error) {
       json(res, 500, { error: error instanceof Error ? error.message : String(error) });
     }
-  });
+  };
+  const server = createServer((req, res) => void handle(req, res));
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();

@@ -1588,7 +1588,6 @@ function registerTagTools(server: ToolRegistrar, state: ToolState): void {
 }
 
 function registerGroupTools(server: ToolRegistrar, state: ToolState): void {
-  const groupId = z.string().min(1).describe("Homebox group/collection ID.");
   const invitationId = z.string().min(1).describe("Homebox group invitation ID.");
   const userId = z.string().min(1).describe("Homebox user ID.");
 

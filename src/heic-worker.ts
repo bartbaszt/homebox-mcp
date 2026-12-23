@@ -10,11 +10,13 @@ import { parentPort } from "node:worker_threads";
 
 import convertHeic from "heic-convert";
 
-parentPort?.on("message", async (message: { heic: Uint8Array }) => {
+parentPort?.on("message", (message: { heic: Uint8Array }) => void convertMessage(message));
+
+async function convertMessage(message: { heic: Uint8Array }): Promise<void> {
   try {
     const jpeg = await convertHeic({ buffer: message.heic, format: "JPEG", quality: 0.92 });
     parentPort?.postMessage({ jpeg });
   } catch (error) {
     parentPort?.postMessage({ error: error instanceof Error ? error.message : String(error) });
   }
-});
+}
