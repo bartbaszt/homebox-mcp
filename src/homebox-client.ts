@@ -1002,13 +1002,20 @@ export class HomeboxClient {
       }
 
       let total = 0;
+      let written = 0;
       try {
         for await (const chunk of chunks) {
           total += chunk.byteLength;
           if (total > limit) throw new HomeboxMcpError("validation", `Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES (${limit})`);
-          await handle.write(chunk);
+          let offset = 0;
+          while (offset < chunk.byteLength) {
+            const { bytesWritten } = await handle.write(chunk, offset, chunk.byteLength - offset);
+            if (bytesWritten <= 0) throw new HomeboxMcpError("validation", "Could not write the download file");
+            offset += bytesWritten;
+            written += bytesWritten;
+          }
         }
-        return { savedPath: candidate, contentLength: total };
+        return { savedPath: candidate, contentLength: written };
       } catch (error) {
         await unlink(candidate).catch(() => undefined);
         if (error instanceof HomeboxMcpError) throw error;

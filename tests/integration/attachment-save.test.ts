@@ -65,6 +65,23 @@ describe("attachment download to disk", () => {
     await client.close();
   });
 
+  it("writes every byte of a large streamed download", async () => {
+    const large = Buffer.alloc(512 * 1024, 0x42);
+    const { client } = await connectClient(large);
+
+    const result = await client.callTool({
+      name: "homebox_download_entity_attachment",
+      arguments: { token: "Bearer test-token", entityId: "entity-1", attachmentId: "att-1", saveTo: "large.bin" },
+    });
+
+    expect(result.isError).not.toBe(true);
+    const saved = result.structuredContent as Record<string, unknown>;
+    expect(saved.contentLength).toBe(large.byteLength);
+    expect(await readFile(String(saved.savedPath))).toEqual(large);
+
+    await client.close();
+  });
+
   it("removes a partial file when the download exceeds the limit mid-stream", async () => {
     const oversized = Buffer.alloc(1024 * 1024 + 1, 0x41);
     const { client } = await connectClient(oversized, false);

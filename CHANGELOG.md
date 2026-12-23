@@ -57,6 +57,8 @@ contain breaking changes to configuration or tool contracts.
   file name field, so real Homebox accepts them.
 - Multipart upload `Content-Type` values are validated as MIME types without control
   characters before reaching the manual stream headers.
+- Streamed file saves retry partial `FileHandle.write` calls and report the actually written
+  byte count.
 
 ## [0.3.0] - 2026-12-23
 
