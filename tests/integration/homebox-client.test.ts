@@ -226,14 +226,15 @@ describe("Homebox client", () => {
     await expect(client.deleteEntity("token", "entity-1")).resolves.toEqual(undefined);
   });
 
-  it("routes listLocations to /api/v1/entities?isLocation=true and createLocation injects isLocation", async () => {
+  it("routes listLocations to /api/v1/entities?isLocation=true and createLocation uses the location entity type", async () => {
     mock = await startMockHomebox((req, res) => {
       if (req.method === "GET" && req.path === "/api/v1/entities") {
         expect(req.query.get("isLocation")).toBe("true");
         return json(res, 200, [{ id: "loc-1", name: "Garage" }]);
       }
+      if (req.method === "GET" && req.path === "/api/v1/entity-types") return json(res, 200, [{ id: "type-item", name: "Item", isLocation: false }, { id: "type-location", name: "Location", isLocation: true }]);
       if (req.method === "POST" && req.path === "/api/v1/entities") {
-        expect(req.body).toMatchObject({ name: "Shelf", isLocation: true, parentId: "loc-1" });
+        expect(req.body).toEqual({ name: "Shelf", parentId: "loc-1", entityTypeId: "type-location" });
         return json(res, 201, { id: "loc-shelf", name: "Shelf" });
       }
       json(res, 404, { error: `${req.method} ${req.path}` });

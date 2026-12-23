@@ -585,7 +585,24 @@ export class HomeboxClient {
   }
 
   async createLocation(token: string, body: JsonObject): Promise<unknown> {
-    return this.request("POST", "/api/v1/entities", { token, body: { isLocation: true, ...body } });
+    // Homebox ignores isLocation on create; only a location entity type makes the new entity a location.
+    const entity: JsonObject = { ...body };
+    delete entity.isLocation;
+    if (entity.entityTypeId === undefined) entity.entityTypeId = await this.defaultLocationTypeId(token);
+    return this.createEntity(token, entity);
+  }
+
+  private async defaultLocationTypeId(token: string): Promise<string> {
+    const types = await this.listEntityTypes(token);
+    const locationTypes = (Array.isArray(types) ? types : [])
+      .map(objectRecord)
+      .filter((type) => type?.isLocation === true && typeof type.id === "string")
+      .sort((a, b) => String(a?.createdAt ?? "").localeCompare(String(b?.createdAt ?? "")));
+    const id = locationTypes[0]?.id;
+    if (typeof id !== "string") {
+      throw new HomeboxMcpError("homebox", "This Homebox collection has no location entity type. Create one with homebox_create_entity_type (isLocation=true), then retry.");
+    }
+    return id;
   }
 
   async updateLocation(token: string, locationId: string, body: JsonObject): Promise<unknown> {
