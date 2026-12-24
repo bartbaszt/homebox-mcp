@@ -8,6 +8,8 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-24
+
 ### Security
 
 - The Docker base image is pinned by digest, and every GitHub Action in the build and release workflows
