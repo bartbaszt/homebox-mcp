@@ -1,6 +1,6 @@
 {
   "name": "@bartbaszt/homebox-mcp",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "mcpName": "io.github.bartbaszt/homebox-mcp",
   "description": "Remote HTTP/HTTPS MCP server for one Homebox instance, many collections and users.",
   "type": "module",
