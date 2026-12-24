@@ -8,6 +8,12 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+### Security
+
+- The Docker base image is pinned by digest, and every GitHub Action in the build and release workflows
+  is pinned by commit SHA. A moved tag can no longer change what goes into an image or an npm release.
+  Dependabot proposes the updates.
+
 ## [0.5.1] - 2026-12-24
 
 ### Fixed
