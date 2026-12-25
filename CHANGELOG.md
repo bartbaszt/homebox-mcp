@@ -8,6 +8,13 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+### Security
+
+- `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` rejects photo URLs, notifier create, update and test, and
+  group ZIP import. A prompt injection can then no longer use this server to send inventory data to a
+  URL of its choice. The default is `true`, so nothing changes until you set it. `/health` reports
+  `allowExternalUrls`.
+
 ## [0.5.2] - 2026-12-24
 
 ### Security

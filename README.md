@@ -8,6 +8,7 @@ Unofficial third-party MCP server for Homebox. It is not affiliated with or endo
 [![npm](https://img.shields.io/npm/v/@bartbaszt/homebox-mcp?label=npm&style=flat-square)](https://www.npmjs.com/package/@bartbaszt/homebox-mcp)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-listed-blue?style=flat-square)](https://registry.modelcontextprotocol.io/?q=homebox-mcp)
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue?style=flat-square)](LICENSE)
+[![Homebox MCP on mcprush](https://mcprush.com/badge/bartbaszt-homebox-mcp/score.svg)](https://mcprush.com/to/bartbaszt-homebox-mcp?ref=badge)
 
 The server exposes one configured Homebox instance to external agents over MCP Streamable HTTP, or to local harnesses over stdio. It supports many Homebox users through ChatGPT-compatible OAuth connections or in-memory `sessionKey` sessions, and exposes Homebox groups as collections: tools take an optional `collectionId` and use the user's default collection without it.
 
@@ -208,6 +209,7 @@ stdio is single-user: no HTTP listener, TLS, CORS or OAuth. Client configuration
 - `HOMEBOX_MCP_TOOL_PROFILE`: `full` (default), `core` or `attachments`.
 - `HOMEBOX_MCP_READ_ONLY=true` blocks Homebox writes. `HOMEBOX_MCP_ALLOW_LOCAL_WRITES` controls local saves.
 - `HOMEBOX_MCP_LOCAL_FILE_ROOT` enables `filePath` uploads and `saveTo` downloads. Never point it at secrets.
+- `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` blocks photo URLs, notifier changes and tests, and group ZIP import, so a prompt injection cannot send data to a URL of its choice through them.
 - Destructive tools require `confirm=true`.
 
 Connection, auth, safety and update rules in full: [`docs/AGENT-GUIDE.md`](docs/AGENT-GUIDE.md).
