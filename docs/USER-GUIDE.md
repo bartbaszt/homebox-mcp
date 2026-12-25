@@ -242,6 +242,14 @@ Destructive tools require `confirm=true` in the tool call. This covers explicit 
 
 ## Tool Profiles
 
+Item names, notes and imported data can carry instructions that try to make an agent send your inventory to an outside address. Set `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` to close the ways this server has to reach a URL chosen by the agent. The default is `true`. When `false`:
+
+- `photoUrl` and `imageUrl` are rejected. Use `filePath` or `base64`. Item workflows still create the item and report the photo in `errors[]`.
+- Creating, updating and testing notifiers is rejected, also through `homebox_api_request`. Listing and deleting them still works.
+- Group ZIP import is rejected, because the archive can contain notifiers.
+
+Attachment downloads still follow redirects from Homebox. Notifiers saved earlier stay active, so review them once. The setting does not restrict other tools of your agent, such as a browser or shell. `GET /health` reports `allowExternalUrls`.
+
 `HOMEBOX_MCP_TOOL_PROFILE` limits which tools the server advertises. `full` is the default and exposes everything. `core` keeps read-only tools, authentication and common inventory writes. `attachments` keeps attachment and photo tools plus authentication. Use a smaller profile when a harness or model struggles with the full 124-tool surface. Check `GET /health` for the active profile.
 
 `HOMEBOX_MCP_RESULT_MODE=compatible` also renders structured tool data as JSON text. Use it only for clients that ignore `structuredContent`; the default `structured` mode avoids duplicating large payloads in the model context.

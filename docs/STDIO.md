@@ -93,6 +93,7 @@ use a normal absolute path such as `/opt/homebox-mcp/dist/index.js`.
 | `HOMEBOX_MCP_HEIC_TIMEOUT_MS` | HEIC worker timeout. Default `30000`. |
 | `HOMEBOX_MCP_READ_ONLY` | `true` blocks every Homebox write except login/logout. Reads still work. An unknown value stops the server at startup. |
 | `HOMEBOX_MCP_ALLOW_LOCAL_WRITES` | Allows `saveTo`/`saveDirectory` downloads. Defaults to `!HOMEBOX_MCP_READ_ONLY`. |
+| `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS` | Default `true`. `false` blocks photo URLs, notifier create, update and test, and group ZIP import. |
 | `HOMEBOX_MCP_RESULT_MODE` | `structured` (default) or `compatible` (structured data also as JSON text). |
 | `HOMEBOX_MCP_IP_RATE_LIMIT_PER_MINUTE` | Pre-auth per-IP MCP limit. Default `300`. |
 | `HOMEBOX_MCP_PRINCIPAL_RATE_LIMIT_PER_MINUTE` | Post-auth per-principal MCP limit. Default `1200`. |

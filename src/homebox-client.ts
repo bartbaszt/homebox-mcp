@@ -145,6 +145,7 @@ export class HomeboxClient {
     private readonly maxImagePixels = 40_000_000,
     heicConcurrency = 1,
     heicTimeoutMs = 30_000,
+    private readonly allowExternalUrls = true,
   ) {
     this.heic = new HeicConverter(heicConcurrency, heicTimeoutMs);
   }
@@ -701,6 +702,9 @@ export class HomeboxClient {
   }
 
   async fetchPublicUrlFile(url: string, fileName?: string, contentType?: string): Promise<PublicUrlFile> {
+    if (!this.allowExternalUrls) {
+      throw new HomeboxMcpError("validation", "Photo URLs are disabled (HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false). Use filePath or base64 instead.");
+    }
     const fetched = await fetchPublicUrlLimited(url, this.timeoutMs, this.maxUploadBytes, "Public URL content exceeds HOMEBOX_MCP_MAX_UPLOAD_BYTES");
     const responseContentType = mediaType(headerValue(fetched.headers["content-type"]));
     if (responseContentType === "text/html" || responseContentType === "application/xhtml+xml") {
@@ -1241,6 +1245,9 @@ export class HomeboxClient {
       if (this.readOnly && !isReadOnlyAllowed(method, path)) {
         throw new HomeboxMcpError("validation", `Read-only mode (HOMEBOX_MCP_READ_ONLY) blocks ${method.toUpperCase()} ${path.split("?")[0]}. Disable read-only mode to make changes.`);
       }
+      if (!this.allowExternalUrls && canSetExternalUrl(method, path)) {
+        throw new HomeboxMcpError("validation", `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false blocks ${method.toUpperCase()} ${path.split("?")[0]}, because it can make Homebox send requests to an external URL.`);
+      }
       if (externalSignal?.aborted) throw new HomeboxMcpError("network", "Homebox API request was cancelled");
       const headers = new Headers(options.headers);
       const collectionId = options.token ? currentCollection() : undefined;
@@ -1744,6 +1751,19 @@ function isReadOnlyAllowed(method: string, path: string): boolean {
   if (verb !== "POST") return false;
   const pathname = path.split("?")[0];
   return pathname === "/api/v1/users/login" || pathname === "/api/v1/users/logout" || pathname === "/api/v1/users/logout/all";
+}
+
+/** Notifiers hold destination URLs, and a group import restores them without Homebox validating them. */
+function canSetExternalUrl(method: string, path: string): boolean {
+  const verb = method.toUpperCase();
+  if (verb === "GET" || verb === "HEAD" || verb === "OPTIONS" || verb === "DELETE") return false;
+  // Compare what a proxy in front of Homebox might route to, not only the literal spelling.
+  const pathname = path
+    .split("?")[0]
+    .replace(/%([0-9a-f]{2})/gi, (_match, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
+    .replace(/\/{2,}/g, "/")
+    .toLowerCase();
+  return /^\/api\/v1\/(notifiers|group\/import)(\/|;|$)/.test(pathname);
 }
 
 function headerValue(value: string | string[] | number | undefined): string | undefined {

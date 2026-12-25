@@ -103,6 +103,7 @@ export function createRuntime(config = loadConfig()): RuntimeState {
       config.maxImagePixels ?? 40_000_000,
       config.heicConcurrency ?? 1,
       config.heicTimeoutMs ?? 30_000,
+      config.allowExternalUrls ?? true,
     ),
     sessions,
     oauth: new OAuthStore({
@@ -133,6 +134,8 @@ export function createMcpServer(state: RuntimeState, connectionSession?: Connect
           : "Use the OAuth-authorized MCP connection by default. If OAuth is not configured, use homebox_login and pass sessionKey to later tools."
       } This server targets one configured Homebox instance. Collections are Homebox groups: tools act on the user's default collection unless collectionId (from homebox_list_collections) is given.${
         state.config.readOnly ? " The server is in read-only mode (HOMEBOX_MCP_READ_ONLY): Homebox writes are rejected." : ""
+      }${
+        state.config.allowExternalUrls === false ? " External URLs are disabled (HOMEBOX_MCP_ALLOW_EXTERNAL_URLS): photo URLs, notifier changes and group import are rejected." : ""
       }`,
     },
   );
@@ -181,6 +184,7 @@ export function createHttpApp(state: RuntimeState): express.Express {
       oauthStorage: state.config.dataDir ? "disk" : "memory",
       readOnly: Boolean(state.config.readOnly),
       allowLocalWrites: Boolean(state.config.allowLocalWrites ?? !state.config.readOnly),
+      allowExternalUrls: state.config.allowExternalUrls ?? true,
       toolProfile: state.config.toolProfile ?? "full",
       resultMode: state.config.resultMode ?? "structured",
       license: "AGPL-3.0-or-later",

@@ -52,6 +52,7 @@ HTTP is the default transport. `--stdio` or `HOMEBOX_MCP_TRANSPORT=stdio` select
 
 - `HOMEBOX_MCP_READ_ONLY=true` rejects every Homebox write at the client layer, except login and logout. Reads, tool discovery and logout still work. `/health` reports `readOnly`.
 - `HOMEBOX_MCP_ALLOW_LOCAL_WRITES` controls `saveTo`/`saveDirectory` downloads. It defaults to the opposite of read-only. `/health` reports `allowLocalWrites`.
+- `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` rejects `photoUrl`/`imageUrl`, notifier create, update and test, and group ZIP import. Use `filePath` or `base64` for photos. Do not retry a rejected URL. `/health` reports `allowExternalUrls`.
 - Destructive tools require `confirm=true`: explicit deletes, duplicate-photo cleanup, inventory wipe, time-field zeroing, group-member removal, `homebox_replace_primary_photo` unless `deletePreviousPrimary=false`, `homebox_ensure_primary_photo` with `cleanupDuplicates=true`, and `homebox_api_request` with POST/PUT/PATCH/DELETE. The gate is independent of read-only mode.
 - `HOMEBOX_MCP_IP_RATE_LIMIT_PER_MINUTE` and `HOMEBOX_MCP_PRINCIPAL_RATE_LIMIT_PER_MINUTE` limit HTTP requests per IP before auth and per principal after auth.
 

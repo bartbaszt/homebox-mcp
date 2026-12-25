@@ -38,6 +38,8 @@ export interface AppConfig {
   readOnly?: boolean;
   /** Allows saveTo/saveDirectory downloads to write beneath HOMEBOX_MCP_LOCAL_FILE_ROOT. Defaults to !readOnly. */
   allowLocalWrites?: boolean;
+  /** Allows photo URL downloads and Homebox changes that can set a notifier URL. Defaults to true. */
+  allowExternalUrls?: boolean;
   /** Maximum decoded HEIC pixel count. Defaults to 40 megapixels. */
   maxImagePixels?: number;
   /** Maximum concurrent HEIC conversions. Defaults to 1. */
@@ -264,6 +266,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: { tran
     localFileRoot: env.HOMEBOX_MCP_LOCAL_FILE_ROOT?.trim() || undefined,
     readOnly,
     allowLocalWrites: readBool(env, "HOMEBOX_MCP_ALLOW_LOCAL_WRITES", !readOnly),
+    allowExternalUrls: readBool(env, "HOMEBOX_MCP_ALLOW_EXTERNAL_URLS", true),
     maxImagePixels,
     heicConcurrency,
     heicTimeoutMs,
