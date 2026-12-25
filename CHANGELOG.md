@@ -8,6 +8,8 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-25
+
 ### Security
 
 - `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` rejects photo URLs, notifier create, update and test, and
@@ -351,7 +353,9 @@ releases, `edge` follows `master`.
 - SSRF-safe public URL fetching with per-redirect address validation and hard byte limits.
 - Open SSE streams follow refresh-token rotation and close when the OAuth grant is revoked.
 
-[Unreleased]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.3...HEAD
+[0.5.3]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.2...v0.5.3
+[0.5.2]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/bartbaszt/homebox-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/bartbaszt/homebox-mcp/compare/v0.3.0...v0.4.0
