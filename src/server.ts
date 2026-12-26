@@ -117,6 +117,7 @@ export function createRuntime(config = loadConfig()): RuntimeState {
       sessionKey: "default",
       token: config.homeboxToken,
       username: config.homeboxUsername,
+      pinned: true,
     });
     state.defaultSessionKey = session.sessionKey;
   }

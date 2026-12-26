@@ -8,6 +8,19 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+### Security
+
+- The in-memory session store can no longer be filled up for good. Sessions without an expiry date
+  never ended, so after 1000 of them every `homebox_login` and `homebox_register_token` failed until
+  a restart. A full store now ends the least recently used session of the Homebox user with the most
+  sessions, so one user cannot push out the sessions of others. The session from `HOMEBOX_TOKEN` is
+  never ended this way. The new log event `session_evicted` reports it.
+
+### Changed
+
+- `homebox_register_token` checks the token with Homebox before it stores it, and rejects an
+  `expiresAt` that is not a valid date. Before, such a session never expired.
+
 ## [0.5.3] - 2026-12-25
 
 ### Security

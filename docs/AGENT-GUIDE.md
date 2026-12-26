@@ -24,7 +24,7 @@ HTTP is the default transport. `--stdio` or `HOMEBOX_MCP_TRANSPORT=stdio` select
 - Passwords are accepted only by `homebox_login` and `/oauth/authorize`, then discarded after Homebox token creation.
 - Session keys stay in memory. Persisted OAuth data lives in `oauth-store.json` under `HOMEBOX_MCP_DATA_DIR` and contains Homebox tokens. Treat that directory as secret.
 - Start with `homebox_status` to verify the target instance.
-- Call `homebox_logout` when finished with an in-memory session.
+- Call `homebox_logout` when finished with an in-memory session. The server keeps at most 1000 sessions; when it is full, the least recently used session of the user with the most sessions ends. If a `sessionKey` stops working, log in again.
 
 ## Collections
 

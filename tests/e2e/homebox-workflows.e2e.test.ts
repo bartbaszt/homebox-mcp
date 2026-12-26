@@ -211,6 +211,16 @@ describe.skipIf(!e2eDisposableEnabled)("item workflows on a disposable Homebox",
     }
   });
 
+  it("registers an API key as a session and rejects an unknown token", async () => {
+    const created = await call("homebox_create_api_key", { body: { name: `e2e ${randomUUID()}` } });
+    const token = /hb_[\w-]+/.exec(JSON.stringify(created))?.[0];
+    const registered = await call("homebox_register_token", { sessionKey: undefined, token });
+    const unknown = await callRaw("homebox_register_token", { sessionKey: undefined, token: "hb_unknown" });
+
+    expect(await call("homebox_get_user_self", { sessionKey: registered.sessionKey })).toEqual(await call("homebox_get_user_self"));
+    expect(unknown.isError).toBe(true);
+  });
+
   it("deletes only the requested collection", async () => {
     const collectionId = (await call("homebox_create_group", { body: { name: "Temporary" } })).id;
     expect((await call("homebox_get_group", { collectionId })).id).toBe(collectionId);

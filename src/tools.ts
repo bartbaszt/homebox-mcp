@@ -488,9 +488,14 @@ export function registerHomeboxTools(httpServer: McpServer, state: ToolState): v
       toolResult(async () => {
         ensureSessionToolsAllowed(state);
         const login = await state.homebox.login(username, password, stayLoggedIn ?? true);
+        const ownerId = await state.homebox.getUserId(login.token).catch(async (error: unknown) => {
+          await state.homebox.logout(login.token).catch(() => undefined);
+          throw error;
+        });
         return state.sessions.set({
           token: login.token,
           username,
+          ownerId,
           expiresAt: login.expiresAt,
           attachmentToken: login.attachmentToken,
         });
@@ -501,19 +506,20 @@ export function registerHomeboxTools(httpServer: McpServer, state: ToolState): v
     "homebox_register_token",
     {
       title: "Register Existing Homebox Token",
-      description: "Store an existing Homebox token in memory and return a sessionKey.",
+      description: "Check an existing Homebox token or API key with Homebox, store it in memory and return a sessionKey.",
       inputSchema: {
         token: z.string().min(1).describe("Homebox bearer token."),
         username: z.string().min(1).optional(),
-        expiresAt: z.string().min(1).optional(),
+        expiresAt: z.string().refine((value) => Number.isFinite(Date.parse(value)), "expiresAt must be a valid date").optional(),
       },
       outputSchema: publicSessionOutput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     ({ token, username, expiresAt }) =>
-      toolResult(() => {
+      toolResult(async () => {
         ensureSessionToolsAllowed(state);
-        return state.sessions.set({ token, username, expiresAt });
+        const ownerId = await state.homebox.getUserId(token);
+        return state.sessions.set({ token, username, expiresAt, ownerId });
       }, "Token registered. Use sessionKey for later tools."),
   );
 
