@@ -8,6 +8,16 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+### Fixed
+
+- Photo tools no longer return the attachment of another upload that ran at the same time. They
+  picked the first new attachment with the same name, or any new one if no name matched. Now the
+  content must match (SHA-256), otherwise the tool returns an error with the IDs of the new
+  attachments. `homebox_replace_primary_photo` could also delete the previous photo although Homebox
+  had stored only a photo of the same name from another upload; it now deletes nothing in that case.
+- Photos larger than `HOMEBOX_MCP_MAX_DOWNLOAD_BYTES` but within `HOMEBOX_MCP_MAX_UPLOAD_BYTES` are
+  recognized as duplicates.
+
 ## [0.5.4] - 2026-12-26
 
 ### Security

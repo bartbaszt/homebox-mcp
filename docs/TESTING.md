@@ -57,7 +57,7 @@ Coverage:
 - Workflow helpers for tag resolution, location creation, full entity creation, bulk upsert, primary photo replacement and public URL validation.
 - Workflow data-loss regressions against a stateful fake Homebox (`tests/support/fake-homebox.ts`): item matching, half-failed creation and location creation. The fake rejects request keys and query parameters that Homebox v0.27.1 would silently drop.
 - Item data loss (`tests/integration/item-data-loss.test.ts`): fields that Homebox drops on create, sale dates, options of a bulk call, warnings for missing tags and locations, tags of re-imported items, and photos added with `photoIsPrimary=false`.
-- Lost uploads: an upload that Homebox confirms but does not store is reported as an error, also next to parallel uploads and for file names that Homebox changes.
+- Lost uploads: an upload that Homebox confirms but does not store is reported as an error, also next to parallel uploads and for file names that Homebox changes. Photo tools return their own attachment when a parallel upload uses the same name, and keep the previous primary photo when the new one cannot be confirmed.
 - Collection scope: `collectionId` is sent as `X-Tenant` on every Homebox request of a call, collections stay isolated for reads, workflows, uploads and parallel calls, invalid IDs fail before any request, and account tools do not accept it.
 - Workflow payload mapping accepts `purchaseTime` as an alias and emits Homebox `purchaseDate`; direct `purchaseDate` is also accepted.
 - MCP endpoint API-token enforcement.

@@ -178,6 +178,7 @@ describe("Homebox workflows", () => {
         expect(req.bodyText).toContain('name="primary"');
         return json(res, 201, { id: "entity-1", attachments: [{ id: "att-old", primary: true }, { id: "att-new", title: "photo.jpg", mimeType: "image/jpeg", primary: true }] });
       }
+      if (req.method === "GET" && req.path === "/api/v1/entities/entity-1/attachments/att-new") return void res.end(Buffer.from(base64, "base64"));
       if (req.method === "DELETE" && req.path === "/api/v1/entities/entity-1/attachments/att-old") {
         res.statusCode = 204;
         res.end();
