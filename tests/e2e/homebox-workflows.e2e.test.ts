@@ -191,6 +191,19 @@ describe.skipIf(!e2eDisposableEnabled)("item workflows on a disposable Homebox",
     expect(await reimport(["network"], { tagMode: "replace" })).toEqual(["network"]);
   });
 
+  it("replaces the primary photo and returns the new one", async () => {
+    const { itemId } = await call("homebox_create_item_full", { name: "Radio" });
+    const photo = { itemId, fileName: "radio..front.png", contentType: "image/png" };
+    const first = await call("homebox_ensure_primary_photo", { ...photo, base64: PIXEL_PNG });
+    const otherPng = Buffer.concat([Buffer.from(PIXEL_PNG, "base64"), Buffer.from("other")]).toString("base64");
+
+    const replaced = await call("homebox_replace_primary_photo", { ...photo, base64: otherPng, confirm: true });
+
+    const attachments = (await call("homebox_get_item", { itemId })).attachments as { id: string; primary: boolean }[];
+    expect(replaced.deletedPreviousPrimaryIds).toEqual([(first.attachment as { id: string }).id]);
+    expect(attachments).toMatchObject([{ id: (replaced.attachment as { id: string }).id, primary: true }]);
+  });
+
   it("adds a photo with photoIsPrimary=false without replacing the primary photo", async () => {
     // The download of public photo URLs is replaced, so the test does not depend on another server.
     const download = vi.spyOn(HomeboxClient.prototype, "fetchPublicUrlFile").mockImplementation((url) =>

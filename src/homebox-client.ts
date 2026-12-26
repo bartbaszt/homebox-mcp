@@ -853,7 +853,10 @@ export class HomeboxClient {
     }
   }
 
+  /** The content is not returned, so a photo that was small enough to upload can always be compared. */
   async hashEntityAttachment(token: string, entityId: string, attachmentId: string): Promise<string> {
+    const maxBytes = Math.max(this.maxDownloadBytes, this.maxUploadBytes);
+    const tooLarge = `Attachment is too large to compare (limit ${maxBytes} bytes)`;
     const path = `/api/v1/entities/${encodeURIComponent(entityId)}/attachments/${encodeURIComponent(attachmentId)}`;
     return this.rawRequest("GET", path, { token }, true, async (response) => {
       if (isRedirectStatus(response.status)) {
@@ -861,7 +864,7 @@ export class HomeboxClient {
         const location = response.headers.get("location");
         if (!location) throw new HomeboxMcpError("validation", "Download redirect did not include Location header");
         const target = new URL(location, response.url || this.url(path));
-        const fetched = await fetchPublicUrlLimited(target.toString(), this.timeoutMs, this.maxDownloadBytes, "Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES");
+        const fetched = await fetchPublicUrlLimited(target.toString(), this.timeoutMs, maxBytes, tooLarge);
         return createHash("sha256").update(fetched.buffer).digest("hex");
       }
       if (!response.body) return createHash("sha256").digest("hex");
@@ -873,9 +876,9 @@ export class HomeboxClient {
           const { done, value } = await reader.read();
           if (done) break;
           total += value.byteLength;
-          if (total > this.maxDownloadBytes) {
+          if (total > maxBytes) {
             await reader.cancel().catch(() => undefined);
-            throw new HomeboxMcpError("validation", `Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES (${this.maxDownloadBytes})`);
+            throw new HomeboxMcpError("validation", tooLarge);
           }
           hash.update(value);
         }
@@ -1718,18 +1721,20 @@ function attachmentsOf(entity: unknown): JsonObject[] {
 /**
  * Homebox v0.27.1 answers 201 with the unchanged entity when its database is busy and the attachment is lost.
  * A response without an attachment list says nothing about the result, so it passes.
- * Homebox removes ".." from file names, so titles are compared without it.
  */
 function assertAttachmentStored(response: unknown, knownIds: Set<unknown>, title: string): void {
   if (typeof response !== "object" || response === null || !("attachments" in response)) return;
-  const storedTitle = (value: string) => value.replaceAll("..", "");
-  const stored = attachmentsOf(response).some((attachment) =>
-    !knownIds.has(attachment.id) && (typeof attachment.title !== "string" || storedTitle(attachment.title) === storedTitle(title)));
-  if (stored) return;
+  if (attachmentsOf(response).some((attachment) => !knownIds.has(attachment.id) && mayBeStoredAs(attachment, title))) return;
   throw new HomeboxMcpError(
     "homebox",
     `Homebox reported success but did not store "${title}". This can happen when Homebox handles several writes at the same time. The file is not saved: upload it again, one upload at a time.`,
   );
+}
+
+/** Homebox removes ".." from file names, so titles are compared without it. An attachment without a title may be any file. */
+export function mayBeStoredAs(attachment: JsonObject, fileName: string): boolean {
+  const storedTitle = (value: string) => value.replaceAll("..", "");
+  return typeof attachment.title !== "string" || storedTitle(attachment.title) === storedTitle(fileName);
 }
 
 /** Buffer.from skips characters that are not base64, so bad input would be stored as a damaged file. */

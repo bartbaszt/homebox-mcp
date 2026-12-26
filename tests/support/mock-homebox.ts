@@ -5,6 +5,7 @@ export interface MockHomeboxRequest {
   path: string;
   query: URLSearchParams;
   headers: IncomingMessage["headers"];
+  bodyBytes: Buffer;
   bodyText: string;
   body: unknown;
 }
@@ -25,20 +26,22 @@ export async function startMockHomebox(handler: MockHomeboxHandler, options: Moc
   const requests: MockHomeboxRequest[] = [];
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    let bodyText: string;
+    let bodyBytes: Buffer;
     try {
       await options.beforeBody?.(req);
-      bodyText = await readBody(req);
+      bodyBytes = await readBody(req);
     } catch (error) {
       if (!res.headersSent && !res.destroyed) json(res, 500, { error: error instanceof Error ? error.message : String(error) });
       else res.destroy();
       return;
     }
+    const bodyText = bodyBytes.toString("utf8");
     const request: MockHomeboxRequest = {
       method: req.method ?? "GET",
       path: url.pathname,
       query: url.searchParams,
       headers: req.headers,
+      bodyBytes,
       bodyText,
       body: parseBody(bodyText),
     };
@@ -68,10 +71,10 @@ export function json(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
-async function readBody(req: IncomingMessage): Promise<string> {
+async function readBody(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  return Buffer.concat(chunks).toString("utf8");
+  return Buffer.concat(chunks);
 }
 
 function parseBody(bodyText: string): unknown {

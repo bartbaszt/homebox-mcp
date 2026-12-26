@@ -3,7 +3,9 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { HomeboxClient } from "../../src/homebox-client.js";
 import { startServer, type StartedServer } from "../../src/server.js";
+import { uploadPrimaryPhoto } from "../../src/workflows.js";
 import { startFakeHomebox, type FakeHomebox } from "../support/fake-homebox.js";
 
 const TEXT = Buffer.from("receipt").toString("base64");
@@ -92,6 +94,54 @@ describe("uploads that Homebox accepts but does not store", () => {
     expect(text(result)).toContain('did not store "new.png"');
     expect(titles()).toEqual(["old.png"]);
     expect(homebox.requests.filter((request) => request.method === "DELETE")).toEqual([]);
+  });
+});
+
+describe("photo uploads next to a parallel upload", () => {
+  const OTHER_PNG = Buffer.concat([Buffer.from(PNG, "base64"), Buffer.from("OTHER")]);
+  const stored = () => homebox.items()[0]?.attachments ?? [];
+  const uploadedId = (result: CallToolResult) => (result.structuredContent as { attachment?: { id?: string } }).attachment?.id;
+
+  describe.each(["homebox_upload_primary_photo_from_file", "homebox_replace_primary_photo", "homebox_ensure_primary_photo"])("%s", (tool) => {
+    it.each([
+      ["with the same name", "photo.png", "photo.png"],
+      ["with another name when Homebox changes the name of this file", "photo...png", "other.png"],
+    ])("returns its own photo, not the one %s", async (_case, fileName, otherName) => {
+      homebox.addPhotoBeforeNextUpload(otherName, OTHER_PNG);
+
+      const result = await call(tool, { itemId, fileName, base64: PNG, confirm: true });
+
+      expect(stored()).toHaveLength(2);
+      expect(uploadedId(result)).toBe(stored()[1]?.id);
+    });
+
+    it("reports an error and deletes nothing when only the other photo with the same name was stored", async () => {
+      await call("homebox_ensure_primary_photo", { itemId, fileName: "old.png", base64: PNG });
+      homebox.addPhotoBeforeNextUpload("photo.png", OTHER_PNG);
+      homebox.loseNextUpload();
+
+      const result = await call(tool, { itemId, fileName: "photo.png", base64: PNG, confirm: true });
+
+      expect(result.isError).toBe(true);
+      expect(text(result)).toContain(`none of the new attachments (${stored()[1]?.id}) could be confirmed as "photo.png"`);
+      expect(titles()).toEqual(["old.png", "photo.png"]);
+    });
+  });
+
+  it("confirms a photo that is larger than the download limit", async () => {
+    const client = new HomeboxClient(homebox.url, 5_000, 1024, 4);
+
+    await expect(uploadPrimaryPhoto(client, "token", { itemId, fileName: "photo.png", base64: PNG })).resolves.toMatchObject({ attachment: { title: "photo.png" } });
+  });
+
+  it("keeps the previous primary photo when the content of the new one cannot be read", async () => {
+    await call("homebox_ensure_primary_photo", { itemId, fileName: "old.png", base64: PNG });
+    homebox.failNext("GET", /\/attachments\/[^/]+$/);
+
+    const result = await call("homebox_replace_primary_photo", { itemId, fileName: "new.png", base64: PNG, confirm: true });
+
+    expect(result.isError).toBe(true);
+    expect(titles()).toEqual(["old.png", "new.png"]);
   });
 });
 

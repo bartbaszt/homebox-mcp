@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 
 import type { HomeboxClient, JsonObject } from "./homebox-client.js";
-import { mergeEntityForPut } from "./homebox-client.js";
+import { mayBeStoredAs, mergeEntityForPut } from "./homebox-client.js";
 import { HomeboxMcpError, toSafeError } from "./errors.js";
 import { throwIfAborted } from "./request-context.js";
 
@@ -145,6 +145,7 @@ interface ResolvedPhotoSource {
   contentType?: string;
   base64?: string;
   contentLength?: number;
+  sha256?: string;
   cleanup?: () => Promise<void>;
 }
 
@@ -437,7 +438,7 @@ export async function uploadPrimaryPhoto(client: HomeboxClient, token: string, i
     const uploadResponse = resolved.filePath
       ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolved.fileName, contentType: resolved.contentType, primary: true, knownAttachmentIds })
       : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolved.fileName, base64: resolved.base64 as string, contentType: resolved.contentType, primary: true, knownAttachmentIds });
-    const attachment = await resolveUploadedAttachment(client, token, input.itemId, attachments, uploadResponse, resolved.fileName);
+    const attachment = await resolveUploadedAttachment(client, token, input.itemId, attachments, uploadResponse, resolved);
     return { itemId: input.itemId, primary: true, source: resolved.source, url: resolved.url, fileName: resolved.fileName, contentType: resolved.contentType, contentLength: resolved.contentLength, attachment, warnings };
   } finally {
     await resolved.cleanup?.();
@@ -448,24 +449,39 @@ function attachmentIds(attachments: JsonObject[]): string[] {
   return attachments.map(readId).filter((id): id is string => Boolean(id));
 }
 
-async function resolveUploadedAttachment(client: HomeboxClient, token: string, itemId: string, before: JsonObject[], uploadResponse: unknown, fileName: string): Promise<unknown> {
-  const beforeIds = new Set(attachmentIds(before));
-  const responseRecord = toRecord(uploadResponse);
-  const responseAttachments = asRecords(responseRecord);
-  const fromResponse = responseAttachments.find((attachment) => !beforeIds.has(readId(attachment) ?? "") && readString(attachment.title) === fileName)
-    ?? responseAttachments.find((attachment) => !beforeIds.has(readId(attachment) ?? ""));
-  if (fromResponse) return fromResponse;
-
-  const directId = readId(responseRecord);
-  if (directId && directId !== itemId && (responseRecord?.primary !== undefined || responseRecord?.mimeType !== undefined || responseRecord?.type !== undefined)) {
+/**
+ * Finds the attachment that this upload created. Homebox answers with all attachments of the item, so another upload
+ * may have added some of them, even under the same name. Only equal content identifies the file.
+ */
+async function resolveUploadedAttachment(client: HomeboxClient, token: string, itemId: string, before: JsonObject[], uploadResponse: unknown, photo: ResolvedPhotoSource): Promise<unknown> {
+  const response = toRecord(uploadResponse);
+  const responseId = readId(response);
+  const hasList = Array.isArray(response?.attachments);
+  if (!hasList && responseId && responseId !== itemId && (response?.primary !== undefined || response?.mimeType !== undefined || response?.type !== undefined)) {
     return uploadResponse;
   }
 
-  const current = asRecords(await client.listAttachments(token, itemId));
-  const fromList = current.find((attachment) => !beforeIds.has(readId(attachment) ?? "") && readString(attachment.title) === fileName)
-    ?? current.find((attachment) => !beforeIds.has(readId(attachment) ?? ""));
-  if (!fromList) throw new HomeboxMcpError("homebox", "Homebox accepted the upload but did not expose the new attachment");
-  return fromList;
+  const beforeIds = new Set(attachmentIds(before));
+  const current = asRecords(hasList ? response?.attachments : await client.listAttachments(token, itemId));
+  const candidateIds: string[] = [];
+  for (const attachment of current) {
+    const id = readId(attachment);
+    if (!id || beforeIds.has(id) || !mayBeStoredAs(attachment, photo.fileName)) continue;
+    throwIfAborted();
+    candidateIds.push(id);
+    const storedHash = await client.hashEntityAttachment(token, itemId, id).catch(() => undefined);
+    if (storedHash === await contentHash(client, photo)) return attachment;
+  }
+  throwIfAborted();
+  throw new HomeboxMcpError(
+    "homebox",
+    `Homebox reported success, but none of the new attachments (${candidateIds.join(", ") || "none"}) could be confirmed as "${photo.fileName}". Another upload may have run at the same time. Check the attachments of the item before you upload the file again.`,
+  );
+}
+
+async function contentHash(client: HomeboxClient, photo: ResolvedPhotoSource): Promise<string> {
+  photo.sha256 ??= photo.filePath ? await client.hashLocalFile(photo.filePath) : sha256Hex(photo.base64 ?? "");
+  return photo.sha256;
 }
 
 export async function replacePrimaryPhoto(client: HomeboxClient, token: string, input: ReplacePrimaryPhotoInput): Promise<ReplacePrimaryPhotoResult> {
@@ -511,11 +527,6 @@ async function ensurePhoto(client: HomeboxClient, token: string, input: EnsurePr
     assertImage({ contentType: resolved.contentType, fileName: resolved.fileName });
     const resolvedFile = { fileName: resolved.fileName, contentType: resolved.contentType, contentLength: resolved.contentLength, url: resolved.url };
 
-    let incomingHash: string | undefined;
-    const ensureIncomingHash = async (): Promise<string> => {
-      incomingHash ??= resolved.filePath ? await client.hashLocalFile(resolved.filePath) : sha256Hex(resolved.base64 ?? "");
-      return incomingHash;
-    };
     let existingId: string | undefined;
     if (dedupeMode !== "none") {
       const photos = attachments.filter(isPhotoAttachment);
@@ -533,7 +544,7 @@ async function ensurePhoto(client: HomeboxClient, token: string, input: EnsurePr
             break;
           }
           const downloadedHash = await client.hashEntityAttachment(token, input.itemId, attId).catch(() => undefined);
-          if (downloadedHash === await ensureIncomingHash()) {
+          if (downloadedHash === await contentHash(client, resolved)) {
             existingId = attId;
             warnings.push(`reused existing attachment by ${readString(att.title) ? "title and content hash" : "content hash"}: ${resolvedFile.fileName}`);
             break;
@@ -542,7 +553,7 @@ async function ensurePhoto(client: HomeboxClient, token: string, input: EnsurePr
         }
       }
       if (!existingId && dedupeMode === "hash") {
-        const targetHash = await ensureIncomingHash();
+        const targetHash = await contentHash(client, resolved);
         for (const att of photos) {
           throwIfAborted();
           const attId = readId(att);
@@ -581,7 +592,7 @@ async function ensurePhoto(client: HomeboxClient, token: string, input: EnsurePr
     const uploadResponse = resolved.filePath
       ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, primary, knownAttachmentIds })
       : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolvedFile.fileName, base64: resolved.base64 as string, contentType: resolvedFile.contentType, primary, knownAttachmentIds });
-    const attachment = await resolveUploadedAttachment(client, token, input.itemId, attachments, uploadResponse, resolvedFile.fileName);
+    const attachment = await resolveUploadedAttachment(client, token, input.itemId, attachments, uploadResponse, resolved);
     resultAttachment = attachment;
     // Homebox makes the first photo of an item the primary one, even when the upload does not ask for it.
     const isPrimary = primary || isPrimaryAttachment(toRecord(attachment) ?? {});

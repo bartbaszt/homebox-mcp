@@ -49,6 +49,8 @@ export interface FakeHomebox extends MockHomeboxServer {
   failNext: (method: string, path: RegExp, status?: number) => void;
   /** Answers the next upload with 201 but does not store the file, as Homebox v0.27.1 does when its database is busy. */
   loseNextUpload: () => void;
+  /** Stores this photo just before the next upload, as a parallel upload of another client does. */
+  addPhotoBeforeNextUpload: (title: string, content: Buffer) => void;
 }
 
 /**
@@ -89,7 +91,8 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export async function startFakeHomebox(): Promise<FakeHomebox> {
   const failures: Array<{ method: string; path: RegExp; status: number }> = [];
   let uploadsToLose = 0;
-  const contents = new Map<string, string>();
+  const parallelPhotos: Array<{ title: string; content: Buffer }> = [];
+  const contents = new Map<string, Buffer>();
   const collections = new Map<string, Collection>();
   const addCollection = (name: string): Collection => {
     const id = randomUUID();
@@ -172,7 +175,14 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     else if (attachment.primary) for (const other of otherPhotos) other.primary = false;
   };
 
-  const upload = (entity: FakeEntity, bodyText: string, res: ServerResponse): void => {
+  const store = (entity: FakeEntity, attachment: Attachment, content: Buffer): void => {
+    contents.set(attachment.id, content);
+    entity.attachments = [...entity.attachments, attachment];
+    settlePrimary(entity, attachment);
+  };
+
+  const upload = (entity: FakeEntity, { bodyBytes, bodyText }: MockHomeboxRequest, res: ServerResponse): void => {
+    for (const { title, content } of parallelPhotos.splice(0)) store(entity, { id: randomUUID(), title, type: "photo", primary: true }, content);
     if (uploadsToLose > 0) {
       uploadsToLose -= 1;
       return json(res, 201, entity);
@@ -182,9 +192,8 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     const type = form.type ?? (PHOTO_NAME.test(title) ? "photo" : "attachment");
     const isFirstPhoto = !entity.attachments.some((other) => other.type === "photo");
     const attachment: Attachment = { id: randomUUID(), title, type, primary: form.primary === "true" || isFirstPhoto };
-    contents.set(attachment.id, /filename="[^\r\n]*\r\n(?:[^\r\n]+\r\n)*\r\n([\s\S]*?)\r\n--/.exec(bodyText)?.[1] ?? "");
-    entity.attachments = [...entity.attachments, attachment];
-    settlePrimary(entity, attachment);
+    const content = /filename="[^\r\n]*\r\n(?:[^\r\n]+\r\n)*\r\n([\s\S]*?)\r\n--/.exec(bodyBytes.toString("latin1"))?.[1] ?? "";
+    store(entity, attachment, Buffer.from(content, "latin1"));
     return json(res, 201, entity);
   };
 
@@ -249,8 +258,12 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     const entity = entities.get(entityId);
     if (attachments) {
       const attachment = entity?.attachments.find((candidate) => candidate.id === attachmentId);
-      if (entity && !attachmentId && req.method === "POST") return upload(entity, req.bodyText, res);
+      if (entity && !attachmentId && req.method === "POST") return upload(entity, req, res);
       if (entity && attachment && req.method === "PUT") return replaceAttachment(entity, attachment, body, res);
+      if (entity && attachment && req.method === "DELETE") {
+        entity.attachments = entity.attachments.filter((other) => other !== attachment);
+        return void res.writeHead(204).end();
+      }
       if (attachment && req.method === "GET") return void res.writeHead(200, { "Content-Type": "application/octet-stream" }).end(contents.get(attachment.id));
       return json(res, 404, { error: route });
     }
@@ -270,5 +283,6 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     locations: (collectionId) => byKind(true, collectionId),
     failNext: (method, path, status = 500) => void failures.push({ method, path, status }),
     loseNextUpload: () => void (uploadsToLose += 1),
+    addPhotoBeforeNextUpload: (title, content) => void parallelPhotos.push({ title, content }),
   };
 }
