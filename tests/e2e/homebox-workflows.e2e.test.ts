@@ -139,6 +139,26 @@ describe.skipIf(!e2eDisposableEnabled)("item workflows on a disposable Homebox",
     expect(await itemNames(collectionId)).toEqual(["Soldering iron", "USB cable", "USB cable"]);
   });
 
+  it("does not overwrite an item with an external ID when an entry has only its name", async () => {
+    const collectionId = (await call("homebox_create_group", { body: { name: "Names" } })).id;
+    await call("homebox_import_items_bulk", { collectionId, items: [{ name: "Lamp", externalAssetId: "AE-1" }] });
+    const first = await call("homebox_import_items_bulk", { collectionId, items: [{ name: "Lamp" }] });
+    const second = await call("homebox_import_items_bulk", { collectionId, items: [{ name: "Lamp" }] });
+
+    expect(first).toMatchObject({ updated: [], errors: [], created: [{ warnings: [expect.stringContaining("AE-1")] }] });
+    expect(second).toMatchObject({ created: [], errors: [], updated: [{ itemId: first.created[0]?.itemId, matchedBy: "name" }] });
+    expect(await itemNames(collectionId)).toEqual(["Lamp", "Lamp"]);
+  });
+
+  it("finds items again whose names contain search syntax", async () => {
+    const collectionId = (await call("homebox_create_group", { body: { name: "Search syntax" } })).id;
+    const items = ["27\" monitor 4K", "#12", "#5 wrench", "Shelf \"Big\" oak"].map((name) => ({ name }));
+    await call("homebox_import_items_bulk", { collectionId, items });
+
+    expect(await call("homebox_import_items_bulk", { collectionId, items })).toMatchObject({ created: [], errors: [] });
+    expect(await itemNames(collectionId)).toHaveLength(items.length);
+  });
+
   it("creates a tag and a nested location once for all entries of an import", async () => {
     const collectionId = (await call("homebox_create_group", { body: { name: "Shared" } })).id;
     const result = await call("homebox_import_items_bulk", {

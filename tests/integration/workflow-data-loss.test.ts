@@ -76,6 +76,59 @@ describe("bulk upsert matching", () => {
     expect(homebox.items()[0]?.notes).toBe("added by hand");
   });
 
+  it.each([
+    ["an external ID", { externalAssetId: "AE-1" }, {}],
+    ["an order ID", { orderId: "O-1" }, {}],
+    ["an external ID that an entry with an order ID lacks", { externalAssetId: "AE-1" }, { orderId: "O-2" }],
+    ["an order ID that an entry with an external ID lacks", { orderId: "O-1" }, { externalAssetId: "AE-2" }],
+  ])("does not match by name an item with %s", async (_name, existing, entry) => {
+    await upsert([{ name: "USB cable", notes: "original", ...existing }]);
+    const original = homebox.items()[0];
+
+    const first = await upsert([{ name: "USB cable", notes: "imported", ...entry }]);
+    expect(first).toMatchObject({ errors: [], updated: [], created: [{ warnings: [expect.stringContaining(original?.id ?? "missing")] }] });
+    expect(homebox.items()[0]).toEqual(original);
+
+    const second = await upsert([{ name: "USB cable", notes: "again", ...entry }]);
+    expect(second).toMatchObject({ errors: [], created: [], updated: [{ itemId: homebox.items()[1]?.id }] });
+    expect(homebox.items().map((item) => item.notes)).toEqual(["original", "again"]);
+  });
+
+  it("matches by name and order ID an item that also has an external ID", async () => {
+    await upsert([{ name: "USB cable", externalAssetId: "AE-1", orderId: "O-1" }]);
+    const result = await upsert([{ name: "USB cable", orderId: "O-1" }], { dedupeBy: ["name"] });
+
+    expect(result).toMatchObject({ errors: [], created: [], updated: [{ matchedBy: "name" }] });
+    expect(stored()).toEqual(["USB cable|AE-1|O-1"]);
+  });
+
+  it("finds an item by name behind many other search results", async () => {
+    for (let index = 0; index < 600; index += 1) homebox.addItem({ name: `Adapter for cable ${index}` });
+    homebox.addItem({ name: "Cable" });
+    const result = await upsert([{ name: "Cable" }]);
+
+    expect(result).toMatchObject({ errors: [], created: [], updated: [{ matchedBy: "name" }] });
+    expect(homebox.items()).toHaveLength(601);
+  });
+
+  it("finds an item of an order with more products than one page of results", async () => {
+    const fields = [{ type: "text", name: "Order ID", textValue: "O-1" }];
+    for (let index = 0; index < 600; index += 1) homebox.addItem({ name: `Part ${index}`, fields });
+    homebox.addItem({ name: "Screw", fields });
+    const result = await upsert([{ name: "Screw", orderId: "O-1" }], { dedupeBy: ["orderId"] });
+
+    expect(result).toMatchObject({ errors: [], created: [], updated: [{ matchedBy: "orderId" }] });
+    expect(homebox.items()).toHaveLength(601);
+  });
+
+  it.each([["27\" monitor 4K"], ["#5 wrench"], ["#12"], ["Shelf \"Big\" oak"], ["\""]])("finds the item %s although Homebox gives these characters a meaning in a search", async (name) => {
+    await upsert([{ name }]);
+    const result = await upsert([{ name }]);
+
+    expect(result).toMatchObject({ errors: [], created: [], updated: [{ matchedBy: "name" }] });
+    expect(homebox.items()).toHaveLength(1);
+  });
+
   it("warns when an order ID is already used by an item with another name", async () => {
     await upsert([{ name: "USB cable", orderId: "O-1" }]);
     const result = await upsert([{ name: "USB-C cable", orderId: "O-1" }]);
