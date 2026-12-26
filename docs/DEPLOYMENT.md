@@ -269,6 +269,7 @@ The server writes warnings, errors and security events to stderr, one JSON objec
 | `oauth_access_granted`, `oauth_login_failed` | result of the consent form |
 | `oauth_refresh_failed` | Homebox did not renew a session; `grantRevoked` tells whether the connection ended |
 | `oauth_access_revoked` | a client ended its connection |
+| `session_evicted` | the session store was full, so the least recently used session of the user with the most sessions ended |
 | `rate_limited` | a limit was reached; `allClients` marks a limit shared by all addresses |
 | `proxy_header_ignored` | a reverse proxy is in use, but `HOMEBOX_MCP_TRUST_PROXY` is not set |
 | `destructive_tool` | a confirmed destructive tool call and its outcome |

@@ -9,6 +9,7 @@
 import { randomUUID } from "node:crypto";
 
 import { HomeboxMcpError } from "./errors.js";
+import { logEvent, sessionLabel } from "./log.js";
 
 export interface HomeboxSession {
   sessionKey: string;
@@ -18,6 +19,10 @@ export interface HomeboxSession {
   attachmentToken?: string;
   createdAt: string;
   refreshedAt?: string;
+  /** Homebox user ID. Decides whose session makes room when the store is full. */
+  ownerId?: string;
+  /** Set for the session from the server configuration, which is never evicted. */
+  pinned?: boolean;
 }
 
 /**
@@ -40,6 +45,7 @@ export interface PublicSessionInfo {
 }
 
 export class SessionStore {
+  /** Ordered from the least to the most recently used session. */
   private readonly sessions = new Map<string, HomeboxSession>();
 
   constructor(private readonly maxSessions = 1_000) {
@@ -51,12 +57,12 @@ export class SessionStore {
   set(session: Omit<HomeboxSession, "sessionKey" | "createdAt"> & { sessionKey?: string; createdAt?: string }): PublicSessionInfo {
     this.evictExpired();
     const sessionKey = session.sessionKey?.trim() || randomUUID();
-    if (!this.sessions.has(sessionKey) && this.sessions.size >= this.maxSessions) {
-      throw new HomeboxMcpError("auth", `Session capacity (${this.maxSessions}) reached. Log out an existing session before calling homebox_login again.`);
+    if (!this.sessions.has(sessionKey) && this.sessions.size >= this.maxSessions && !this.evictForOwner(session.ownerId)) {
+      throw new HomeboxMcpError("auth", `Session capacity (${this.maxSessions}) reached.`);
     }
     const createdAt = session.createdAt ?? new Date().toISOString();
     const stored: HomeboxSession = { ...session, sessionKey, createdAt };
-    this.sessions.set(sessionKey, stored);
+    this.touch(stored);
     return this.toPublic(stored);
   }
 
@@ -67,6 +73,7 @@ export class SessionStore {
       this.sessions.delete(sessionKey);
       throw new HomeboxMcpError("auth", "Session expired. Call homebox_login again.");
     }
+    this.touch(session);
     return session;
   }
 
@@ -86,6 +93,26 @@ export class SessionStore {
   list(): PublicSessionInfo[] {
     this.evictExpired();
     return [...this.sessions.values()].map((session) => this.toPublic(session));
+  }
+
+  private touch(session: HomeboxSession): void {
+    this.sessions.delete(session.sessionKey);
+    this.sessions.set(session.sessionKey, session);
+  }
+
+  /**
+   * Removes the least recently used session of the user with the most sessions, counting the new one.
+   * One user can then fill the store only at their own expense.
+   */
+  private evictForOwner(newOwnerId: string | undefined): boolean {
+    const counts = new Map<string | undefined, number>([[newOwnerId, 1]]);
+    const candidates = [...this.sessions.values()].filter((session) => !session.pinned);
+    for (const { ownerId } of candidates) counts.set(ownerId, (counts.get(ownerId) ?? 0) + 1);
+    const highest = Math.max(...candidates.map(({ ownerId }) => counts.get(ownerId) ?? 0));
+    const evicted = candidates.find(({ ownerId }) => counts.get(ownerId) === highest);
+    if (!evicted) return false;
+    logEvent("warn", "session_evicted", { session: sessionLabel(evicted.sessionKey) });
+    return this.sessions.delete(evicted.sessionKey);
   }
 
   private evictExpired(now = Date.now()): void {

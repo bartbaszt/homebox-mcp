@@ -183,6 +183,7 @@ describe("server events", () => {
   it("record confirmed destructive tool calls and their outcome", async () => {
     mock = await startMockHomebox((req, res) => {
       if (req.path === "/api/v1/users/login") return json(res, 200, { token: "Bearer homebox-session-secret", expiresAt: "2030-01-01T00:00:00Z" });
+      if (req.path === "/api/v1/users/self") return json(res, 200, { item: { id: "user-1" } });
       if (req.method === "DELETE" && req.path === "/api/v1/entities/item-1") {
         res.statusCode = 204;
         return res.end();

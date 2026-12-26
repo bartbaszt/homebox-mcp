@@ -4,14 +4,14 @@ Targets **Homebox v0.27.1** (Entity API). The legacy `/v1/items/*` and `/v1/loca
 
 ## Authentication
 
-- `homebox_login`: `POST /api/v1/users/login`.
+- `homebox_login`: `POST /api/v1/users/login`, then `GET /api/v1/users/self` to learn which user owns the session.
 - `homebox_refresh_session`: `GET /api/v1/users/refresh`.
 - `homebox_logout_homebox`: `POST /api/v1/users/logout` (logs out token on Homebox; use `homebox_logout` to drop the local MCP session).
 - `homebox_logout_all_homebox`: `POST /api/v1/users/logout/all` (revokes every session token for the user, including the current one; API keys unaffected).
 - `homebox_register_user`: `POST /api/v1/users/register` (local login must be enabled; optional group token).
 - `homebox_forgot_password`: `POST /api/v1/users/forgot-password`.
 - `homebox_reset_password`: `POST /api/v1/users/reset-password`.
-- `homebox_register_token`: register an existing Homebox token as a session.
+- `homebox_register_token`: check an existing Homebox token or API key with `GET /api/v1/users/self` and register it as a session.
 - `homebox_logout`: remove an in-memory session.
 - MCP OAuth endpoints for ChatGPT connector login: `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/oauth/register`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`.
 

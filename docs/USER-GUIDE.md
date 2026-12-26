@@ -15,7 +15,7 @@ For static MCP auth or local clients:
 1. Call `homebox_status` to verify the target Homebox instance.
 2. Call `homebox_login` with Homebox username/password.
 3. Reuse returned `sessionKey` for later tool calls.
-4. Call `homebox_logout` when done.
+4. Call `homebox_logout` when done. If a `sessionKey` stops working, call `homebox_login` again.
 
 `homebox_logout_all_homebox` revokes every Homebox session token for the user, including the current one; API keys are unaffected. It also ends the OAuth connections of the user, which then have to be authorized again.
 

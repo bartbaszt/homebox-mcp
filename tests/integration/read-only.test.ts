@@ -29,6 +29,7 @@ describe("read-only mode", () => {
       requests.push(req);
       if (req.method === "GET" && req.path === "/api/v1/groups/all") return json(res, 200, []);
       if (req.method === "POST" && req.path === "/api/v1/users/login") return json(res, 200, { token: "hb_read_only" });
+      if (req.method === "GET" && req.path === "/api/v1/users/self") return json(res, 200, { item: { id: "user-1" } });
       json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });
     });
     started = await startServer({ ...testConfig(mock.url), readOnly: true });

@@ -75,6 +75,7 @@ Coverage:
 - OAuth token revocation: either token ends the whole connection, other connections stay valid, and a refresh that is already running does not bring the connection back.
 - Web pages are rejected by a server without authentication, and the MCP endpoint answers `405` to everything except `POST`.
 - Rate limits: many addresses cannot use up the MCP limit of another client.
+- Session store (`tests/integration/session-store.test.ts`): capacity, eviction by Homebox user, the configured default session and token checks on registration.
 - Log lines (`tests/integration/log.test.ts`): JSON on stderr, limited per event, without passwords, tokens or user names.
 - Tool calls through Streamable HTTP client.
 - Tool-contract discovery checks for strict v0.27 create/patch schemas and destructive annotations.

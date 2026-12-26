@@ -334,6 +334,13 @@ export class HomeboxClient {
     return this.request("GET", "/api/v1/users/self", { token });
   }
 
+  async getUserId(token: string): Promise<string> {
+    const user = (await this.getUserSelf(token)) as { item?: { id?: unknown } } | undefined;
+    const id = user?.item?.id;
+    if (typeof id !== "string" || !id) throw new HomeboxMcpError("homebox", "Homebox did not return the user of this token.");
+    return id;
+  }
+
   async updateUserSelf(token: string, body: JsonObject): Promise<unknown> {
     return this.request("PUT", "/api/v1/users/self", { token, body });
   }

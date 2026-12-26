@@ -10,7 +10,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig, validateConfigSecurity, type AppConfig } from "../../src/config.js";
 import { OAuthStore } from "../../src/oauth-store.js";
 import { startServer, type StartedServer } from "../../src/server.js";
-import { SessionStore } from "../../src/session-store.js";
 import { json, startMockHomebox, type MockHomeboxRequest, type MockHomeboxServer } from "../support/mock-homebox.js";
 import { createOAuthGrant, oauthTestConfig, PKCE_VERIFIER, refreshGrant, testConfig } from "../support/oauth.js";
 
@@ -240,6 +239,10 @@ describe("HTTP MCP server", () => {
       }
       if (req.method === "POST" && req.path === "/api/v1/users/login") {
         json(res, 200, { token: "Bearer user-token", expiresAt: "2030-01-01T00:00:00Z" });
+        return;
+      }
+      if (req.method === "GET" && req.path === "/api/v1/users/self") {
+        json(res, 200, { item: { id: "user-1" } });
         return;
       }
       if (req.method === "GET" && req.path === "/api/v1/entities") {
@@ -961,16 +964,6 @@ describe("HTTP MCP server", () => {
 
     expect(() => store.exchangeAuthorizationCode({ code: "code_unknown" })).toThrow(/Unknown authorization code/);
     expect(statSync(storagePath).mtimeMs).toBe(before);
-  });
-
-  it("evicts expired sessions and enforces session capacity", () => {
-    const sessions = new SessionStore(1);
-    sessions.set({ sessionKey: "expired", token: "Bearer expired", expiresAt: "2000-01-01T00:00:00.000Z" });
-    expect(() => sessions.get("expired")).toThrow(/Session expired.*homebox_login/);
-    expect(sessions.list()).toEqual([]);
-
-    sessions.set({ sessionKey: "active", token: "Bearer active", expiresAt: "2999-01-01T00:00:00.000Z" });
-    expect(() => sessions.set({ sessionKey: "second", token: "Bearer second" })).toThrow(/Session capacity \(1\).*Log out/);
   });
 
   it("rejects when the configured listen address is already in use", async () => {
