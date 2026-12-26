@@ -31,7 +31,8 @@ export async function startMockHomebox(handler: MockHomeboxHandler, options: Moc
       await options.beforeBody?.(req);
       bodyBytes = await readBody(req);
     } catch (error) {
-      if (!res.headersSent && !res.destroyed) json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+      console.error("Mock Homebox failed", error);
+      if (!res.headersSent && !res.destroyed) json(res, 500, { error: "Mock Homebox failed" });
       else res.destroy();
       return;
     }
@@ -49,7 +50,8 @@ export async function startMockHomebox(handler: MockHomeboxHandler, options: Moc
     try {
       await handler(request, res);
     } catch (error) {
-      json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+      console.error("Mock Homebox failed", error);
+      json(res, 500, { error: "Mock Homebox failed" });
     }
   };
   const server = createServer((req, res) => void handle(req, res));
