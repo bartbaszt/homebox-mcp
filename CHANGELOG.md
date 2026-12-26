@@ -8,6 +8,8 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-26
+
 ### Security
 
 - The in-memory session store can no longer be filled up for good. Sessions without an expiry date
@@ -366,7 +368,8 @@ releases, `edge` follows `master`.
 - SSRF-safe public URL fetching with per-redirect address validation and hard byte limits.
 - Open SSE streams follow refresh-token rotation and close when the OAuth grant is revoked.
 
-[Unreleased]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.4...HEAD
+[0.5.4]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.0...v0.5.1
