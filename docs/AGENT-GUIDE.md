@@ -96,7 +96,7 @@ Full entity updates need a full payload:
 5. Upload the primary photo.
 6. Verify with `homebox_get_entity`.
 
-For bulk imports prefer `homebox_import_items_bulk` or `homebox_upsert_items_bulk` over manual orchestration. Pass `externalAssetId` for every product when the source has one: products that share only an order ID are told apart by name. Check `warnings` in the result: it lists tags and locations that were not found and therefore not set. A repeated import adds `labels` to the current tags; use `tagMode: "replace"` only when the user wants the other tags removed.
+For bulk imports prefer `homebox_import_items_bulk` or `homebox_upsert_items_bulk` over manual orchestration. Pass `externalAssetId` for every product when the source has one: products that share only an order ID are told apart by name. Check `warnings` in the result: it lists tags and locations that were not found and therefore not set, and existing items of the same name that were not updated because the entry lacks their identifier. A repeated import adds `labels` to the current tags; use `tagMode: "replace"` only when the user wants the other tags removed.
 
 ## Further Reading
 

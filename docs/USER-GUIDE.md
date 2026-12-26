@@ -174,6 +174,8 @@ Set `photoIsPrimary=false` to add the photo without replacing the current primar
 
 `dedupeBy` limits which keys are used. An item that already carries a different external asset ID or order ID is never matched by a weaker key, so products of one order and repeated purchases of the same product stay separate. Give every product its own `externalAssetId` when the source has one.
 
+An item that has an external asset ID or order ID is matched only when the entry has at least one of the same identifiers. An entry without a matching identifier creates a new item, even when the name is the same, and `warnings` names the existing item if the entry lacks its identifier. To update that item, add its identifier to the entry or use `homebox_update_item` with its ID. Items without identifiers are matched by name, except archived ones.
+
 An entry that repeats an earlier entry of the same call is reported in `errors` and not written. An `errors` entry with an `itemId` means that the item exists but the named `stage` failed. Repeating the same import with the default `dedupeBy` completes it. With `dedupeBy` limited to `externalAssetId` or `orderId`, finish an item that failed in stage `details` by its `itemId` instead: its identifiers were not saved, so a repeated import would create a second item.
 
 Options of the call apply to every entry:

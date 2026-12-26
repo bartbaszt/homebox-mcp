@@ -786,14 +786,11 @@ async function findExistingItem(
   for (const searchBy of DEDUPE_KEYS_BY_STRENGTH) {
     const value = identity[searchBy];
     if (!value || !dedupeBy.includes(searchBy)) continue;
-    const response = searchBy === "name"
-      ? await client.listItems(token, { pageSize: 100, query: { q: value } })
-      : await client.listEntities(token, { pageSize: searchBy === "orderId" ? 500 : 2, isLocation: false, includeArchived: true, fields: [`${externalFieldName(searchBy)}=${value}`] });
+    const found = await listAllItems(client, token, searchBy === "name" ? { q: nameQuery(value) } : { includeArchived: true, fields: [`${externalFieldName(searchBy)}=${value}`] });
 
     const matches: Array<{ itemId: string; matchedBy: DedupeKey }> = [];
-    for (const summary of asRecords(response)) {
-      const itemId = readId(summary);
-      if (!itemId || claimedIds.has(itemId)) continue;
+    for (const [itemId, summary] of found) {
+      if (claimedIds.has(itemId)) continue;
       if (searchBy !== "externalAssetId" && key(readName(summary)) !== key(identity.name)) {
         if (searchBy === "orderId" && !identity.externalAssetId) {
           warnings.push(`Order ID '${value}' is also used by '${readName(summary)}' (${itemId}). The name differs, so this entry is treated as a new item.`);
@@ -802,14 +799,52 @@ async function findExistingItem(
       }
       throwIfAborted();
       // List results carry no custom fields, so identifiers can only be compared on the full entity.
-      const candidate = identity.externalAssetId || identity.orderId ? await client.getEntity(token, itemId) : summary;
-      const matchedBy = matchIdentity(identity, entityIdentity(candidate), dedupeBy);
+      const candidate = entityIdentity(await client.getEntity(token, itemId));
+      const matchedBy = matchIdentity(identity, candidate, dedupeBy);
+      if (matchedBy === "name" && isIdentifiedOnlyByOthers(candidate, identity)) {
+        warnings.push(`'${identity.name}' is also the name of ${itemId}, which has ${describeIdentifiers(candidate)}. This entry has no matching identifier, so it is treated as a new item. To update that item, add its identifier to the entry or use its item ID.`);
+        continue;
+      }
       if (matchedBy) matches.push({ itemId, matchedBy });
     }
     if (matches.length > 1) throw new HomeboxMcpError("validation", `Multiple entities match ${externalFieldName(searchBy)} '${value}'. Resolve duplicates before upserting.`);
     if (matches[0]) return { existing: matches[0], warnings: [] };
   }
   return { warnings };
+}
+
+/** Reads every page, because the item that matches exactly can be behind any number of similar ones. */
+async function listAllItems(client: HomeboxClient, token: string, filter: { q?: string; includeArchived?: boolean; fields?: string[] }): Promise<Map<string, JsonObject>> {
+  const pageSize = 500;
+  const found = new Map<string, JsonObject>();
+  for (let page = 1; ; page += 1) {
+    throwIfAborted();
+    // Oldest first, so an item created meanwhile is added at the end and does not move others between pages.
+    const response = await client.listEntities(token, { ...filter, page, pageSize, isLocation: false, orderBy: "createdAt", orderDirection: "asc" });
+    const records = asRecords(response);
+    const known = found.size;
+    for (const record of records) {
+      const itemId = readId(record);
+      if (itemId) found.set(itemId, record);
+    }
+    const total = toRecord(response)?.total;
+    if (found.size === known || (typeof total === "number" ? found.size >= total : records.length < pageSize)) return found;
+  }
+}
+
+/** In a Homebox search a double quote starts a phrase and a leading # looks up an asset ID. */
+function nameQuery(name: string): string {
+  return name.replaceAll("\"", " ").replace(/^[\s#]+/, "").trim();
+}
+
+/** True when the item has external identifiers, but none of them is in the entry. */
+function isIdentifiedOnlyByOthers(item: ItemIdentity, entry: ItemIdentity): boolean {
+  const identifiers = (["externalAssetId", "orderId"] as const).filter((name) => item[name] !== undefined);
+  return identifiers.length > 0 && identifiers.every((name) => item[name] !== entry[name]);
+}
+
+function describeIdentifiers(item: ItemIdentity): string {
+  return (["externalAssetId", "orderId"] as const).filter((name) => item[name] !== undefined).map((name) => `${externalFieldName(name)} '${item[name]}'`).join(" and ");
 }
 
 /** Returns the strongest key shared by both identities. A contradicting stronger identifier always rules out a weaker match. */

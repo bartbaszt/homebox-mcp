@@ -45,6 +45,8 @@ export interface FakeHomebox extends MockHomeboxServer {
   addCollection: (name: string) => string;
   items: (collectionId?: string) => FakeEntity[];
   locations: (collectionId?: string) => FakeEntity[];
+  /** Stores an item of the default collection without a request. */
+  addItem: (item: { name: string; fields?: JsonObject[] }) => void;
   /** Fails the next request that matches, before it changes any data. */
   failNext: (method: string, path: RegExp, status?: number) => void;
   /** Answers the next upload with 201 but does not store the file, as Homebox v0.27.1 does when its database is busy. */
@@ -84,6 +86,22 @@ const LIST_QUERY_KEYS = new Set(["q", "page", "pageSize", "tags", "negateTags", 
 const PHOTO_NAME = /\.(jpe?g|png|webp|gif|bmp|tiff|avif|ico|heic|jxl)$/i;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
+/** Homebox matches every word of `q` on its own; a double quote starts a phrase that runs to the next quote. */
+function searchTokens(q: string): string[] {
+  const tokens = [""];
+  let quoted = false;
+  for (const character of q.toLowerCase()) {
+    if (character === "\"") {
+      if (quoted) tokens.push("");
+      quoted = !quoted;
+    } else if (!quoted && /\s/.test(character)) tokens.push("");
+    else tokens[tokens.length - 1] += character;
+  }
+  return tokens.filter(Boolean);
+}
+
+const digits = (value: unknown): number => Number(String(value).replace(/\D/g, ""));
+
 /**
  * Stateful in-memory Homebox with the semantics of v0.27.1: POST keeps core fields only, PUT replaces the whole entity,
  * and the X-Tenant header selects the collection (the default collection of the user without it).
@@ -120,13 +138,8 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     };
   };
 
-  const create = (collection: Collection, body: JsonObject, res: ServerResponse): void => {
-    const { entities, entityTypes } = collection;
-    const unknown = Object.keys(body).filter((name) => !CREATE_KEYS.has(name));
-    if (unknown.length > 0) return json(res, 400, { error: `POST /entities would drop: ${unknown.join(", ")}` });
-    if (typeof body.name !== "string" || !body.name) return json(res, 422, { error: "name is required" });
-    const entityType = entityTypes.find((type) => (body.entityTypeId === undefined ? !type.isLocation : type.id === body.entityTypeId));
-    if (!entityType) return json(res, 500, { error: "Unknown Error" });
+  const add = (collection: Collection, body: JsonObject & { name: string }, entityType: EntityType): FakeEntity => {
+    const { entities } = collection;
     const entity: FakeEntity = {
       ...UPDATE_DEFAULTS,
       description: body.description ?? "",
@@ -143,7 +156,17 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
       attachments: [],
     };
     entities.set(entity.id, entity);
-    return json(res, 201, entity);
+    return entity;
+  };
+
+  const create = (collection: Collection, body: JsonObject, res: ServerResponse): void => {
+    const { entityTypes } = collection;
+    const unknown = Object.keys(body).filter((name) => !CREATE_KEYS.has(name));
+    if (unknown.length > 0) return json(res, 400, { error: `POST /entities would drop: ${unknown.join(", ")}` });
+    if (typeof body.name !== "string" || !body.name) return json(res, 422, { error: "name is required" });
+    const entityType = entityTypes.find((type) => (body.entityTypeId === undefined ? !type.isLocation : type.id === body.entityTypeId));
+    if (!entityType) return json(res, 500, { error: "Unknown Error" });
+    return json(res, 201, add(collection, { ...body, name: body.name }, entityType));
   };
 
   const replace = (collection: Collection, current: FakeEntity, body: JsonObject, res: ServerResponse): void => {
@@ -208,14 +231,19 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
   const list = ({ entities }: Collection, query: URLSearchParams, res: ServerResponse): void => {
     const unknown = [...query.keys()].filter((name) => !LIST_QUERY_KEYS.has(name));
     if (unknown.length > 0) return json(res, 400, { error: `GET /entities ignores: ${unknown.join(", ")}` });
-    const q = query.get("q")?.toLowerCase();
+    const tokens = searchTokens(query.get("q") ?? "");
+    const assetNumber = /^#[\d-]+$/.test(query.get("q") ?? "") ? digits(query.get("q")) : undefined;
     const fieldFilters = query.getAll("fields");
     const matching = [...entities.values()].filter((entity) => {
       if (entity.entityType.isLocation !== (query.get("isLocation") === "true")) return false;
       if (entity.archived && query.get("includeArchived") !== "true") return false;
-      if (q && !JSON.stringify([entity.name, entity.description, entity.notes, entity.fields]).toLowerCase().includes(q)) return false;
+      if (assetNumber !== undefined) return digits(entity.assetId) === assetNumber;
+      const texts = [entity.name, entity.description, entity.notes, ...entity.fields.map((field) => field.textValue)].map((text) => String(text).toLowerCase());
+      if (!tokens.every((token) => texts.some((text) => text.includes(token)))) return false;
       return fieldFilters.length === 0 || entity.fields.some((field) => fieldFilters.includes(`${String(field.name)}=${String(field.textValue)}`));
     });
+    if (query.get("orderBy") !== "createdAt") matching.sort((left, right) => (left.name < right.name ? -1 : Number(left.name > right.name)));
+    else if (query.get("orderDirection") !== "asc") matching.reverse();
     const page = Math.max(1, Number(query.get("page") ?? 1));
     const pageSize = Number(query.get("pageSize") ?? 100);
     const items = matching.slice((page - 1) * pageSize, page * pageSize).map((entity) => {
@@ -281,6 +309,7 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     addCollection: (name) => addCollection(name).id,
     items: (collectionId) => byKind(false, collectionId),
     locations: (collectionId) => byKind(true, collectionId),
+    addItem: ({ name, fields = [] }) => void Object.assign(add(defaultCollection, { name }, defaultCollection.entityTypes[0] as EntityType), { fields }),
     failNext: (method, path, status = 500) => void failures.push({ method, path, status }),
     loseNextUpload: () => void (uploadsToLose += 1),
     addPhotoBeforeNextUpload: (title, content) => void parallelPhotos.push({ title, content }),

@@ -8,6 +8,18 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+### Fixed
+
+- `homebox_upsert_items_bulk` and `homebox_import_items_bulk` no longer overwrite an item that has an
+  `External Asset ID` or `Order ID` when an entry has the same name but none of these identifiers.
+  Such an entry now creates a new item, and `warnings` names the existing one if the entry lacks its
+  identifier. To update the existing item, add its identifier to the entry.
+- Both tools read all pages of the search for an existing item. They stopped after 100 results for a
+  name and 500 for an order ID, so in a large inventory a repeated import could create duplicates.
+- Items whose name contains a double quote (`27" monitor`) or looks like an asset ID (`#12`) are found
+  again. Homebox gives these characters a meaning in a search, so a repeated import could create
+  duplicates.
+
 ## [0.5.5] - 2026-12-26
 
 ### Fixed
