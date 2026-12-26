@@ -8,6 +8,8 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-26
+
 ### Fixed
 
 - `homebox_upsert_items_bulk` and `homebox_import_items_bulk` no longer overwrite an item that has an
