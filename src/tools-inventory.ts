@@ -246,7 +246,7 @@ function registerItemTools(tools: ToolRegistrar): void {
   tools.add("list_custom_fields", {
     title: "List Custom Fields",
     description: [
-      "List the names of the custom fields used in a collection, or the values of one field.",
+      "List the names of the custom fields used in a collection, or the values of one field. The result is a plain list with every name or value once; an unknown field gives an empty list.",
       "Use it to get the exact name and value for the fields filter of homebox_list_items, or to keep names consistent before writing customFields.",
       "Custom fields of one item come from homebox_get_item.",
     ],
@@ -276,6 +276,7 @@ function registerItemTools(tools: ToolRegistrar): void {
     description: [
       "Create a copy of one item with a new asset ID and the name prefix \"Copy of \". The serial number and purchase details are copied too, so correct them afterwards.",
       "Attachments, custom fields and maintenance entries are copied only on request.",
+      "Use homebox_create_item for an item that shares only a few details.",
     ],
     input: {
       ...tools.collection,
@@ -308,8 +309,9 @@ function registerLocationTools(tools: ToolRegistrar): void {
   tools.add("list_locations", {
     title: "List Locations",
     description: [
-      "List the locations of a collection as a flat list with IDs and names. Filters are combined with AND, and every match is returned unless pageSize is set.",
+      "List the locations of a collection as a flat list sorted by name, each with ID, name, description and tags. Filters are combined with AND, and every match is returned unless pageSize is set.",
       "Use homebox_list_location_tree to see how they are nested.",
+      "To get the ID for a known path such as Garage/Shelf, use homebox_resolve_location.",
       "The items in a location come from homebox_list_items with parentIds.",
     ],
     input: {
@@ -411,10 +413,10 @@ function registerLocationTools(tools: ToolRegistrar): void {
   tools.add("list_location_tree", {
     title: "List Location Tree",
     description: [
-      "Get the locations of a collection as a nested tree, optionally with the items in them.",
+      "Get the locations of a collection as a nested tree, optionally with the items in them. Every node has ID, name, type (location or item) and children.",
       "Use homebox_list_locations when the nesting does not matter.",
     ],
-    input: { ...tools.collection, withItems: z.boolean().optional().describe("Add the items to the tree. Default false. The result can be large.") },
+    input: { ...tools.collection, withItems: z.boolean().optional().describe("Add the items to the tree. Items without a location are left out, and the result can be large. Default false.") },
     output: arrayDataOutput,
     hints: READS,
     run: (args) => tools.homebox.listEntitiesTree(tools.token(args), args.withItems),
@@ -426,8 +428,9 @@ function registerTagTools(tools: ToolRegistrar): void {
   tools.add("list_tags", {
     title: "List Tags",
     description: [
-      "List all tags of a collection with ID, name, description, color, icon and parent tag.",
+      "List all tags of a collection, sorted by name and without paging, each with ID, name, description, color, icon and parent tag.",
       "To turn tag names into IDs, use homebox_resolve_tags.",
+      "To find the items with a tag, pass its ID to homebox_list_items.",
     ],
     input: tools.collection,
     output: arrayDataOutput,
@@ -657,13 +660,15 @@ function registerMaintenanceTools(tools: ToolRegistrar): void {
   tools.add("list_maintenance", {
     title: "List Maintenance",
     description: [
-      "List maintenance entries of the whole collection or of one item: name, description, scheduled and completed date, cost and the item.",
-      "Use status scheduled to see what is still to be done.",
+      "List maintenance entries of the whole collection or of one item, each with ID, name, description, scheduled and completed date, cost and the item. All matching entries are returned at once; for the whole collection the earliest scheduled date comes first.",
+      "Use status scheduled to see what is still to be done. An empty date means that none is set.",
+      "homebox_get_item does not show these entries.",
+      "To change an entry or mark it as done, pass its ID to homebox_update_maintenance_entry.",
     ],
     input: {
       ...tools.collection,
       itemId: z.string().min(1).optional().describe("Item ID. Omit for all items of the collection."),
-      status: maintenanceStatus.optional().describe("Default both."),
+      status: maintenanceStatus.optional().describe("scheduled returns entries that are not done, completed those that are done. Default both."),
     },
     output: arrayDataOutput,
     hints: READS,
@@ -677,7 +682,7 @@ function registerMaintenanceTools(tools: ToolRegistrar): void {
     title: "Create Maintenance Entry",
     description: [
       "Add a planned or finished maintenance entry, such as a service or a repair, to one item. Give scheduledDate for a plan, completedDate for finished work, or both; one of them is required.",
-      "Use homebox_update_maintenance_entry to mark a planned entry as done.",
+      "Every call adds an entry. Use homebox_update_maintenance_entry to mark a planned entry as done instead of adding a second one.",
     ],
     input: {
       ...tools.collection,
@@ -699,8 +704,9 @@ function registerMaintenanceTools(tools: ToolRegistrar): void {
   tools.add("update_maintenance_entry", {
     title: "Update Maintenance Entry",
     description: [
-      "Change one maintenance entry, for example set completedDate when the work is done. Fields that are not given keep their value.",
+      "Change one maintenance entry, for example set completedDate when the work is done. Fields that are not given keep their value, and at least one of the two dates must remain.",
       "Entry IDs come from homebox_list_maintenance.",
+      "For the next service, add a new entry with homebox_create_maintenance_entry, so that the finished one stays in the history.",
     ],
     input: {
       ...tools.collection,
@@ -734,14 +740,19 @@ function registerReportTools(tools: ToolRegistrar): void {
   tools.add("get_statistics", {
     title: "Get Statistics",
     description: [
-      "Get totals of a collection. by=total returns the number of items, items with a warranty, locations, tags and users, and the total purchase value. location and tag return the total purchase value for each location or tag. purchase_price returns the value at the start and at the end of a period and the purchases in it.",
+      "Get counts and purchase values of a collection, for example the value of the whole inventory or of each location. The values are in the currency of the collection. location and tag return a list of ID, name and total; purchase_price returns valueAtStart, valueAtEnd and one entry for each item added in between.",
       "For the list of items behind a number, use homebox_list_items.",
+      "No statistic uses the date when an item was bought; homebox_export_inventory_csv contains it.",
     ],
     input: {
       ...tools.collection,
-      by: z.enum(["total", "location", "tag", "purchase_price"]).optional().describe("Default total."),
-      start: day.optional().describe("First day for purchase_price, YYYY-MM-DD. Default one month ago."),
-      end: day.optional().describe("Last day for purchase_price, YYYY-MM-DD. Default today."),
+      by: z.enum(["total", "location", "tag", "purchase_price"]).optional().describe(
+        "total (default): number of items, items with a warranty, locations, tags and users, and the sum of price times quantity. Archived items do not count. "
+        + "location: sum of the prices of the items directly in each location. tag: sum of the prices for each tag. Both ignore the quantity and include archived items. "
+        + "purchase_price: how the sum of the prices grew between start and end, by the day when an item was added to Homebox, not when it was bought.",
+      ),
+      start: day.optional().describe("Only for purchase_price: first day, YYYY-MM-DD. Default one month ago."),
+      end: day.optional().describe("Only for purchase_price: the day after the last one to count, YYYY-MM-DD, so give tomorrow to include today. Default today."),
     },
     hints: READS,
     run: ({ by = "total", start, end, ...args }) => {

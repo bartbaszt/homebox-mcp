@@ -369,6 +369,35 @@ describe.skipIf(!e2eDisposableEnabled)("item workflows on a disposable Homebox",
     expect(Number(updated?.cost)).toBe(120.5);
   });
 
+  it("counts purchase values the way homebox_get_statistics describes it", async () => {
+    const day = (offset: number): string => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+    const [yesterday, today, tomorrow] = [day(-1), day(0), day(1)];
+    const collectionId = (await call("homebox_create_collection", { name: "Values" })).id;
+    const item = { collectionId, purchaseTime: "2015-05-05", labels: ["tools"], createMissingTags: true, locationName: "Garage" };
+    await call("homebox_create_item", { ...item, name: "Drill", quantity: 3, purchasePrice: 100 });
+    await call("homebox_create_item", { ...item, name: "Old saw", purchasePrice: 1_000, archived: true });
+    const values = async (args: Record<string, unknown>): Promise<unknown> => (await call("homebox_get_statistics", { collectionId, by: "purchase_price", ...args })).valueAtEnd;
+
+    expect(await call("homebox_get_statistics", { collectionId })).toMatchObject({ totalItems: 1, totalItemPrice: 300 });
+    expect((await call("homebox_get_statistics", { collectionId, by: "location" })).data).toMatchObject([{ name: "Garage", total: 1_100 }]);
+    expect((await call("homebox_get_statistics", { collectionId, by: "tag" })).data).toMatchObject([{ name: "tools", total: 1_100 }]);
+    expect(await values({ start: "2015-01-01", end: "2015-12-31" })).toBe(0);
+    expect(await values({ start: yesterday, end: today })).toBe(0);
+    expect(await values({ start: yesterday, end: tomorrow })).toBe(100);
+  });
+
+  it("leaves items without a location out of the location tree, as homebox_list_location_tree describes it", async () => {
+    const collectionId = (await call("homebox_create_collection", { name: "Tree" })).id;
+    const box = await call("homebox_create_item", { collectionId, name: "Box", locationName: "Garage" });
+    await call("homebox_create_item", { collectionId, name: "Drill", parentId: box.itemId });
+    const loose = await call("homebox_create_item", { collectionId, name: "Loose box" });
+    await call("homebox_create_item", { collectionId, name: "Loose drill", parentId: loose.itemId });
+
+    const tree = (await call("homebox_list_location_tree", { collectionId, withItems: true })).data;
+    expect(tree).toMatchObject([{ name: "Garage", children: [{ name: "Box", type: "item", children: [{ name: "Drill" }] }] }]);
+    expect(JSON.stringify(tree)).not.toContain("Loose");
+  });
+
   it("adds, changes and removes custom fields of an item", async () => {
     const { itemId } = await call("homebox_create_item", { name: "Switch", customFields: { Ports: "8", Rack: "A" } });
     const fields = async (): Promise<Record<string, string>> => {

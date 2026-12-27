@@ -52,7 +52,8 @@ If you use administration tools (collections, members, account, notifiers, templ
 - `homebox_list_items` filters by `hasPhoto` and finds an item by `assetId`.
 - `homebox_list_locations` filters by text, parent and tags, returns pages, and finds archived locations
   with `includeArchived`.
-- `homebox_get_statistics` accepts `start` and `end` for purchase prices.
+- `homebox_get_statistics` accepts `start` and `end` for purchase prices. Homebox applies them to the
+  day when an item was added, not to the purchase date, and does not count the day `end` itself.
 
 ### Removed
 

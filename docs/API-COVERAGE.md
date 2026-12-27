@@ -125,7 +125,11 @@ The `attachments` profile contains all eight.
 |---|---|---|---|
 | `homebox_get_statistics` | `standard` | R | `GET /groups/statistics`; `by=location` `/locations`, `by=tag` `/tags`, `by=purchase_price` `/purchase-price` with `start` and `end` |
 
-Homebox returns the purchase price statistics of the last month when no dates are given.
+How Homebox v0.27.1 counts:
+
+- The total value is the sum of price times quantity and leaves out archived items.
+- The values by location and by tag ignore the quantity and include archived items. A location counts only the items directly in it.
+- `by=purchase_price` uses the day when an item was added to Homebox, not the purchase date. It covers the last month when no dates are given, and items added on the day `end` are not counted.
 
 ### Group `csv`
 

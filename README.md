@@ -224,9 +224,9 @@ Connection, auth, safety and update rules in full: [`docs/AGENT-GUIDE.md`](docs/
 
 | Profile | Tools | Definitions | Contents |
 |---|---|---|---|
-| `standard` (default) | 25 | about 13k tokens | Items, locations, tags, custom fields, attachments and photos, maintenance, statistics |
+| `standard` (default) | 25 | about 14k tokens | Items, locations, tags, custom fields, attachments and photos, maintenance, statistics |
 | `extended` | 42 | about 20k tokens | Also location tree, tag edits, duplicates, CSV, barcode lookup, templates and entity types (read and use), bulk actions, more attachment tools, `homebox_api_request` |
-| `full` | 91 | about 34k tokens | Also collections and members, ZIP backup, accounts and API keys, template and type management, notifiers, labels |
+| `full` | 91 | about 35k tokens | Also collections and members, ZIP backup, accounts and API keys, template and type management, notifiers, labels |
 | `attachments` | 12 | about 5k tokens | Only attachments, photos and sessions |
 | `none` | 0 | | Only the tools in `HOMEBOX_MCP_TOOLS_INCLUDE` |
 

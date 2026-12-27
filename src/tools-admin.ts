@@ -47,7 +47,7 @@ function registerSessionTools(tools: ToolRegistrar): void {
   tools.add("login", {
     title: "Login To Homebox",
     description: [
-      "Sign in to Homebox with a user name and a password. Returns a sessionKey for the other tools.",
+      "Sign in to Homebox with a user name and a password. Returns a sessionKey to pass to every other tool. Not needed when the other tools already work without a sessionKey.",
       "The password is not stored. The session is kept only in the memory of the MCP server and ends when the server restarts.",
       "Use homebox_register_token when the user has an API key instead of a password.",
     ],
@@ -73,7 +73,8 @@ function registerSessionTools(tools: ToolRegistrar): void {
   tools.add("logout", {
     title: "Logout Homebox Session",
     description: [
-      "Forget one sessionKey on the MCP server. The Homebox token itself stays valid.",
+      "Forget one sessionKey on the MCP server, for example when the user has finished or another user takes over. Later calls with this key fail; other sessions are not affected. The Homebox token itself stays valid until it expires.",
+      "To work again afterwards, sign in with homebox_login.",
       "Use homebox_revoke_token first to end the token on the Homebox server too.",
     ],
     input: { sessionKey: z.string().min(1).describe("Session key to forget.") },
@@ -129,7 +130,10 @@ function registerSessionTools(tools: ToolRegistrar): void {
 function registerServerTools(tools: ToolRegistrar): void {
   tools.add("status", {
     title: "Homebox Status",
-    description: ["Check that the Homebox server answers, and get its version and enabled features. Needs no login."],
+    description: [
+      "Check that the Homebox server answers, and get its version and enabled features. Needs no login, so it shows whether a failed call is a problem of the server or of the sign-in.",
+      "To check the session itself, use homebox_get_user_self.",
+    ],
     hints: READS,
     run: () => tools.homebox.status(),
     done: "Homebox status returned",
@@ -138,7 +142,7 @@ function registerServerTools(tools: ToolRegistrar): void {
   tools.add("list_currencies", {
     title: "List Currencies",
     description: [
-      "List the currencies that Homebox knows, with code, name and symbol.",
+      "List all currencies that Homebox knows, with code, name and symbol. The list is the same for every collection.",
       "The code can be set for a collection with homebox_update_collection.",
     ],
     input: tools.auth,
@@ -153,8 +157,8 @@ function registerCollectionTools(tools: ToolRegistrar): void {
   tools.add("list_collections", {
     title: "List Collections",
     description: [
-      "List the Homebox collections of the user with ID, name and currency. Homebox itself calls them groups. isDefault marks the collection that a call without collectionId works on.",
-      "Pass the ID as collectionId to work in another collection.",
+      "List all Homebox collections of the user with ID, name and currency. Homebox itself calls them groups. isDefault marks the collection that a call without collectionId works on.",
+      "Pass the ID as collectionId to work in another collection. This call is not needed for work in the default one.",
     ],
     input: tools.auth,
     output: arrayDataOutput,
@@ -210,7 +214,7 @@ function registerMemberTools(tools: ToolRegistrar): void {
   tools.add("list_collection_members", {
     title: "List Collection Members",
     description: [
-      "List the users who have access to a collection, with ID, name and email.",
+      "List all users who have access to a collection, the signed-in user included, with ID, name and email. It does not show who the owner is.",
       "Open invitations come from homebox_list_collection_invitations.",
     ],
     input: tools.collection,
@@ -266,8 +270,9 @@ function registerMemberTools(tools: ToolRegistrar): void {
   tools.add("accept_collection_invitation", {
     title: "Accept Collection Invitation",
     description: [
-      "Join a collection of another user with an invitation token.",
+      "Join a collection of another user with an invitation token, as a member without the rights of an owner. An expired or used-up token gives an error.",
       "The collection then appears in homebox_list_collections.",
+      "To invite somebody, use homebox_create_collection_invitation.",
     ],
     input: { ...tools.auth, invitationToken: z.string().min(1).describe("Token of the invitation, not its ID.") },
     hints: ADDS,
@@ -293,7 +298,7 @@ function registerBackupTools(tools: ToolRegistrar): void {
   tools.add("list_collection_exports", {
     title: "List Collection Exports",
     description: [
-      "List the ZIP exports of a collection with ID, status, progress and size.",
+      "List all ZIP exports of a collection, the newest first, with ID, status, progress and size.",
       "Use it after homebox_start_collection_export to see when the file is ready.",
     ],
     input: tools.collection,
@@ -331,7 +336,11 @@ function registerBackupTools(tools: ToolRegistrar): void {
 
   tools.add("delete_collection_export", {
     title: "Delete Collection Export",
-    description: ["Permanently delete one export and its ZIP file from the Homebox server. The collection itself is not changed."],
+    description: [
+      "Permanently delete one export and its ZIP file from the Homebox server. The collection itself is not changed.",
+      "Export IDs come from homebox_list_collection_exports.",
+      "Save the file first with homebox_download_collection_export if it is still needed.",
+    ],
     input: { ...tools.collection, exportId: id("Export") },
     hints: EDITS,
     run: (args) => tools.homebox.deleteGroupExport(tools.token(args), args.exportId),
@@ -359,7 +368,11 @@ function registerBackupTools(tools: ToolRegistrar): void {
 function registerEntityTypeTools(tools: ToolRegistrar): void {
   tools.add("list_entity_types", {
     title: "List Entity Types",
-    description: ["List the entity types of a collection, for example Item and Location, with ID, icon and default template. isLocation tells whether entries of the type are locations."],
+    description: [
+      "List all entity types of a collection, for example Item and Location, sorted by name, with ID, icon and default template. isLocation tells whether entries of the type are locations.",
+      "Use it to get the entityTypeId for homebox_create_item, which is needed only for a type other than the default one.",
+      "Topics such as Electronics are usually tags; homebox_list_tags returns them.",
+    ],
     input: tools.collection,
     output: arrayDataOutput,
     hints: READS,
@@ -388,7 +401,8 @@ function registerEntityTypeTools(tools: ToolRegistrar): void {
   tools.add("update_entity_type", {
     title: "Update Entity Type",
     description: [
-      "Change one entity type. Fields that are not given keep their value.",
+      "Change one entity type. Fields that are not given keep their value. A change of isLocation affects every existing entry of the type: items become locations, or locations become items.",
+      "Type IDs come from homebox_list_entity_types.",
       "To give an item another type, use homebox_update_item with entityTypeId.",
     ],
     input: {
@@ -422,7 +436,7 @@ function registerTemplateTools(tools: ToolRegistrar): void {
   tools.add("list_templates", {
     title: "List Templates",
     description: [
-      "List the item templates of a collection with ID, name and description.",
+      "List all item templates of a collection with ID, name and description, sorted by name.",
       "The default values of one template come from homebox_get_template.",
       "Use homebox_create_item_from_template to create an item.",
     ],
@@ -472,7 +486,7 @@ function registerTemplateTools(tools: ToolRegistrar): void {
   tools.add("create_template", {
     title: "Create Template",
     description: [
-      "Create a template with default values for new items of the same kind. Existing items are not changed.",
+      "Create a template with default values for new items of the same kind, and return it with its ID. Existing items are not changed.",
       "Use homebox_create_item_from_template to apply it.",
     ],
     input: {
@@ -489,7 +503,11 @@ function registerTemplateTools(tools: ToolRegistrar): void {
 
   tools.add("update_template", {
     title: "Update Template",
-    description: ["Change one template. Fields that are not given keep their value, and items that were created from the template are not changed."],
+    description: [
+      "Change one template. Fields that are not given keep their value, and items that were created from the template are not changed.",
+      "The current values come from homebox_get_template.",
+      "Items that already exist are changed with homebox_update_item.",
+    ],
     input: {
       ...tools.collection,
       templateId: id("Template"),
@@ -506,7 +524,10 @@ function registerTemplateTools(tools: ToolRegistrar): void {
 
   tools.add("delete_template", {
     title: "Delete Template",
-    description: ["Permanently delete one template. Items that were created from it stay, and entity types that had it as default lose the default."],
+    description: [
+      "Permanently delete one template. Items that were created from it stay, and entity types that had it as default lose the default.",
+      "To keep the template with other values, use homebox_update_template.",
+    ],
     input: { ...tools.collection, templateId: id("Template") },
     hints: EDITS,
     run: (args) => tools.homebox.deleteEntityTemplate(tools.token(args), args.templateId),
@@ -578,7 +599,10 @@ function registerActionTools(tools: ToolRegistrar): void {
 
   tools.add("zero_item_time_fields", {
     title: "Zero Item Time Fields",
-    description: ["Repair the purchase, sold and warranty dates of every item in a collection: a stored time of day is removed, because it can make a date show one day off, and invalid dates are cleared. The old values cannot be restored."],
+    description: [
+      "Repair the purchase, sold and warranty dates of every item in a collection: a stored time of day is removed, because it can make a date show one day off, and invalid dates are cleared. The old values cannot be restored.",
+      "To correct a date of one item, use homebox_update_item.",
+    ],
     input: tools.collection,
     hints: EDITS,
     run: (args) => tools.homebox.zeroItemTimeFields(tools.token(args)),
@@ -590,7 +614,10 @@ function registerNotifierTools(tools: ToolRegistrar): void {
   const notifierUrl = z.string().min(1);
   tools.add("list_notifiers", {
     title: "List Notifiers",
-    description: ["List the notifiers of the user in a collection. Homebox uses them to send reminders about maintenance that is due."],
+    description: [
+      "List all notifiers of the signed-in user in a collection, sorted by name, with ID, name, address and isActive. Homebox uses the active ones to send reminders about maintenance that is due. An address can contain a password or token, so do not repeat it without need.",
+      "The maintenance entries themselves come from homebox_list_maintenance.",
+    ],
     input: tools.collection,
     output: arrayDataOutput,
     hints: READS,
@@ -601,7 +628,7 @@ function registerNotifierTools(tools: ToolRegistrar): void {
   tools.add("create_notifier", {
     title: "Create Notifier",
     description: [
-      "Create a notifier that sends maintenance reminders to an outside service, such as Discord or ntfy.",
+      "Create a notifier that sends maintenance reminders to an outside service, such as Discord or ntfy, and return it with its ID. No message is sent yet.",
       "Check the address first with homebox_test_notifier.",
     ],
     input: {
@@ -618,7 +645,10 @@ function registerNotifierTools(tools: ToolRegistrar): void {
 
   tools.add("test_notifier", {
     title: "Test Notifier",
-    description: ["Send one real test message to a notifier address. Nothing is saved, and the receiver sees the message."],
+    description: [
+      "Send one real test message to a notifier address. Nothing is saved, and the receiver sees the message.",
+      "Use it before a new address is saved with homebox_create_notifier.",
+    ],
     input: { ...tools.collection, url: notifierUrl.describe("Address in Shoutrrr format.") },
     hints: ADDS,
     run: (args) => tools.homebox.testNotifier(tools.token(args), args.url),
@@ -673,7 +703,7 @@ function registerAccountTools(tools: ToolRegistrar): void {
   tools.add("update_user_self", {
     title: "Update Current User",
     description: [
-      "Change the name or email of the signed-in user. The email is also the login name.",
+      "Change the name or email of the signed-in user. A field that is not given keeps its value. The email is also the login name, so a new one is needed at the next sign-in.",
       "Use homebox_change_password for the password.",
     ],
     input: {
@@ -688,7 +718,10 @@ function registerAccountTools(tools: ToolRegistrar): void {
 
   tools.add("delete_user_self", {
     title: "Delete Current User",
-    description: ["Permanently delete the account of the signed-in user. This cannot be undone, and the user can no longer sign in."],
+    description: [
+      "Permanently delete the account of the signed-in user. This cannot be undone, and the user can no longer sign in.",
+      "To only sign the user out everywhere, use homebox_revoke_all_tokens.",
+    ],
     input: tools.auth,
     hints: EDITS,
     run: (args) => tools.homebox.deleteUserSelf(tools.token(args)),
@@ -697,7 +730,10 @@ function registerAccountTools(tools: ToolRegistrar): void {
 
   tools.add("get_user_settings", {
     title: "Get User Settings",
-    description: ["Get the preferences of the signed-in user in the Homebox web interface, such as theme and language."],
+    description: [
+      "Get the preferences of the signed-in user in the Homebox web interface, such as theme and language. They do not affect the results of these tools.",
+      "Name, email and default collection come from homebox_get_user_self.",
+    ],
     input: tools.auth,
     hints: READS,
     run: (args) => tools.homebox.getUserSettings(tools.token(args)),
@@ -764,7 +800,7 @@ function registerAccountTools(tools: ToolRegistrar): void {
   tools.add("reset_password", {
     title: "Reset Password",
     description: [
-      "Set a new password with the token from a password reset email. Needs no login.",
+      "Set a new password with the token from a password reset email. Needs no login. The token works only once and expires after one hour.",
       "homebox_forgot_password sends that email.",
     ],
     input: {
@@ -803,7 +839,10 @@ function registerAccountTools(tools: ToolRegistrar): void {
 
   tools.add("list_api_keys", {
     title: "List API Keys",
-    description: ["List the API keys of the signed-in user with ID, name and expiry date. The secret keys themselves are not included."],
+    description: [
+      "List all API keys of the signed-in user with ID, name and expiry date, the newest first. The secret keys themselves are not included and cannot be shown again.",
+      "For a lost key, create a new one with homebox_create_api_key.",
+    ],
     input: tools.auth,
     output: arrayDataOutput,
     hints: READS,
@@ -813,7 +852,10 @@ function registerAccountTools(tools: ToolRegistrar): void {
 
   tools.add("create_api_key", {
     title: "Create API Key",
-    description: ["Create an API key with all rights of the signed-in user. The secret key, which starts with hb_, is in the result and Homebox never shows it again."],
+    description: [
+      "Create an API key with all rights of the signed-in user, for a program that needs access without a password. The secret key, which starts with hb_, is in the result and Homebox never shows it again.",
+      "To cancel a key, use homebox_delete_api_key.",
+    ],
     input: {
       ...tools.auth,
       name: z.string().min(1).max(255).describe("Name that tells where the key is used."),
