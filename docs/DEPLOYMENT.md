@@ -94,6 +94,9 @@ HOMEBOX_MCP_DATA_DIR=/data
 # Exact browser origins allowed to call /mcp cross-origin. Unset means no CORS headers.
 # HOMEBOX_MCP_ALLOWED_ORIGINS=https://app.example.com
 
+# Tools to offer: standard (default), extended, full, attachments or none.
+# HOMEBOX_MCP_TOOL_PROFILE=standard
+
 HOMEBOX_API_TIMEOUT_MS=30000
 HOMEBOX_MCP_MAX_UPLOAD_BYTES=10485760
 HOMEBOX_MCP_MAX_DOWNLOAD_BYTES=10485760
@@ -243,7 +246,7 @@ Token lifetimes and issuer:
 ### End A Connection
 
 - **Client:** `POST /oauth/revoke` with the form fields `client_id` and `token` (the access or the refresh token). Both tokens of the connection stop working at once. The endpoint is announced as `revocation_endpoint` in the authorization server metadata.
-- **User:** `homebox_logout_all_homebox` ends all Homebox sessions of the user. Tool calls of every connection fail from then on, and its next token refresh removes it. A password change alone does not do this: Homebox v0.27.1 keeps existing sessions.
+- **User:** `homebox_revoke_all_tokens` ends all Homebox sessions of the user. The tool needs the `full` profile or `HOMEBOX_MCP_TOOLS_INCLUDE=homebox_revoke_all_tokens`. Tool calls of every connection fail from then on, and its next token refresh removes it. A password change alone does not do this: Homebox v0.27.1 keeps existing sessions.
 
 ### Consent And Redirect Allowlist
 
@@ -272,6 +275,7 @@ The server writes warnings, errors and security events to stderr, one JSON objec
 | `session_evicted` | the session store was full, so the least recently used session of the user with the most sessions ended |
 | `rate_limited` | a limit was reached; `allClients` marks a limit shared by all addresses |
 | `proxy_header_ignored` | a reverse proxy is in use, but `HOMEBOX_MCP_TRUST_PROXY` is not set |
+| `tool_include_ignored` | an entry of `HOMEBOX_MCP_TOOLS_INCLUDE` has no effect, because the switch named in `reason` hides its tools |
 | `destructive_tool` | a confirmed destructive tool call and its outcome |
 | `unexpected_error`, `http_error`, `oauth_error` | internal errors with details that the client does not see |
 

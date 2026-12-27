@@ -24,6 +24,7 @@ interface Surface {
 }
 
 const TOOL_NAME = /\bhomebox_([a-z_]+)/g;
+const repository = new URL("../../", import.meta.url);
 
 const switches: Array<[string, Partial<AppConfig>, boolean]> = [
   ["no switch", {}, false],
@@ -76,11 +77,51 @@ describe("tool surface", () => {
   it("uses only names from the catalog in the sources", async () => {
     // A misspelled name would silently remove its sentence from every description.
     const known = selectTools({ profile: "full" });
-    const directory = new URL("../../src/", import.meta.url);
+    const directory = new URL("src/", repository);
     const unknown: string[] = [];
     for (const file of (await readdir(directory)).filter((name) => name.endsWith(".ts"))) {
       const source = await readFile(new URL(file, directory), "utf8");
       for (const match of source.matchAll(/\bhomebox_([a-z]+(?:_[a-z]+)*)/g)) {
+        if (!known.has(match[1] as ToolName)) unknown.push(`${file}: ${match[0]}`);
+      }
+    }
+    expect(unknown).toEqual([]);
+  });
+
+  it("matches the tables in docs/API-COVERAGE.md", async () => {
+    const full = selectTools({ profile: "full" });
+    const readOnly = selectTools({ profile: "full", readOnly: true });
+    const keepsData = selectTools({ profile: "full", allowDestructive: false });
+    const noExternalUrls = selectTools({ profile: "full", allowExternalUrls: false });
+    const level = (name: ToolName) => (["standard", "extended", "full"] as const).find((profile) => selectTools({ profile }).has(name));
+    const marks = (name: ToolName) => [readOnly.has(name) && "R", !keepsData.has(name) && "D", !noExternalUrls.has(name) && "U"].filter(Boolean).join("");
+
+    const documented: string[] = [];
+    let group = "";
+    for (const line of (await readFile(new URL("docs/API-COVERAGE.md", repository), "utf8")).split(/\r?\n/)) {
+      group = /^### Group `([a-z-]+)`$/.exec(line)?.[1] ?? group;
+      const row = /^\| `homebox_([a-z_]+)` \| `([a-z]+)` \|([^|]*)\|/.exec(line);
+      if (!row) continue;
+      const name = row[1] as ToolName;
+      documented.push(name);
+      expect({ name, group, level: row[2], marks: row[3]?.replace(/[^A-Z]/g, "") }).toEqual({
+        name,
+        group: selectTools({ profile: "none", include: [`group:${group}`] }).has(name) ? group : "another group",
+        level: level(name),
+        marks: marks(name),
+      });
+    }
+    expect(documented.sort()).toEqual([...full].sort());
+  });
+
+  it("names only existing tools in the user documentation", async () => {
+    // CHANGELOG.md is left out, because it also names the tools of earlier versions.
+    const known = selectTools({ profile: "full" });
+    const guides = (await readdir(new URL("docs/", repository))).filter((name) => name.endsWith(".md")).map((name) => `docs/${name}`);
+    const unknown: string[] = [];
+    for (const file of ["README.md", "SECURITY.md", "llms.txt", ".env.example", ...guides]) {
+      const text = await readFile(new URL(file, repository), "utf8");
+      for (const match of text.matchAll(/\bhomebox_([a-z]+(?:_[a-z]+)*)/g)) {
         if (!known.has(match[1] as ToolName)) unknown.push(`${file}: ${match[0]}`);
       }
     }

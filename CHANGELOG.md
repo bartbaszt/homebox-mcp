@@ -8,6 +8,144 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+This release regroups the tools. **It breaks clients that call tools by their old names and servers
+that rely on the full tool list.** The [migration tables](#migration-from-05x) below list every change.
+
+If you use administration tools (collections, members, account, notifiers, templates), set
+`HOMEBOX_MCP_TOOL_PROFILE=full`, or add only what you need with `HOMEBOX_MCP_TOOLS_INCLUDE`.
+
+### Changed
+
+- **Breaking:** the server offers 25 tools by default instead of 124. The new default profile
+  `standard` covers everyday work with items, locations, tags, files and maintenance. `extended` (41
+  tools) adds advanced inventory work, and `full` (91 tools) adds administration. The tool definitions
+  that a client loads shrink from about 44,000 tokens to about 13,000.
+- **Breaking:** tools that did the same under an `item` and an `entity` name are now one tool, and
+  tools that differed only in a detail became one tool with a parameter.
+- **Breaking:** tools use one vocabulary: item, location and collection. "Group" and "entity" are gone
+  from the names, except for entity types.
+- **Breaking:** every tool rejects unknown parameters. Before, most tools ignored them, so a misspelled
+  parameter had no effect and no error.
+- **Breaking:** free-form `body` parameters became named parameters with descriptions.
+- `HOMEBOX_MCP_READ_ONLY=true` hides the tools and parameters that cannot work in this mode.
+  `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` and MCP OAuth connections do the same for theirs.
+- `homebox_create_item` does everything that `homebox_create_item_full` did, and stores every field that
+  it accepts.
+- `homebox_set_primary_photo` uploads a photo or selects an existing one. It does not upload the same
+  photo twice and never deletes one. The result has `previousPrimaryAttachmentIds`, so the old photo
+  can be removed with `homebox_delete_attachment`.
+- `homebox_list_collections` marks the default collection with `isDefault`.
+
+### Added
+
+- `HOMEBOX_MCP_TOOLS_INCLUDE` and `HOMEBOX_MCP_TOOLS_EXCLUDE` add tools to a profile or remove them, by
+  tool name or by group, for example `group:templates`. The profile `none` offers only the included
+  tools. An unknown name stops the start, and an old name points to the new one.
+- `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false` blocks everything that removes data (deletes, the inventory wipe
+  and the reset of time fields), also through `homebox_api_request`, and hides these tools. Edits still
+  work, so existing values can still be overwritten. `/health` reports `allowDestructive`.
+- `homebox_update_item` accepts `customFields` as names and values. `null` removes a field, which no
+  item tool could do except a full replace.
+- `homebox_list_items` filters by `hasPhoto` and finds an item by `assetId`.
+- `homebox_get_statistics` accepts `start` and `end` for purchase prices.
+
+### Removed
+
+- **Breaking:** the `core` profile. A server with `HOMEBOX_MCP_TOOL_PROFILE=core` does not start and names
+  the replacement: `standard`, with `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false` or `HOMEBOX_MCP_READ_ONLY=true`
+  to limit changes.
+- **Breaking:** tools for raw PUT and PATCH requests to an item. Use `homebox_update_item`, or
+  `homebox_api_request` for anything else.
+
+### Fixed
+
+- An edit of a tag, entity type, template, notifier, maintenance entry, collection, user or user
+  settings keeps the fields that it does not name. Homebox replaces the whole record, so renaming a tag
+  also removed its description, color, icon and parent, and renaming a notifier turned it off.
+- `homebox_search_from_barcode` works. It sent a parameter name that Homebox does not know, so every
+  call failed.
+- `homebox_change_password` sends the field names that Homebox expects.
+- `homebox_wipe_inventory` offers the option `wipeTags`. The old description named `wipeLabels`, which
+  Homebox ignores. The description now also says that a wipe removes every item and every location,
+  whatever the options are.
+- Purchase price statistics can cover more than the last month.
+- `HOMEBOX_MCP_READ_ONLY=true` also blocks printing through `homebox_get_labelmaker_label`.
+- Downloads are no longer marked as destructive, so clients need not ask before each one. They never
+  overwrite a file.
+- Clients that check results against the output schema show the reason of a failed call. They reported
+  a schema mismatch instead.
+
+### Migration From 0.5.x
+
+All names have the prefix `homebox_`. Tools that are not listed keep their name.
+
+| Old tool | New tool | What changes |
+| --- | --- | --- |
+| `list_entities` | `list_items` | items only; `homebox_list_locations` lists locations |
+| `get_asset_by_asset_id` | `list_items` | with `assetId` |
+| `get_entity` | `get_item` | also reads locations |
+| `create_item_full`, `create_entity` | `create_item` | flat parameters |
+| `put_item`, `patch_item`, `put_entity`, `patch_entity` | `update_item` | changed fields in `patch`; the rest is kept |
+| `delete_entity` | `delete_item` | locations have `homebox_delete_location` |
+| `import_items_bulk` | `upsert_items_bulk` | same behavior |
+| `duplicate_entity` | `duplicate_item` | |
+| `get_entity_path` | `get_item_path` | |
+| `list_entity_field_names` | `list_custom_fields` | |
+| `list_entity_field_values`, `list_custom_field_values` | `list_custom_fields` | with `field` |
+| `list_entities_tree` | `list_location_tree` | |
+| `find_or_create_location` | `resolve_location` | with `createMissing=true` |
+| `get_tag` | `list_tags` | |
+| `list_entity_attachments` | `list_attachments` | |
+| `upload_entity_attachment` | `upload_attachment` | |
+| `download_entity_attachment` | `download_attachment` | the result has `itemId` |
+| `update_entity_attachment` | `update_attachment` | |
+| `delete_entity_attachment` | `delete_attachment` | |
+| `create_external_entity_attachment` | `create_external_attachment` | `url`, `title` and `type` |
+| `set_primary_attachment` | `set_primary_photo` | with `attachmentId` |
+| `ensure_primary_photo`, `upload_primary_photo_from_file` | `set_primary_photo` | |
+| `replace_primary_photo` | `set_primary_photo` | then `delete_attachment` for the previous photo |
+| `list_entity_maintenance` | `list_maintenance` | with `itemId` |
+| `create_entity_maintenance` | `create_maintenance_entry` | |
+| `list_group_statistics` | `get_statistics` | |
+| `list_location_statistics` | `get_statistics` | with `by=location` |
+| `list_tag_statistics` | `get_statistics` | with `by=tag` |
+| `list_purchase_price_statistics` | `get_statistics` | with `by=purchase_price` |
+| `export_entities` | `export_inventory_csv` | |
+| `bill_of_materials` | `export_inventory_csv` | with `report=bill_of_materials` |
+| `import_entities` | `import_inventory_csv` | |
+| `list_entity_templates` | `list_templates` | |
+| `get_entity_template`, `create_entity_template`, `update_entity_template`, `delete_entity_template` | `get_template`, `create_template`, `update_template`, `delete_template` | `customFields` instead of `fields` |
+| `create_entity_from_template` | `create_item_from_template` | |
+| `action_create_missing_thumbnails`, `action_ensure_asset_ids`, `action_ensure_import_refs`, `action_set_primary_photos` | `run_inventory_action` | with `action` |
+| `action_wipe_inventory` | `wipe_inventory` | |
+| `action_zero_item_time_fields` | `zero_item_time_fields` | |
+| `get_group` | `list_collections` | |
+| `create_group`, `update_group`, `delete_group` | `create_collection`, `update_collection`, `delete_collection` | |
+| `list_group_members`, `remove_group_member` | `list_collection_members`, `remove_collection_member` | |
+| `list_group_invitations`, `create_group_invitation`, `delete_group_invitation` | `list_collection_invitations`, `create_collection_invitation`, `delete_collection_invitation` | |
+| `accept_group_invitation` | `accept_collection_invitation` | `invitationToken` instead of `invitationId` |
+| `list_group_exports`, `get_group_export` | `list_collection_exports` | |
+| `start_group_export`, `delete_group_export` | `start_collection_export`, `delete_collection_export` | |
+| `download_group_export_artifact` | `download_collection_export` | |
+| `import_group_zip` | `import_collection_zip` | |
+| `logout_homebox` | `revoke_token` | |
+| `logout_all_homebox` | `revoke_all_tokens` | |
+
+| Old parameter | Replacement |
+| --- | --- |
+| `entityId` | `itemId` |
+| `body` | the named parameters of the tool |
+| `patch.fields` of `update_item` | `patch.customFields` |
+| `locationOverrideId` of the create and bulk tools | `locationId` together with `parentId` |
+| `syncChildItemsLocations` | `syncChildEntityLocations` of `update_item` |
+| `names` of `resolve_tags` | `labels` |
+| `name` of `resolve_location` | `locationName` |
+| `photoUrl` of the photo tools | `imageUrl` (`create_item` and the bulk tool keep `photoUrl`) |
+| `primary` of `upload_attachment` | `set_primary_photo` |
+| `dedupe`, `dedupeMode` | none: the content is always compared |
+| `cleanupDuplicates`, `deletePreviousPrimary` | `cleanup_duplicate_photos`, `delete_attachment` |
+| `query` and `filterChildren` of the list tools | the named filters, or `homebox_api_request` |
+
 ## [0.5.7] - 2026-12-27
 
 ### Changed

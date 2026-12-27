@@ -64,11 +64,12 @@ Then connect agents to `http://<host>:<port>/mcp`. Authenticate to the MCP endpo
 - ChatGPT Apps/Connectors OAuth flow with DCR, protected resource metadata and bearer tokens stored by the MCP client.
 - Homebox username/password login tool; password is never stored.
 - Multiple concurrent users via in-memory session keys.
-- Named tools for status, auth, collections, groups, statistics, items, attachments, locations, tags, custom fields and higher-level item workflows.
-- Generic `homebox_api_request` for version-specific `/api/v1/...` endpoints.
-- Safe entity update helper that GET-merge-PUTs full payloads to avoid partial PUT field loss.
+- 25 tools for everyday inventory work by default. Larger [profiles](#tools) add advanced and administration tools, up to 91.
+- Switches for read-only use, for use without deletes and for use without external URLs. Tools that cannot work are not offered.
+- Edits keep every field that you do not pass, although Homebox replaces the whole object.
+- Generic `homebox_api_request` in the `full` profile for version-specific `/api/v1/...` endpoints.
 - Targets Homebox v0.27.1 (Entity API): items and locations are unified under `/api/v1/entities/*`. The legacy `/v1/items/*` and `/v1/locations/*` endpoints were removed in v0.26.0 and are not supported.
-- v0.27 coverage: tag CRUD, group CRUD + invitations + members, group statistics, group ZIP export/import, bill of materials, actions, API keys, user self/settings/password, user registration and password reset, logout-all, labelmaker labels, asset by asset ID, barcode lookup and QR code. Entity listing supports tag AND matching, entity-type filters and sort direction; `locationId` is a separate location override from `parentId`.
+- Covers the v0.27 API: items, locations, tags, attachments, maintenance, entity types, templates, collections with members and invitations, statistics, CSV and ZIP export/import, bulk actions, notifiers, accounts, API keys, barcode lookup, labels and QR codes.
 
 ## Server Next To Homebox
 
@@ -208,53 +209,58 @@ stdio is single-user: no HTTP listener, TLS, CORS or OAuth. Client configuration
 | HTTP with MCP API token | `Authorization: Bearer <HOMEBOX_MCP_API_TOKEN>` | From `homebox_login` |
 | stdio | `HOMEBOX_TOKEN` or `homebox_login` | Optional; `default` session exists when `HOMEBOX_TOKEN` is set |
 
-- `HOMEBOX_MCP_TOOL_PROFILE`: `full` (default), `core` or `attachments`.
+- `HOMEBOX_MCP_TOOL_PROFILE`: `standard` (default), `extended`, `full`, `attachments` or `none`. See [Tools](#tools).
 - `HOMEBOX_MCP_READ_ONLY=true` blocks Homebox writes. `HOMEBOX_MCP_ALLOW_LOCAL_WRITES` controls local saves.
+- `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false` blocks everything that removes data. Adding and editing still work.
 - `HOMEBOX_MCP_LOCAL_FILE_ROOT` enables `filePath` uploads and `saveTo` downloads. Never point it at secrets.
-- `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` blocks photo URLs, notifier changes and tests, and group ZIP import, so a prompt injection cannot send data to a URL of its choice through them.
-- Destructive tools require `confirm=true`.
+- `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` blocks photo URLs, notifier changes and tests, and collection ZIP import, so a prompt injection cannot send data to a URL of its choice through them.
+- Tools that cannot work with these settings are not offered. Destructive tools require `confirm=true`.
 
 Connection, auth, safety and update rules in full: [`docs/AGENT-GUIDE.md`](docs/AGENT-GUIDE.md).
 
 ## Tools
 
-Named tools cover auth, collections/groups, statistics, entities (items and locations), attachments, maintenance, entity types and templates, notifiers, tags, custom fields, users, API keys, assets, barcode/QR and higher-level item workflows. `homebox_api_request` is the generic escape hatch for version-specific `/api/v1/...` endpoints.
+`HOMEBOX_MCP_TOOL_PROFILE` selects the tools the server offers. `standard`, `extended` and `full` build on each other:
 
-`HOMEBOX_MCP_TOOL_PROFILE` filters registration: `full` (default), `core` (reads, auth, common inventory writes) or `attachments` (attachment/photo tools plus auth).
+| Profile | Tools | Definitions | Contents |
+|---|---|---|---|
+| `standard` (default) | 25 | about 13k tokens | Items, locations, tags, custom fields, attachments and photos, maintenance, statistics |
+| `extended` | 41 | about 19k tokens | Also location tree, tag edits, duplicates, CSV, barcode lookup, templates and entity types (read and use), bulk actions, more attachment tools |
+| `full` | 91 | about 34k tokens | Also collections and members, ZIP backup, accounts and API keys, template and type management, notifiers, labels, `homebox_api_request` |
+| `attachments` | 12 | about 5k tokens | Only attachments, photos and sessions |
+| `none` | 0 | | Only the tools in `HOMEBOX_MCP_TOOLS_INCLUDE` |
 
-Full tool list, endpoints and version gaps: [docs/API-COVERAGE.md](docs/API-COVERAGE.md). Usage workflows: [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
+The token counts are estimates (4 characters per token). Adjust a profile with tool names or groups:
+
+```dotenv
+HOMEBOX_MCP_TOOL_PROFILE=extended
+HOMEBOX_MCP_TOOLS_INCLUDE=group:templates,get_user_self
+HOMEBOX_MCP_TOOLS_EXCLUDE=delete_item
+```
+
+`HOMEBOX_MCP_TOOLS_EXCLUDE` wins over `HOMEBOX_MCP_TOOLS_INCLUDE`, and the safety switches win over both. An unknown name stops the server at startup.
+
+Coming from 0.5? Many tools were renamed or merged, and the default profile was `full`. See the migration table in [CHANGELOG.md](CHANGELOG.md).
+
+Full tool list, groups, endpoints and version gaps: [docs/API-COVERAGE.md](docs/API-COVERAGE.md). Usage workflows: [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
 
 ## Update Rules
 
-> [!WARNING]
-> `PUT /entities/{id}` requires a full entity payload. GET the entity, merge your changes, then PUT (`homebox_update_item` does this). A partial PUT can drop fields and tags, and `fields: []` removes all custom fields. Convert the `parent` object from GET into `parentId`, strip full `parent`, `entityType` and `tags` objects, and preserve tags via `tagIds`.
+The update tools read the current object, merge your changes and send the full object back, so pass only the fields you want to change. In `homebox_update_item`, `customFields: { "Name": null }` removes a custom field.
 
 > [!WARNING]
-> `parentId` is containment; `locationId` is the separate v0.27 location override. With no parent, Homebox makes `locationId` the parent location. A different location parent is rejected.
+> `homebox_api_request` does none of this. `PUT /entities/{id}` needs the full entity: a partial PUT drops fields and tags, and `fields: []` removes all custom fields. Convert the `parent` object from GET into `parentId`, strip the full `parent`, `entityType` and `tags` objects, and preserve tags via `tagIds`. PATCH accepts only `entityTypeId`, `parentId`, `locationId`, `quantity` and `tagIds`.
 
 > [!WARNING]
-> PATCH accepts only `entityTypeId`, `parentId`, `locationId`, `quantity` and `tagIds`. Purchase, serial, notes and custom-field updates need GET-merge-PUT, never PATCH. Custom fields need `type` plus the matching value key; workflows emit `type:"text"`. Use `purchaseTime`/`purchaseDate` for the purchase date (workflows emit `purchaseDate`).
+> `parentId` is containment: the location or the item that contains the item. `locationId` is the separate v0.27 location override for an item inside another item. With no parent, Homebox makes `locationId` the parent location.
 
 ## Homebox v0.27 Compatibility
 
-This server targets Homebox v0.27.1 (Entity API). Items and locations are unified under `/api/v1/entities/*`. Item-named tools and entity-named tools both route to `/entities/*`:
+This server targets Homebox v0.27.1 (Entity API). Homebox stores items and locations as entities under `/api/v1/entities/*`. The tools call them items and locations; `homebox_get_item` and `homebox_update_item` accept the ID of either.
 
-| Tool family                                     | Endpoint                       |
-| ----------------------------------------------- | ------------------------------ |
-| Inventory CRUD (`homebox_*_item`, `homebox_*_entity`) | `/api/v1/entities/*`       |
-| Attachments (`homebox_*_attachment`, `homebox_*_entity_attachment`) | `/api/v1/entities/{id}/attachments/*` |
-| `homebox_set_primary_attachment`                | `PUT /entities/{id}/attachments/{id}` with `{primary: true, type: "photo"}` |
-| `homebox_list_locations`                        | `/api/v1/entities?isLocation=true` |
-| `homebox_create_location`                       | `POST /api/v1/entities` with the location `entityTypeId` |
-| `homebox_update_location` / `homebox_delete_location` | `/api/v1/entities/{id}`   |
-| `homebox_list_custom_fields(_values)` / `homebox_list_entity_field_names(_values)` | `/api/v1/entities/fields(/values)` |
-| `homebox_list_entities_tree`                    | `/api/v1/entities/tree`        |
-| `homebox_export_entities` / `homebox_import_entities` | `/api/v1/entities/(export\|import)` |
-| `homebox_list_entity_maintenance`               | `/api/v1/entities/{id}/maintenance` |
+Homebox usually assigns `assetId` itself. External order IDs such as AliExpress `AE-*` belong in `orderId`, `externalAssetId` or custom fields, not in `assetId`.
 
-`homebox_create_item` accepts only basic item fields; use `homebox_create_item_full` when purchase, serial, notes or custom fields are needed. Homebox `assetId` may be auto-generated; external order IDs such as AliExpress `AE-*` belong in `notes` or custom fields unless overwriting `assetId` is explicitly intended.
-
-Update rules: see [Update Rules](#update-rules).
+Endpoints of every tool: [docs/API-COVERAGE.md](docs/API-COVERAGE.md).
 
 ## Tests
 

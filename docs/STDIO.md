@@ -91,13 +91,16 @@ use a normal absolute path such as `/opt/homebox-mcp/dist/index.js`.
 | `HOMEBOX_MCP_MAX_IMAGE_PIXELS` | Maximum decoded HEIC pixels. Default `40000000`. |
 | `HOMEBOX_MCP_HEIC_CONCURRENCY` | Concurrent HEIC workers, 1–4. Default `1`. |
 | `HOMEBOX_MCP_HEIC_TIMEOUT_MS` | HEIC worker timeout. Default `30000`. |
-| `HOMEBOX_MCP_READ_ONLY` | `true` blocks every Homebox write except login/logout. Reads still work. An unknown value stops the server at startup. |
+| `HOMEBOX_MCP_READ_ONLY` | `true` blocks every Homebox write except login/logout and hides the tools that only write. Reads still work. An unknown value stops the server at startup. |
 | `HOMEBOX_MCP_ALLOW_LOCAL_WRITES` | Allows `saveTo`/`saveDirectory` downloads. Defaults to `!HOMEBOX_MCP_READ_ONLY`. |
-| `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS` | Default `true`. `false` blocks photo URLs, notifier create, update and test, and group ZIP import. |
+| `HOMEBOX_MCP_ALLOW_DESTRUCTIVE` | Default `true`. `false` blocks deletes, the inventory wipe and the reset of time fields, and hides their tools. Edits still work. |
+| `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS` | Default `true`. `false` blocks photo URLs, notifier create, update and test, and collection ZIP import. |
 | `HOMEBOX_MCP_RESULT_MODE` | `structured` (default) or `compatible` (structured data also as JSON text). |
 | `HOMEBOX_MCP_IP_RATE_LIMIT_PER_MINUTE` | Pre-auth per-IP MCP limit. Default `300`. |
 | `HOMEBOX_MCP_PRINCIPAL_RATE_LIMIT_PER_MINUTE` | Post-auth per-principal MCP limit. Default `1200`. |
-| `HOMEBOX_MCP_TOOL_PROFILE` | `full` (default), `core` or `attachments`. Limits the tool list for harnesses with small tool budgets. |
+| `HOMEBOX_MCP_TOOL_PROFILE` | `standard` (default, 25 tools), `extended` (41), `full` (91), `attachments` (12) or `none`. See [Tool Profiles](USER-GUIDE.md#tool-profiles). |
+| `HOMEBOX_MCP_TOOLS_INCLUDE` | Comma-separated tool names or `group:<name>` to add to the profile. |
+| `HOMEBOX_MCP_TOOLS_EXCLUDE` | Comma-separated tool names or `group:<name>` to remove. Wins over the include list. |
 | `HOMEBOX_API_TIMEOUT_MS` | Homebox request timeout. |
 | `HOMEBOX_MCP_MAX_UPLOAD_BYTES` | Upload size limit. |
 | `HOMEBOX_MCP_MAX_DOWNLOAD_BYTES` | Download size limit. |

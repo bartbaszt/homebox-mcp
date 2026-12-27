@@ -53,8 +53,8 @@ Coverage:
 - Location listing via `/entities?isLocation=true` and `createLocation` sending the location `entityTypeId`.
 - Tag CRUD (`/tags/{id}`).
 - Full entity update via GET-merge-PUT preserving custom fields and tags, converting `parent` to `parentId`.
-- `setPrimaryAttachment` and attachment updates send title, type and primary together, because Homebox clears omitted fields.
-- Workflow helpers for tag resolution, location creation, full entity creation, bulk upsert, primary photo replacement and public URL validation.
+- Partial updates (`tests/integration/partial-updates.test.ts`): an edit of an attachment, tag, entity type, template, notifier, maintenance entry, collection, user or user settings keeps the fields it does not name, because Homebox clears omitted fields. An unknown ID fails before the write.
+- Workflow helpers for tag resolution, location creation, item creation, bulk upsert, switching the primary photo and public URL validation.
 - Workflow data-loss regressions against a stateful fake Homebox (`tests/support/fake-homebox.ts`): item matching (also across result pages and with names that contain search syntax), half-failed creation and location creation. The fake rejects request keys and query parameters that Homebox v0.27.1 would silently drop.
 - Item data loss (`tests/integration/item-data-loss.test.ts`): fields that Homebox drops on create, sale dates, options of a bulk call, warnings for missing tags and locations, tags of re-imported items, and photos added with `photoIsPrimary=false`.
 - Lost uploads: an upload that Homebox confirms but does not store is reported as an error, also next to parallel uploads and for file names that Homebox changes. Photo tools return their own attachment when a parallel upload uses the same name, and keep the previous primary photo when the new one cannot be confirmed.
@@ -78,13 +78,16 @@ Coverage:
 - Session store (`tests/integration/session-store.test.ts`): capacity, eviction by Homebox user, the configured default session and token checks on registration.
 - Log lines (`tests/integration/log.test.ts`): JSON on stderr, limited per event, without passwords, tokens or user names.
 - Tool calls through Streamable HTTP client.
-- Tool-contract discovery checks for strict v0.27 create/patch schemas and destructive annotations.
+- Tool contracts: strict input schemas reject unknown parameters before any Homebox request, annotations match the behavior, and an error of a tool with an output schema keeps its reason.
+- Merged tools (`tests/integration/merged-tools.test.ts`): the parameters choose the right Homebox endpoint, and invalid combinations fail before any request.
 - Confirmation gate: destructive tools reject calls without `confirm=true` before any Homebox request, and `homebox_api_request` gates only mutating methods.
-- Tool surface: every registered tool is listed once with a description, object input schema and annotations; `core`/`attachments` stay subsets of `full`; streamed attachment uploads are tested across multiple chunks, and a mid-stream file shrink fails cleanly.
+- Tool surface: every tool is listed once with a description for itself and for each parameter, a strict input schema and annotations. Descriptions and server instructions name only tools that the connection offers. The tables in `docs/API-COVERAGE.md` match the tool catalog, and no document names a tool that does not exist.
+- Tool profiles (`tests/integration/tool-profiles.test.ts`): the exact tools per profile, the effect of read-only mode, `HOMEBOX_MCP_ALLOW_DESTRUCTIVE`, `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS` and OAuth, the include and exclude lists, and startup errors for unknown and replaced names.
+- `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false` and read-only mode (`tests/integration/no-destructive.test.ts`, `read-only.test.ts`) also block requests in the Homebox client, including unusual spellings of a path.
+- Streamed attachment uploads across multiple chunks, and a clean failure when the file shrinks during the upload.
 - Temporary files: cleanup only touches stale per-instance directories, user files survive with local writes disabled, concurrent instances stay isolated, photo uploads work when the local file root is not writable, source files are always closed, and a same-size source modification fails the snapshot.
 - Concurrency and publication: the HEIC limiter never exceeds its limit, and a download cancelled just before publication leaves no target file.
 - Result modes: `compatible` duplicates structured data as text but omits binary `base64`/`text` payloads.
-- Runtime rejection of unsupported create fields, unsupported PATCH fields and empty PATCH mutations before any Homebox request.
 - Safe filesystem/internal error mapping without absolute-path or arbitrary error-message leakage.
 - Local photo root containment, size bounds, and JPEG/PNG/WebP/HEIC magic-byte validation for file/base64 sources; HEIC/HEIF input is normalized to JPEG in a worker, with pixel-limit, missing-dimensions and timeout cases, photo `filePath` uploads stream, and streamed download saves remove partial files on failure.
 - SSRF rejection for private redirects, IPv4-mapped/NAT64/6to4/reserved IPv6 ranges, and canonical generic API paths.
@@ -118,7 +121,7 @@ npm run test:e2e
 
 With its default SQLite settings Homebox v0.27.1 fails at random with `database is locked` when writes overlap, also with its own background work: a request gets 500, or an attachment upload gets 201 although the file is not stored. `_txlock=immediate` in `HBOX_DATABASE_SQLITE_PATH` makes such writes wait for each other. The suites also run one after another on purpose, so that an instance without this setting fails less often.
 
-The workflow suite (`tests/e2e/homebox-workflows.e2e.test.ts`) runs only in this mode. It checks location creation, item workflows in a second collection, repeated bulk imports, half-failed creation and collection deletion.
+The workflow suite (`tests/e2e/homebox-workflows.e2e.test.ts`) runs only in this mode. It checks location creation, item workflows in a second collection, repeated bulk imports, half-failed creation, partial edits, custom fields, the primary photo, bulk actions and collection deletion.
 
 ### Existing Account
 
@@ -139,7 +142,7 @@ The default E2E is read-only:
 - Refreshes token.
 - Reads status, collections/groups, items (via `/entities`), item detail, locations, tags, custom fields, custom field values for one existing field.
 - Reads maintenance log (default `status=both`), notifiers list, entity templates list.
-- Verifies v0.27 endpoints: `homebox_list_entities`, `homebox_list_entity_field_names`, `homebox_list_currencies`, `homebox_list_entity_types` and `homebox_list_group_statistics` succeed.
+- Verifies v0.27 endpoints: `homebox_list_items`, `homebox_list_custom_fields`, `homebox_list_currencies`, `homebox_list_entity_types` and `homebox_get_statistics` succeed.
 - Verifies generic `homebox_api_request`.
 - Verifies bad session handling.
 

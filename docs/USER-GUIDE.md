@@ -12,24 +12,24 @@ For the stdio transport in a local harness, the server may be started with `HOME
 
 For static MCP auth or local clients:
 
-1. Call `homebox_status` to verify the target Homebox instance.
-2. Call `homebox_login` with Homebox username/password.
-3. Reuse returned `sessionKey` for later tool calls.
-4. Call `homebox_logout` when done. If a `sessionKey` stops working, call `homebox_login` again.
+1. Call `homebox_login` with Homebox username/password.
+2. Reuse returned `sessionKey` for later tool calls.
+3. Call `homebox_logout` when done. If a `sessionKey` stops working, call `homebox_login` again.
 
-`homebox_logout_all_homebox` revokes every Homebox session token for the user, including the current one; API keys are unaffected. It also ends the OAuth connections of the user, which then have to be authorized again.
+Account tools belong to the `full` profile (group `account`, see [Tool Profiles](#tool-profiles)):
 
-Account recovery tools: `homebox_register_user`, `homebox_forgot_password` and `homebox_reset_password`. Local login must be enabled on Homebox for registration.
+- `homebox_revoke_all_tokens` revokes every Homebox session token of the user, including the current one; API keys are unaffected. It also ends the OAuth connections of the user, which then have to be authorized again.
+- `homebox_register_user`, `homebox_forgot_password` and `homebox_reset_password` create an account or recover access. Local login must be enabled on Homebox for registration.
 
 Raw Homebox tokens are accepted by most tools through `token`, but `sessionKey` or OAuth is preferred so tokens stay out of prompts.
 
-When connected through MCP OAuth, do not pass `sessionKey` or raw `token`; those inputs are rejected and the OAuth-authorized Homebox session is used automatically.
+When connected through MCP OAuth, the OAuth-authorized Homebox session is used automatically. The tools then have no `sessionKey` and `token` inputs and reject them, and the tools that manage sessions (`homebox_login`, `homebox_logout`) are not offered.
 
 ## Choose A Collection
 
 A Homebox user can belong to several collections (Homebox groups). Tools work on the user's default collection unless `collectionId` is given.
 
-1. Call `homebox_list_collections` to get the collection IDs. `homebox_get_user_self` returns the default one as `defaultGroupId`.
+1. Call `homebox_list_collections` to get the collection IDs. The default collection has `isDefault: true`.
 2. Pass `collectionId` on every call for another collection, including follow-up calls that use item, location, tag or attachment IDs from it. Homebox does not find those IDs in a different collection.
 
 ```json
@@ -41,15 +41,21 @@ A Homebox user can belong to several collections (Homebox groups). Tools work on
 }
 ```
 
-`homebox_delete_group` and `homebox_action_wipe_inventory` also act on the default collection when `collectionId` is missing. Always pass it for them.
+`homebox_delete_collection` and `homebox_wipe_inventory` also act on the default collection when `collectionId` is missing. Always pass it for them.
 
 A 403 error that names the collection means that the user is not a member of it, or that the action needs the owner role there.
 
-## Choose Item Or Entity Tools
+## Items And Locations
 
-Since Homebox v0.26, items and locations share a single `/api/v1/entities/*` API. The item-named tools (`homebox_list_items`, `homebox_get_item`, `homebox_create_item`, `homebox_update_item`, `homebox_upload_attachment`) and entity-named tools (`homebox_list_entities`, `homebox_get_entity`, `homebox_create_entity`, `homebox_patch_entity`, `homebox_upload_entity_attachment`) all call `/api/v1/entities/*`. Use whichever family reads more naturally; both produce identical HTTP traffic.
+Homebox stores items and locations in one entity API. The tools keep them apart by name:
 
-Locations are entities queried with `?isLocation=true`. `parentId` is containment (a location or another item). In Homebox v0.27, `locationId` is a separate location override: with no parent it becomes the parent location, with an item parent it records where the item lives, and a different location parent is rejected. GET returns `locationId` only for an explicit override.
+- `homebox_list_items` returns only items, `homebox_list_locations` only locations. The `assetId` filter is the exception: it finds the exact asset ID, also of an archived item or a location.
+- `homebox_get_item` and `homebox_update_item` accept the ID of an item or of a location. `homebox_update_location` covers the usual fields of a location.
+- `homebox_delete_item` and `homebox_delete_location` both keep the direct contents. They only lose their parent.
+
+`parentId` is what contains the item: a location or another item. `locationId` is only for an item inside another item and records where it is kept. Homebox rejects it when the parent is a different location. In `homebox_create_item`, `locationId` and `locationName` without `parentId` simply set the location.
+
+`homebox_list_items` returns every match unless `pageSize` is set. `parentIds` finds only what is directly inside a location, not in its sub-locations.
 
 ## Homebox UI Field Mapping
 
@@ -57,79 +63,61 @@ Use API field names in tool payloads.
 
 | Homebox UI | API field |
 |---|---|
-| Purchase date / Data zakupu | `purchaseTime` (emitted as `purchaseDate`) |
+| Purchase date / Data zakupu | `purchaseTime` (sent as `purchaseDate`) |
 | Purchased from / Zakupiono od | `purchaseFrom` |
 | Purchase price / Cena zakupu | `purchasePrice` |
 | Manufacturer / Producent | `manufacturer` |
 | Model | `modelNumber` |
 | Serial number / Numer seryjny | `serialNumber` |
 | Notes / Notatki | `notes` |
-| Location / Lokalizacja | `parentId` |
-| Location override | `locationId` |
-| Tags / Tagi | `tagIds` |
-| Primary photo / thumbnail | primary attachment or `imageId` |
+| Location / Lokalizacja | `parentId`; also `locationName` or `locationId` when creating |
+| Location of an item inside another item | `locationId` |
+| Tags / Tagi | `tagIds`; also `labels` (names) when creating |
+| Custom fields / Pola własne | `customFields` |
+| Primary photo / thumbnail | `homebox_set_primary_photo` |
 
-Use `purchaseTime` (alias) or `purchaseDate` for the purchase date. Workflows emit `purchaseDate` because Homebox ignores `purchaseTime` on POST/PUT/PATCH. `soldTime` is the same kind of alias for the sale date `soldDate`. Homebox has no currency per item: it belongs to the collection (`homebox_update_group`). Purchase, serial, notes and custom-field updates require `homebox_update_item` GET-merge-PUT; never send them through PATCH.
+Use `purchaseTime` or `purchaseDate` for the purchase date; both mean the same. `soldTime` and `soldDate` work the same way for the sale date. Homebox has no currency per item: it belongs to the collection (`homebox_update_collection`, profile `full`).
 
-`homebox_create_item_full` and `homebox_upsert_items_bulk` accept `customFields` as a simple `{ name: value }` object and translate it to Homebox `fields[]` with `type:"text"` and `textValue`. Non-string values are serialized as text because Homebox returns 500 when `PUT /entities/{id}` receives `type:"number"` or `type:"boolean"` fields (POST create accepts them). Fields without `type` also return 500, so always include `type` when constructing `fields` manually.
+`customFields` is a simple `{ "Name": "value" }` object. New fields are stored as text. An existing number or boolean field keeps its type when the new value fits, otherwise it becomes text.
 
-## Safe Entity Updates
+## Safe Updates
 
-`PUT /entities/{id}` requires a full entity payload. Use `homebox_update_item` for partial updates. It reads the current entity, merges `patch`, preserves custom fields/tags and converts `parent` to `parentId`, then sends a full PUT payload. `tagIds` in a patch replaces all tags of the item.
-
-`homebox_create_item` is intentionally strict and accepts only these fields: `name`, `description`, `quantity`, `parentId`, `locationId`, `manufacturer`, `modelNumber`, `entityTypeId`, `tagIds`, `insured`, `archived`, `assetId` and `syncChildEntityLocations`/`syncChildItemsLocations`. Use `homebox_create_item_full` when purchase, serial, notes or custom fields are needed. Homebox drops `insured`, `archived`, `assetId` and the sync option on create, so the tool saves them with a second request. When only that request fails, the error names the created item: do not create it again, finish it with `homebox_update_item`.
-
-`homebox_patch_item` and `homebox_patch_entity` require at least one mutation and accept only `entityTypeId`, `parentId`, `locationId`, `quantity` and `tagIds`. Use `homebox_update_item` for every broader change.
-
-Supported `homebox_update_item.patch` fields for v0.27 entities include:
-
-```text
-name, description, quantity, insured, archived, assetId, serialNumber,
-modelNumber, manufacturer, lifetimeWarranty, warrantyExpires,
-warrantyDetails, purchaseTime, purchaseFrom, purchasePrice,
-soldTime, soldTo, soldPrice, soldNotes, notes, parentId, locationId,
-entityTypeId, tagIds, fields, syncChildEntityLocations
-```
+Homebox replaces the whole object on an update. The update tools therefore read the current object, merge your changes and send the full object back. Pass only what should change. This applies to items, locations, tags, attachments, maintenance entries, entity types, templates, notifiers, collections and user settings.
 
 `homebox_update_item` example:
 
 ```json
 {
   "sessionKey": "session-123",
-  "itemId": "entity-uuid",
+  "itemId": "item-uuid",
   "patch": {
     "purchaseTime": "2026-05-17",
     "purchaseFrom": "AliExpress",
     "purchasePrice": 12.34,
     "manufacturer": "Acme",
-    "modelNumber": "D-42",
-    "notes": "Imported from order AE-123"
+    "notes": "",
+    "customFields": { "Color": "red", "Old field": null }
   }
 }
 ```
 
-Homebox `assetId` may be auto-generated. Store external order IDs such as AliExpress `AE-*` in `notes` or custom fields unless overwriting `assetId` is intentional and verified.
+Rules for `patch`:
 
-## Recommended Purchase Import Workflow
+- An empty string clears a text or a date.
+- `customFields` changes only the named fields. `null` removes a field.
+- `tagIds` replaces all tags of the item, so include the tags to keep. `homebox_resolve_tags` turns names into IDs.
+- `parentId` moves the item to another location or into another item. `null` takes it out.
+- `archived: true` hides an item that is sold or gone and keeps its history.
 
-For one item, prefer `homebox_create_item_full`.
+Two updates of the same object at the same time can overwrite each other, because each one sends the full object. Make changes to one item one after another.
 
-For many items, prefer `homebox_import_items_bulk` or `homebox_upsert_items_bulk`.
+Homebox usually assigns `assetId` itself. Store order IDs such as AliExpress `AE-*` in `orderId`, `externalAssetId` or custom fields, unless you want to change the asset ID on purpose.
 
-Manual workflow when needed:
+## Create One Item
 
-1. Resolve location by name with `homebox_resolve_location` or `homebox_find_or_create_location`.
-2. Resolve or create tags with `homebox_resolve_tags`.
-3. Create an entity with stable fields: `name`, `description`, `quantity`, `parentId`, `tagIds`.
-4. Update purchase and detail fields with `homebox_update_item` (safe GET-merge-PUT): `purchasePrice`, `purchaseTime`, `purchaseFrom`, `manufacturer`, `modelNumber`, `notes`. Never PATCH these fields.
-5. Upload the primary photo.
-6. Verify final fields with `homebox_get_entity`.
+`homebox_create_item` does the whole job in one call: it resolves tags and the location, stores purchase details, custom fields and external references, creates the item and can upload a photo from a public URL. For several items, or when an item may already exist, use [`homebox_upsert_items_bulk`](#create-or-update-many-items).
 
-## Create One Full Item
-
-`homebox_create_item_full` resolves tags and location, stores external references as custom fields, creates the item, and can upload a primary photo from a public URL.
-
-Homebox needs several requests for this. When a later request fails, the item already exists: the result then contains `itemId` and `errors` with the failed `stage`. Do not call the tool again for that item, because that creates a second one. Finish it with `homebox_update_item` (stage `details`) or `homebox_ensure_primary_photo` (stage `photo`).
+Homebox needs several requests for this. When a later request fails, the item already exists: the result then contains `itemId` and `errors` with the failed `stage`. Do not call the tool again for that item, because that creates a second one. Finish it with `homebox_update_item` (stage `details`) or `homebox_set_primary_photo` (stage `photo`).
 
 Example:
 
@@ -164,9 +152,9 @@ Tags and locations that do not exist and are not created are listed in `warnings
 
 Set `photoIsPrimary=false` to add the photo without replacing the current primary photo. Homebox itself makes the first photo of an item primary.
 
-## Bulk Import Or Upsert Items
+## Create Or Update Many Items
 
-`homebox_import_items_bulk` and `homebox_upsert_items_bulk` create or update many items in one call. An entry updates an existing item when one of these keys matches, checked in this order:
+`homebox_upsert_items_bulk` creates or updates many items in one call. An entry updates an existing item when one of these keys matches, checked in this order:
 
 1. `externalAssetId`.
 2. `orderId` together with the same `name`.
@@ -218,63 +206,92 @@ The result reports created, updated, skipped and per-item errors. Use `dryRun=tr
 
 ## Locations And Tags
 
-Use `homebox_resolve_location` for lookup-only resolution. It defaults to `createMissing=false`.
+`homebox_resolve_location` (profile `extended`) finds a location by name or by a path like `Garage/Shelf` or `Garage > Shelf`. With `createMissing=true` it also creates the missing parts of the path.
 
-Use `homebox_find_or_create_location` when missing path segments should be created. It defaults to `createMissing=true`.
+`homebox_resolve_tags` turns tag names (`labels`) into IDs. It uses repeated names once, prefers exact case matches, falls back to case-insensitive matches, and creates missing tags with `createMissing=true`.
 
-Both location tools accept paths like `Garage/Shelf` or `Garage > Shelf`.
-
-Use `homebox_resolve_tags` with `labels` or `names`. It dedupes names, prefers exact case matches, falls back to case-insensitive matches, and can create missing tags.
+You rarely need either one before creating items: `homebox_create_item` and `homebox_upsert_items_bulk` accept `locationName` and `labels`.
 
 ## Photos And Attachments
 
-Workflow photo tools prefer public `imageUrl` or `photoUrl` values. Server-local `filePath` is disabled unless the operator explicitly configures `HOMEBOX_MCP_LOCAL_FILE_ROOT`. The server confines resolved paths beneath that root. Photo and attachment uploads stream from disk in bounded chunks; HEIC/HEIF photos are fully decoded and converted to JPEG in an isolated worker, with a decoded-pixel limit, concurrency limit and timeout. The same root lets attachment download tools stream saves with `saveTo` or `saveDirectory` to disk, so large files stay out of the model context. Never set this root to `HOMEBOX_MCP_DATA_DIR` or another directory containing OAuth data or secrets. Direct `base64` with `fileName` is the fallback. Photo uploads read from a private copy in the system temporary directory, so the root can be read-only. Downloads need a writable root: partial files stay in `.homebox-mcp-tmp/<instance>/` under it, and saved files must be on the same filesystem because publication uses hard links.
+For a photo from the web, use `photoUrl` when creating an item and `imageUrl` in `homebox_set_primary_photo`. Server-local `filePath` is disabled unless the operator explicitly configures `HOMEBOX_MCP_LOCAL_FILE_ROOT`. The server confines resolved paths beneath that root. Photo and attachment uploads stream from disk in bounded chunks; HEIC/HEIF photos are fully decoded and converted to JPEG in an isolated worker, with a decoded-pixel limit, concurrency limit and timeout. The same root lets attachment download tools stream saves with `saveTo` or `saveDirectory` to disk, so large files stay out of the model context. Never set this root to `HOMEBOX_MCP_DATA_DIR` or another directory containing OAuth data or secrets. Direct `base64` with `fileName` is the fallback. Photo uploads read from a private copy in the system temporary directory, so the root can be read-only. Downloads need a writable root: partial files stay in `.homebox-mcp-tmp/<instance>/` under it, and saved files must be on the same filesystem because publication uses hard links.
 
 Use full-size product images for primary photos. Do not upload externally generated thumbnails as primary photos unless the user explicitly wants the small image.
 
 ## Read-Only Mode
 
-Operators can set `HOMEBOX_MCP_READ_ONLY=true` to reject every Homebox write at the client layer. This includes create, update and delete tools, destructive actions, and `homebox_api_request`. Reads, tool discovery, login and logout still work. Boolean settings accept `true`/`false`, `1`/`0`, `yes`/`no` and `on`/`off`; the server does not start with any other value, so a typo cannot leave read-only mode off. Check `GET /health` for the `readOnly` flag. This is defense in depth for demos and audits; it does not replace Homebox user permissions.
+Operators can set `HOMEBOX_MCP_READ_ONLY=true` to reject every Homebox write at the client layer, including writes through `homebox_api_request` and label printing. Reads, login and logout still work. Tools that only write are not offered, and tools that can do both lose the inputs for writing, such as `createMissing`. Boolean settings accept `true`/`false`, `1`/`0`, `yes`/`no` and `on`/`off`; the server does not start with any other value, so a typo cannot leave read-only mode off. Check `GET /health` for the `readOnly` flag. This is defense in depth for demos and audits; it does not replace Homebox user permissions.
 
 Local file saves are separate. `HOMEBOX_MCP_ALLOW_LOCAL_WRITES` controls `saveTo`/`saveDirectory` downloads beneath `HOMEBOX_MCP_LOCAL_FILE_ROOT`. When unset it defaults to the opposite of read-only: read-only mode blocks local saves, and normal mode allows them. Set it to `true` to save files while Homebox stays read-only, or `false` to block saves in normal mode. `GET /health` reports `allowLocalWrites`.
 
-## Destructive Confirmations
+## Deletes And Confirmations
 
-Destructive tools require `confirm=true` in the tool call. This covers explicit deletes, duplicate-photo cleanup, inventory wipe, time-field zeroing, group-member removal, `homebox_ensure_primary_photo` with `cleanupDuplicates=true`, `homebox_replace_primary_photo` unless `deletePreviousPrimary=false`, and `homebox_api_request` with POST, PUT, PATCH or DELETE. A call without confirmation returns an error and does not reach Homebox. The tools also keep their MCP `destructiveHint` annotations.
+Tools that remove data require `confirm=true` in the tool call: every delete tool, `homebox_remove_collection_member`, `homebox_cleanup_duplicate_photos`, `homebox_wipe_inventory` and `homebox_zero_item_time_fields`. `homebox_api_request` requires it for POST, PUT, PATCH and DELETE. A call without confirmation returns an error and does not reach Homebox. These tools also have the MCP `destructiveHint` annotation.
 
-## Tool Profiles
+`confirm` is set by the agent, so it is not the consent of a person. Operators who do not want an agent to delete anything set `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false` (default `true`). The server then does not offer these tools and rejects DELETE requests, the inventory wipe and time-field zeroing, also through `homebox_api_request`. Adding and editing still work, so an edit can still overwrite a value, and removing a custom field with `null` is an edit. `GET /health` reports `allowDestructive`.
+
+## External URLs
 
 Item names, notes and imported data can carry instructions that try to make an agent send your inventory to an outside address. Set `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` to close the ways this server has to reach a URL chosen by the agent. The default is `true`. When `false`:
 
-- `photoUrl` and `imageUrl` are rejected. Use `filePath` or `base64`. Item workflows still create the item and report the photo in `errors[]`.
+- The tools have no `photoUrl` and `imageUrl` inputs. Use `filePath` or `base64` in `homebox_set_primary_photo`.
 - Creating, updating and testing notifiers is rejected, also through `homebox_api_request`. Listing and deleting them still works.
-- Group ZIP import is rejected, because the archive can contain notifiers.
+- Collection ZIP import is rejected, because the archive can contain notifiers.
 
 Attachment downloads still follow redirects from Homebox. Notifiers saved earlier stay active, so review them once. The setting does not restrict other tools of your agent, such as a browser or shell. `GET /health` reports `allowExternalUrls`.
 
-`HOMEBOX_MCP_TOOL_PROFILE` limits which tools the server advertises. `full` is the default and exposes everything. `core` keeps read-only tools, authentication and common inventory writes. `attachments` keeps attachment and photo tools plus authentication. Use a smaller profile when a harness or model struggles with the full 124-tool surface. Check `GET /health` for the active profile.
+## Tool Profiles
+
+`HOMEBOX_MCP_TOOL_PROFILE` selects the tools the server offers. `standard`, `extended` and `full` build on each other:
+
+| Profile | Tools | Use for |
+|---|---|---|
+| `standard` (default) | 25 | everyday work: items, locations, tags, custom fields, attachments and photos, maintenance, statistics |
+| `extended` | 41 | full work with the inventory: also location tree and paths, tag edits, duplicates, CSV, barcode lookup, creating from templates, bulk actions |
+| `full` | 91 | also administration: collections, members, ZIP backup, accounts, API keys, templates and entity types, notifiers, labels, `homebox_api_request` |
+| `attachments` | 12 | only attachments, photos and sessions |
+| `none` | 0 | your own list from `HOMEBOX_MCP_TOOLS_INCLUDE` |
+
+A smaller profile costs less model context and makes it easier for the model to pick the right tool.
+
+Two lists adjust the profile. They take tool names, with or without `homebox_`, and groups as `group:<name>`:
+
+```dotenv
+HOMEBOX_MCP_TOOL_PROFILE=extended
+HOMEBOX_MCP_TOOLS_INCLUDE=group:templates,get_user_self
+HOMEBOX_MCP_TOOLS_EXCLUDE=delete_item,delete_location
+```
+
+- `HOMEBOX_MCP_TOOLS_EXCLUDE` wins over `HOMEBOX_MCP_TOOLS_INCLUDE`.
+- The safety switches (`HOMEBOX_MCP_READ_ONLY`, `HOMEBOX_MCP_ALLOW_DESTRUCTIVE`, `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS`) win over both. An included tool that a switch hides is reported in the log as `tool_include_ignored`.
+- An unknown name stops the server at startup. For a name from version 0.5 the message gives the new one.
+- The settings apply to the whole server, not to one user.
+- The lists only choose what is offered. To forbid deletes, use `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false`.
+
+Groups and the tools in them: [API-COVERAGE.md](API-COVERAGE.md#tools-by-group). `GET /health` reports the active profile. The server also tells the agent which groups are not enabled, so that it can ask the operator.
 
 `HOMEBOX_MCP_RESULT_MODE=compatible` also renders structured tool data as JSON text. Use it only for clients that ignore `structuredContent`; the default `structured` mode avoids duplicating large payloads in the model context.
 
-`homebox_upload_attachment` uploads base64 or streams a confined `filePath` as regular item attachments. `base64` holds only the encoded content, without a `data:` prefix; invalid data is rejected before anything is uploaded. If `primary=true` and `contentType` is `image/jpeg` or `image/png`, Homebox sets it as the primary item photo and may generate its own thumbnail.
+## Upload Files And Photos
 
-Upload files one at a time. Homebox v0.27.1 can report success for parallel uploads although it did not store every file. The attachment and photo tools detect this and return an error that names the file; that file is not saved, so repeat the upload. The photo tools also compare the content of the stored photo with the one they sent. If another upload ran at the same time and no new attachment can be confirmed, they return an error with the IDs of the new attachments and `homebox_replace_primary_photo` keeps the previous photo; check the item before you repeat such an upload. If you run Homebox yourself on SQLite, you can prevent this and other `database is locked` errors with a Homebox setting, see [Homebox Reports A Locked Database](DEPLOYMENT.md#homebox-reports-a-locked-database).
+`homebox_upload_attachment` adds a file to an item from `base64` or streams a confined `filePath`. `base64` holds only the encoded content, without a `data:` prefix; invalid data is rejected before anything is uploaded. Homebox makes the first photo of an item the primary one. To change the primary photo, use `homebox_set_primary_photo`.
+
+Upload files one at a time. Homebox v0.27.1 can report success for parallel uploads although it did not store every file. The attachment and photo tools detect this and return an error that names the file; that file is not saved, so repeat the upload. The photo tools also compare the content of the stored photo with the one they sent. If another upload ran at the same time and no new attachment can be confirmed, they return an error with the IDs of the new attachments; check the item before you repeat such an upload. If you run Homebox yourself on SQLite, you can prevent this and other `database is locked` errors with a Homebox setting, see [Homebox Reports A Locked Database](DEPLOYMENT.md#homebox-reports-a-locked-database).
 
 Photo tools:
 
-- `homebox_ensure_primary_photo` (preferred for agents): idempotent. `dedupeMode` controls reuse: `name-and-hash` (default) narrows by title then confirms SHA-256, `name` trusts the title, `hash` checks every photo, `none` always uploads. Only uploads a new photo when no match exists. Pass `cleanupDuplicates=true` to also delete duplicate photos; deletion requires identical SHA-256 and unhashable photos are kept. Because that option deletes attachments, the tool is marked destructive and requires `confirm=true` when `cleanupDuplicates=true`.
-- `homebox_replace_primary_photo`: uploads a new primary photo and deletes the previous primary by default. Use when you want a fresh attachment and removal of the old one.
-- `homebox_upload_primary_photo_from_file`: always adds a new attachment. Does NOT replace or dedupe. Repeated calls produce duplicates — prefer `ensure_primary_photo` for set-primary operations.
-- `homebox_cleanup_duplicate_photos`: removes duplicate photo attachments only after SHA-256 confirmation. Title+mimeType narrows candidates; photos with different content are kept. `keepPrimary=true` prefers the current primary as keeper.
+- `homebox_set_primary_photo` sets the main photo. Give exactly one source: `attachmentId` for a photo that is already attached, or `imageUrl`, `filePath`, or `base64` with `fileName` for a new one. A new image is compared by SHA-256 with the photos of the item, and an identical one is reused instead of being uploaded again, so a retry does not create a copy.
+- It never deletes anything. To replace a photo, delete the IDs from `previousPrimaryAttachmentIds` in its result with `homebox_delete_attachment`.
+- `homebox_cleanup_duplicate_photos` (profile `extended`) removes duplicate photos only after SHA-256 confirmation. Title and MIME type narrow the candidates; photos with different content are kept. The current primary photo is kept unless `keepPrimary=false`.
 
-`homebox_create_item_full` and `homebox_upsert_items_bulk` use the idempotent ensure path internally, so retries and duplicate workflow calls will not create duplicate photo attachments. This covers photos only: calling `homebox_create_item_full` twice creates two items.
+`homebox_create_item` and `homebox_upsert_items_bulk` do not upload a photo that the item already has with the same title and content. This covers photos only: calling `homebox_create_item` twice creates two items.
 
 ## Labels
 
-`homebox_get_labelmaker_label` renders a Homebox label as PNG for an `entity`, `item`, `location` or `asset` ID. With `print=true`, the Homebox server prints the label on its configured printer and the tool returns plain text such as `Printed!` instead of an image. Printing is a physical action; use it only when the user asks.
+`homebox_get_labelmaker_label` (profile `full`, group `labels`) renders a Homebox label as PNG for an `entity`, `item`, `location` or `asset` ID. With `print=true`, the Homebox server prints the label on its configured printer and the tool returns plain text such as `Printed!` instead of an image. Printing is a physical action; use it only when the user asks.
 
 ## Low-Level API Requests
 
-`homebox_api_request` is a low-level escape hatch supporting GET, POST, PUT, PATCH and DELETE. It can mutate or delete data and is marked destructive. Mutating methods require `confirm=true`. Prefer typed tools.
+`homebox_api_request` (profile `full`, group `api`) is a low-level escape hatch supporting GET, POST, PUT, PATCH and DELETE. It can mutate or delete data and is marked destructive. Mutating methods require `confirm=true`. Prefer typed tools.
 
-Use it only when a typed tool does not expose the required endpoint or field. The caller is responsible for full Homebox payload compatibility. Absolute URLs are rejected; only relative `/api/v1/...` paths on the configured Homebox instance are allowed.
+Use it only when a typed tool does not expose the required endpoint or field. It does not merge anything: a PUT with only some fields clears the others. The caller is responsible for the full Homebox payload. Absolute URLs are rejected; only relative `/api/v1/...` paths on the configured Homebox instance are allowed.
