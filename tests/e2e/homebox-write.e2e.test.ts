@@ -58,33 +58,34 @@ describe.skipIf(!e2eWritesEnabled)("real Homebox write E2E with cleanup", () => 
     const uploadBody = `uploaded by homebox-mcp e2e ${stamp}`;
     await writeFile(join(localRoot, uploadName), uploadBody);
 
-    const direct = await call(client, "homebox_create_item", { sessionKey, body: { name: `homebox-mcp-e2e-direct-${stamp}`, quantity: 1 } });
+    const direct = await call(client, "homebox_create_item", { sessionKey, name: `homebox-mcp-e2e-direct-${stamp}`, quantity: 1 });
     const directId = requireId(direct);
     createdItemIds.push(directId);
 
-    const uploaded = await call(client, "homebox_upload_entity_attachment", {
+    const uploaded = await call(client, "homebox_upload_attachment", {
       sessionKey,
-      entityId: directId,
+      itemId: directId,
       filePath: uploadName,
       contentType: "text/plain",
     });
     expect(uploaded).toBeDefined();
 
-    const attachments = asRecords(await call(client, "homebox_list_entity_attachments", { sessionKey, entityId: directId }));
+    const item = await call(client, "homebox_get_item", { sessionKey, itemId: directId });
+    const attachments = asRecords(isRecord(item) ? item.attachments : undefined);
     const attachmentId = attachments.map(recordId).find((id): id is string => Boolean(id));
     expect(attachmentId, "uploaded attachment id").toBeDefined();
 
     const savedName = `saved-${stamp}.txt`;
-    const saved = await call(client, "homebox_download_entity_attachment", {
+    const saved = await call(client, "homebox_download_attachment", {
       sessionKey,
-      entityId: directId,
+      itemId: directId,
       attachmentId,
       saveTo: savedName,
     });
     expect(JSON.stringify(saved)).toContain(savedName);
     await expect(readFile(join(localRoot, savedName), "utf8")).resolves.toBe(uploadBody);
 
-    const workflow = await call(client, "homebox_create_item_full", {
+    const workflow = await call(client, "homebox_create_item", {
       sessionKey,
       name: `homebox-mcp-e2e-workflow-${stamp}`,
       quantity: 1,
@@ -128,7 +129,7 @@ function asRecords(value: unknown): JsonRecord[] {
 }
 
 function recordId(record: JsonRecord): string | undefined {
-  for (const key of ["id", "itemId", "attachmentId", "entityId"]) {
+  for (const key of ["id", "itemId", "attachmentId"]) {
     const value = record[key];
     if (typeof value === "string" && value) return value;
   }

@@ -107,6 +107,7 @@ function testConfig(homeboxBaseUrl: string): AppConfig {
     port: 0,
     mcpPath: "/mcp",
     apiToken: "mcp-secret",
+    toolProfile: "full",
     timeoutMs: 5_000,
     maxUploadBytes: 1024 * 1024,
     maxDownloadBytes: 1024 * 1024,

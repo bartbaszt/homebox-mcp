@@ -19,7 +19,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
 
-import { type AppConfig, type OAuthConfig, loadConfig, loadTlsConfig, validateConfigSecurity } from "./config.js";
+import { type AppConfig, type OAuthConfig, loadConfig, loadTlsConfig, toolSelection, validateConfigSecurity } from "./config.js";
 import { HomeboxMcpError } from "./errors.js";
 import { HomeboxClient } from "./homebox-client.js";
 import { type LogFields, logError, logEvent, sessionLabel } from "./log.js";
@@ -27,6 +27,7 @@ import { runWithRequestSignal } from "./request-context.js";
 import { OAuthError, OAuthStore } from "./oauth-store.js";
 import type { ConnectionSessionRef, HomeboxSession } from "./session-store.js";
 import { SessionStore } from "./session-store.js";
+import { disabledGroups, ineffectiveIncludes, offeredText, selectTools } from "./tool-catalog.js";
 import { registerHomeboxResources, registerHomeboxTools } from "./tools.js";
 
 export interface RuntimeState {
@@ -104,6 +105,7 @@ export function createRuntime(config = loadConfig()): RuntimeState {
       config.heicConcurrency ?? 1,
       config.heicTimeoutMs ?? 30_000,
       config.allowExternalUrls ?? true,
+      config.allowDestructive ?? true,
     ),
     sessions,
     oauth: new OAuthStore({
@@ -121,36 +123,50 @@ export function createRuntime(config = loadConfig()): RuntimeState {
     });
     state.defaultSessionKey = session.sessionKey;
   }
+  for (const ignored of ineffectiveIncludes({ ...toolSelection(config), oauthConnection: oauth.enabled && !config.apiToken })) {
+    logEvent("warn", "tool_include_ignored", ignored);
+  }
   sseSessionsByRuntime.set(state, new Map());
   return state;
 }
 
 export function createMcpServer(state: RuntimeState, connectionSession?: ConnectionSessionRef): McpServer {
-  const server = new McpServer(
-    { name: "homebox-mcp", version: SERVER_VERSION },
-    {
-      instructions: `${
-        state.defaultSessionKey
-          ? "A default Homebox session is configured from HOMEBOX_TOKEN; call tools without sessionKey. If it expires, use homebox_login."
-          : "Use the OAuth-authorized MCP connection by default. If OAuth is not configured, use homebox_login and pass sessionKey to later tools."
-      } This server targets one configured Homebox instance. Collections are Homebox groups: tools act on the user's default collection unless collectionId (from homebox_list_collections) is given.${
-        state.config.readOnly ? " The server is in read-only mode (HOMEBOX_MCP_READ_ONLY): Homebox writes are rejected." : ""
-      }${
-        state.config.allowExternalUrls === false ? " External URLs are disabled (HOMEBOX_MCP_ALLOW_EXTERNAL_URLS): photo URLs, notifier changes and group import are rejected." : ""
-      }`,
-    },
-  );
+  const server = new McpServer({ name: "homebox-mcp", version: SERVER_VERSION }, { instructions: serverInstructions(state, Boolean(connectionSession)) });
   const toolState = {
     homebox: state.homebox,
     sessions: state.sessions,
     connectionSession,
     defaultSessionKey: state.defaultSessionKey,
-    toolProfile: state.config.toolProfile ?? "full",
     resultMode: state.config.resultMode ?? "structured",
+    selection: toolSelection(state.config),
+    allowLocalWrites: state.config.allowLocalWrites ?? !state.config.readOnly,
   };
   registerHomeboxTools(server, toolState);
   registerHomeboxResources(server, toolState);
   return server;
+}
+
+/** Tells the agent how to work with this server. A sentence about a tool that is not offered is left out. */
+function serverInstructions(state: RuntimeState, oauthConnection: boolean): string {
+  const { config } = state;
+  const selection = { ...toolSelection(config), oauthConnection };
+  const missing = disabledGroups(selection);
+  return offeredText([
+    "This server works with one Homebox inventory instance.",
+    oauthConnection
+      ? "The connection is already signed in to Homebox."
+      : state.defaultSessionKey
+        ? "A default Homebox session is configured from HOMEBOX_TOKEN, so call the tools without sessionKey."
+        : "Sign in with homebox_login first and pass its sessionKey to the other tools.",
+    state.defaultSessionKey && "If the default session expires, use homebox_login.",
+    "Data belongs to collections, which Homebox calls groups. Tools work on the user's default collection unless collectionId is given.",
+    "homebox_list_collections returns the IDs.",
+    "Items and locations have separate tools, although Homebox stores both as entities.",
+    config.readOnly && "The server is in read-only mode (HOMEBOX_MCP_READ_ONLY): nothing in Homebox can be changed.",
+    config.allowDestructive === false && "Deleting is switched off (HOMEBOX_MCP_ALLOW_DESTRUCTIVE).",
+    config.allowExternalUrls === false && "External URLs are switched off (HOMEBOX_MCP_ALLOW_EXTERNAL_URLS): photos cannot come from a URL, and notifiers cannot be changed.",
+    missing.length > 0 && `Not enabled on this server: ${missing.join(", ")}. When the user needs one of these groups, tell them that the server operator can add it with HOMEBOX_MCP_TOOLS_INCLUDE=group:<name> or choose a larger HOMEBOX_MCP_TOOL_PROFILE.`,
+  ], selectTools(selection));
 }
 
 export function createHttpApp(state: RuntimeState): express.Express {
@@ -186,7 +202,8 @@ export function createHttpApp(state: RuntimeState): express.Express {
       readOnly: Boolean(state.config.readOnly),
       allowLocalWrites: Boolean(state.config.allowLocalWrites ?? !state.config.readOnly),
       allowExternalUrls: state.config.allowExternalUrls ?? true,
-      toolProfile: state.config.toolProfile ?? "full",
+      allowDestructive: state.config.allowDestructive ?? true,
+      toolProfile: state.config.toolProfile ?? "standard",
       resultMode: state.config.resultMode ?? "structured",
       license: "AGPL-3.0-or-later",
       sourceUrl: "https://github.com/bartbaszt/homebox-mcp",

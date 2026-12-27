@@ -20,6 +20,7 @@ describe("tool result mode", () => {
   it.each<ResultMode>(["structured", "compatible"])("renders %s results", async (resultMode) => {
     mock = await startMockHomebox((req, res) => {
       if (req.method === "GET" && req.path === "/api/v1/groups/all") return json(res, 200, [{ id: "g1", name: "Garage" }]);
+      if (req.method === "GET" && req.path === "/api/v1/users/self") return json(res, 200, { item: { id: "user-1", defaultGroupId: "g1" } });
       json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });
     });
     started = await startServer(testConfig(mock.url, resultMode));
@@ -32,7 +33,7 @@ describe("tool result mode", () => {
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent).toBeDefined();
     if (resultMode === "compatible") expect(text).toContain("Garage");
-    else expect(text).toBe("Collections loaded.");
+    else expect(text).toBe("Collections returned.");
 
     await client.close();
   });
@@ -52,8 +53,8 @@ describe("tool result mode", () => {
     await client.connect(new StreamableHTTPClientTransport(new URL(started.url)));
 
     const result = await client.callTool({
-      name: "homebox_download_entity_attachment",
-      arguments: { token: "Bearer test-token", entityId: "entity-1", attachmentId: "att-1" },
+      name: "homebox_download_attachment",
+      arguments: { token: "Bearer test-token", itemId: "entity-1", attachmentId: "att-1" },
     });
     const text = (result.content as Array<{ type: string; text?: string }>).map((entry) => entry.text ?? "").join("\n");
     const structured = result.structuredContent as Record<string, unknown>;

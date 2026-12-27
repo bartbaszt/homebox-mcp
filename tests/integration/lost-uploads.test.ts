@@ -5,11 +5,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { HomeboxClient } from "../../src/homebox-client.js";
 import { startServer, type StartedServer } from "../../src/server.js";
-import { uploadPrimaryPhoto } from "../../src/workflows.js";
+import { setPrimaryPhoto } from "../../src/workflows.js";
 import { startFakeHomebox, type FakeHomebox } from "../support/fake-homebox.js";
 
 const TEXT = Buffer.from("receipt").toString("base64");
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("PNGDATA")]).toString("base64");
+const OLD_PNG = Buffer.concat([Buffer.from(PNG, "base64"), Buffer.from("OLD")]).toString("base64");
 
 let homebox: FakeHomebox;
 let server: StartedServer;
@@ -29,7 +30,7 @@ beforeEach(async () => {
   });
   mcp = new Client({ name: "lost-uploads-test", version: "0.0.0" });
   await mcp.connect(new StreamableHTTPClientTransport(new URL(server.url)));
-  await call("homebox_create_item", { body: { name: "Drill" } });
+  await call("homebox_create_item", { name: "Drill" });
   itemId = homebox.items()[0]?.id as string;
 });
 
@@ -40,36 +41,33 @@ afterEach(async () => {
 });
 
 describe("uploads that Homebox accepts but does not store", () => {
-  it.each([
-    ["homebox_upload_entity_attachment", "entityId"],
-    ["homebox_upload_attachment", "itemId"],
-  ])("%s reports the lost file and accepts the repeated upload", async (tool, idField) => {
-    const upload = { [idField]: itemId, fileName: "receipt.txt", base64: TEXT };
+  it("reports the lost file and accepts the repeated upload", async () => {
+    const upload = { itemId, fileName: "receipt.txt", base64: TEXT };
     homebox.loseNextUpload();
 
-    const lost = await call(tool, upload);
+    const lost = await call("homebox_upload_attachment", upload);
     expect(lost.isError).toBe(true);
     expect(text(lost)).toContain('did not store "receipt.txt"');
     expect(titles()).toEqual([]);
 
-    const repeated = await call(tool, upload);
+    const repeated = await call("homebox_upload_attachment", upload);
     expect(repeated.isError).not.toBe(true);
     expect(titles()).toEqual(["receipt.txt"]);
   });
 
   it("accepts a stored file whose name Homebox changed", async () => {
-    const result = await call("homebox_upload_entity_attachment", { entityId: itemId, fileName: "scan...txt", base64: TEXT });
+    const result = await call("homebox_upload_attachment", { itemId, fileName: "scan...txt", base64: TEXT });
 
     expect(result.isError).not.toBe(true);
     expect(titles()).toEqual(["scan.txt"]);
   });
 
   it("does not take a file that was stored before for the lost one", async () => {
-    const upload = { entityId: itemId, fileName: "receipt.txt", base64: TEXT };
-    await call("homebox_upload_entity_attachment", upload);
+    const upload = { itemId, fileName: "receipt.txt", base64: TEXT };
+    await call("homebox_upload_attachment", upload);
     homebox.loseNextUpload();
 
-    expect((await call("homebox_upload_entity_attachment", upload)).isError).toBe(true);
+    expect((await call("homebox_upload_attachment", upload)).isError).toBe(true);
     expect(titles()).toEqual(["receipt.txt"]);
   });
 
@@ -77,7 +75,7 @@ describe("uploads that Homebox accepts but does not store", () => {
     homebox.loseNextUpload();
 
     const names = ["first.txt", "second.txt", "third.txt"];
-    const results = await Promise.all(names.map((fileName) => call("homebox_upload_entity_attachment", { entityId: itemId, fileName, base64: TEXT })));
+    const results = await Promise.all(names.map((fileName) => call("homebox_upload_attachment", { itemId, fileName, base64: TEXT })));
 
     const reportedAsStored = names.filter((_name, index) => !results[index]?.isError);
     expect(reportedAsStored).toHaveLength(2);
@@ -85,10 +83,10 @@ describe("uploads that Homebox accepts but does not store", () => {
   });
 
   it("keeps the previous primary photo when its replacement is lost", async () => {
-    await call("homebox_ensure_primary_photo", { itemId, fileName: "old.png", base64: PNG });
+    await call("homebox_set_primary_photo", { itemId, fileName: "old.png", base64: OLD_PNG });
     homebox.loseNextUpload();
 
-    const result = await call("homebox_replace_primary_photo", { itemId, fileName: "new.png", base64: PNG, confirm: true });
+    const result = await call("homebox_set_primary_photo", { itemId, fileName: "new.png", base64: PNG });
 
     expect(result.isError).toBe(true);
     expect(text(result)).toContain('did not store "new.png"');
@@ -102,43 +100,43 @@ describe("photo uploads next to a parallel upload", () => {
   const stored = () => homebox.items()[0]?.attachments ?? [];
   const uploadedId = (result: CallToolResult) => (result.structuredContent as { attachment?: { id?: string } }).attachment?.id;
 
-  describe.each(["homebox_upload_primary_photo_from_file", "homebox_replace_primary_photo", "homebox_ensure_primary_photo"])("%s", (tool) => {
-    it.each([
-      ["with the same name", "photo.png", "photo.png"],
-      ["with another name when Homebox changes the name of this file", "photo...png", "other.png"],
-    ])("returns its own photo, not the one %s", async (_case, fileName, otherName) => {
-      homebox.addPhotoBeforeNextUpload(otherName, OTHER_PNG);
+  it.each([
+    ["with the same name", "photo.png", "photo.png"],
+    ["with another name when Homebox changes the name of this file", "photo...png", "other.png"],
+  ])("returns its own photo, not the one %s", async (_case, fileName, otherName) => {
+    homebox.addPhotoBeforeNextUpload(otherName, OTHER_PNG);
 
-      const result = await call(tool, { itemId, fileName, base64: PNG, confirm: true });
+    const result = await call("homebox_set_primary_photo", { itemId, fileName, base64: PNG });
 
-      expect(stored()).toHaveLength(2);
-      expect(uploadedId(result)).toBe(stored()[1]?.id);
-    });
+    expect(stored()).toHaveLength(2);
+    expect(uploadedId(result)).toBe(stored()[1]?.id);
+  });
 
-    it("reports an error and deletes nothing when only the other photo with the same name was stored", async () => {
-      await call("homebox_ensure_primary_photo", { itemId, fileName: "old.png", base64: PNG });
-      homebox.addPhotoBeforeNextUpload("photo.png", OTHER_PNG);
-      homebox.loseNextUpload();
+  it("reports an error and deletes nothing when only the other photo with the same name was stored", async () => {
+    await call("homebox_set_primary_photo", { itemId, fileName: "old.png", base64: OLD_PNG });
+    homebox.addPhotoBeforeNextUpload("photo.png", OTHER_PNG);
+    homebox.loseNextUpload();
 
-      const result = await call(tool, { itemId, fileName: "photo.png", base64: PNG, confirm: true });
+    const result = await call("homebox_set_primary_photo", { itemId, fileName: "photo.png", base64: PNG });
 
-      expect(result.isError).toBe(true);
-      expect(text(result)).toContain(`none of the new attachments (${stored()[1]?.id}) could be confirmed as "photo.png"`);
-      expect(titles()).toEqual(["old.png", "photo.png"]);
-    });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain(`none of the new attachments (${stored()[1]?.id}) could be confirmed as "photo.png"`);
+    expect(titles()).toEqual(["old.png", "photo.png"]);
   });
 
   it("confirms a photo that is larger than the download limit", async () => {
     const client = new HomeboxClient(homebox.url, 5_000, 1024, 4);
 
-    await expect(uploadPrimaryPhoto(client, "token", { itemId, fileName: "photo.png", base64: PNG })).resolves.toMatchObject({ attachment: { title: "photo.png" } });
+    await expect(setPrimaryPhoto(client, "token", { itemId, fileName: "photo.png", base64: PNG })).resolves.toMatchObject({ attachment: { title: "photo.png" } });
   });
 
   it("keeps the previous primary photo when the content of the new one cannot be read", async () => {
-    await call("homebox_ensure_primary_photo", { itemId, fileName: "old.png", base64: PNG });
+    await call("homebox_set_primary_photo", { itemId, fileName: "old.png", base64: OLD_PNG });
+    // The first read compares the old photo, the second one confirms the new photo.
+    homebox.failNext("GET", /\/attachments\/[^/]+$/);
     homebox.failNext("GET", /\/attachments\/[^/]+$/);
 
-    const result = await call("homebox_replace_primary_photo", { itemId, fileName: "new.png", base64: PNG, confirm: true });
+    const result = await call("homebox_set_primary_photo", { itemId, fileName: "new.png", base64: PNG });
 
     expect(result.isError).toBe(true);
     expect(titles()).toEqual(["old.png", "new.png"]);

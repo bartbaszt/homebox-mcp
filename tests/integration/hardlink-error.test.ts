@@ -59,8 +59,8 @@ describe("download publication", () => {
     await client.connect(new StreamableHTTPClientTransport(new URL(started.url)));
 
     const result = await client.callTool({
-      name: "homebox_download_entity_attachment",
-      arguments: { token: "Bearer test-token", entityId: "entity-1", attachmentId: "att-1", saveTo: "file.pdf" },
+      name: "homebox_download_attachment",
+      arguments: { token: "Bearer test-token", itemId: "entity-1", attachmentId: "att-1", saveTo: "file.pdf" },
     });
 
     expect(result.isError).toBe(true);

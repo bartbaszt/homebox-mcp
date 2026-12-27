@@ -34,8 +34,8 @@ describe("attachment upload from local file", () => {
     const { client } = await connectClient();
 
     const result = await client.callTool({
-      name: "homebox_upload_entity_attachment",
-      arguments: { token: "Bearer test-token", entityId: "entity-1", filePath: "note.txt" },
+      name: "homebox_upload_attachment",
+      arguments: { token: "Bearer test-token", itemId: "entity-1", filePath: "note.txt" },
     });
 
     expect(result.isError).not.toBe(true);
@@ -53,8 +53,8 @@ describe("attachment upload from local file", () => {
     const { client } = await connectClient();
 
     const result = await client.callTool({
-      name: "homebox_upload_entity_attachment",
-      arguments: { token: "Bearer test-token", entityId: "entity-1", filePath: "large.txt" },
+      name: "homebox_upload_attachment",
+      arguments: { token: "Bearer test-token", itemId: "entity-1", filePath: "large.txt" },
     });
 
     expect(result.isError).not.toBe(true);
@@ -78,8 +78,8 @@ describe("attachment upload from local file", () => {
     });
 
     const result = await client.callTool({
-      name: "homebox_upload_entity_attachment",
-      arguments: { token: "Bearer test-token", entityId: "entity-1", filePath: "shrink.txt" },
+      name: "homebox_upload_attachment",
+      arguments: { token: "Bearer test-token", itemId: "entity-1", filePath: "shrink.txt" },
     });
 
     expect(result.isError).toBe(true);
@@ -92,8 +92,8 @@ describe("attachment upload from local file", () => {
     const { client } = await connectClient();
 
     const result = await client.callTool({
-      name: "homebox_upload_entity_attachment",
-      arguments: { token: "Bearer test-token", entityId: "entity-1", fileName: "../evil/name.txt", base64: Buffer.from("x").toString("base64") },
+      name: "homebox_upload_attachment",
+      arguments: { token: "Bearer test-token", itemId: "entity-1", fileName: "../evil/name.txt", base64: Buffer.from("x").toString("base64") },
     });
 
     expect(result.isError).not.toBe(true);
@@ -110,15 +110,15 @@ describe("attachment upload from local file", () => {
     const { client } = await connectClient();
 
     const fileResult = await client.callTool({
-      name: "homebox_upload_entity_attachment",
-      arguments: { token: "Bearer test-token", entityId: "entity-1", filePath: "note.txt", contentType: "text/plain\r\nX-Injected: true" },
+      name: "homebox_upload_attachment",
+      arguments: { token: "Bearer test-token", itemId: "entity-1", filePath: "note.txt", contentType: "text/plain\r\nX-Injected: true" },
     });
     expect(fileResult.isError).toBe(true);
     expect(JSON.stringify(fileResult.content)).toContain("contentType must be a valid MIME type");
 
     const base64Result = await client.callTool({
-      name: "homebox_upload_entity_attachment",
-      arguments: { token: "Bearer test-token", entityId: "entity-1", fileName: "note.txt", base64: Buffer.from(FILE_CONTENT).toString("base64"), contentType: "text/plain\r\nX-Injected: true" },
+      name: "homebox_upload_attachment",
+      arguments: { token: "Bearer test-token", itemId: "entity-1", fileName: "note.txt", base64: Buffer.from(FILE_CONTENT).toString("base64"), contentType: "text/plain\r\nX-Injected: true" },
     });
     expect(base64Result.isError).toBe(true);
     expect(JSON.stringify(base64Result.content)).toContain("contentType must be a valid MIME type");
@@ -131,10 +131,10 @@ describe("attachment upload from local file", () => {
     const { client } = await connectClient();
 
     const result = await client.callTool({
-      name: "homebox_upload_entity_attachment",
+      name: "homebox_upload_attachment",
       arguments: {
         token: "Bearer test-token",
-        entityId: "entity-1",
+        itemId: "entity-1",
         fileName: "a\"\r\nb.txt",
         base64: Buffer.from(FILE_CONTENT).toString("base64"),
         contentType: "text/plain; charset=utf-8",
@@ -157,8 +157,8 @@ describe("attachment upload from local file", () => {
       const { client } = await connectClient();
 
       const result = await client.callTool({
-        name: "homebox_upload_entity_attachment",
-        arguments: { token: "Bearer test-token", entityId: "entity-1", filePath: outside },
+        name: "homebox_upload_attachment",
+        arguments: { token: "Bearer test-token", itemId: "entity-1", filePath: outside },
       });
 
       expect(result.isError).toBe(true);
@@ -176,8 +176,8 @@ describe("attachment upload from local file", () => {
     const { client } = await connectClient();
 
     const result = await client.callTool({
-      name: "homebox_upload_entity_attachment",
-      arguments: { token: "Bearer test-token", entityId: "entity-1", filePath: "note.txt", fileName: "note.txt", base64: Buffer.from(FILE_CONTENT).toString("base64") },
+      name: "homebox_upload_attachment",
+      arguments: { token: "Bearer test-token", itemId: "entity-1", filePath: "note.txt", fileName: "note.txt", base64: Buffer.from(FILE_CONTENT).toString("base64") },
     });
 
     expect(result.isError).toBe(true);
@@ -189,10 +189,9 @@ describe("attachment upload from local file", () => {
 
 describe("base64 uploads", () => {
   const uploads = [
-    ["homebox_upload_entity_attachment", { entityId: "entity-1" }],
     ["homebox_upload_attachment", { itemId: "entity-1" }],
-    ["homebox_import_entities", {}],
-    ["homebox_import_group_zip", {}],
+    ["homebox_import_inventory_csv", {}],
+    ["homebox_import_collection_zip", {}],
   ] as const;
   const invalid = [`data:text/plain;base64,${Buffer.from(FILE_CONTENT).toString("base64")}`, "not base64!", "aGVsb"];
 
@@ -219,8 +218,8 @@ describe("base64 uploads", () => {
     const { client } = await connectClient();
 
     const result = await client.callTool({
-      name: "homebox_upload_entity_attachment",
-      arguments: { token: "Bearer test-token", entityId: "entity-1", fileName: "note.txt", base64 },
+      name: "homebox_upload_attachment",
+      arguments: { token: "Bearer test-token", itemId: "entity-1", fileName: "note.txt", base64 },
     });
 
     expect(result.isError).not.toBe(true);
@@ -257,6 +256,7 @@ function testConfig(homeboxBaseUrl: string, apiToken: string, localFileRoot: str
     mcpPath: "/mcp",
     apiToken,
     localFileRoot,
+    toolProfile: "full",
     timeoutMs: 5_000,
     maxUploadBytes: 16 * 1024 * 1024,
     maxDownloadBytes: 1024 * 1024,

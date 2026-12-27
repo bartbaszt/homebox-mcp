@@ -278,8 +278,8 @@ describe("HTTP MCP server", () => {
     const items = await client.callTool({ name: "homebox_list_items", arguments: { sessionKey, pageSize: 1 } });
     expect(items.structuredContent).toMatchObject({ total: 1 });
 
-    const entities = await client.callTool({ name: "homebox_list_entities", arguments: { sessionKey, q: "drill" } });
-    expect(entities.structuredContent).toMatchObject({ total: 1 });
+    const locations = await client.callTool({ name: "homebox_list_locations", arguments: { sessionKey } });
+    expect(locations.structuredContent).toMatchObject({ total: 1 });
 
     const entityTypes = await client.callTool({ name: "homebox_list_entity_types", arguments: { sessionKey } });
     expect(entityTypes.structuredContent).toMatchObject({ data: [{ id: "type-1" }] });
@@ -416,7 +416,7 @@ describe("HTTP MCP server", () => {
 
     const rejectedSessionOverride = await client.callTool({ name: "homebox_list_items", arguments: { sessionKey: "other-session", pageSize: 1 } });
     expect(rejectedSessionOverride.isError).toBe(true);
-    expect(rejectedSessionOverride.structuredContent).toMatchObject({ kind: "auth" });
+    expect(JSON.stringify(rejectedSessionOverride.content)).toMatch(/Unrecognized key.*sessionKey/);
 
     await client.close();
   });

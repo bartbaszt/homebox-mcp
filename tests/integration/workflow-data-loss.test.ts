@@ -199,14 +199,14 @@ describe("workflow tool messages", () => {
     try {
       await mcp.connect(new StreamableHTTPClientTransport(new URL(server.url)));
       homebox.failNext("PUT", /\/entities\//);
-      const partial = await mcp.callTool({ name: "homebox_create_item_full", arguments: { token: "Bearer token", name: "Drill", notes: "n" } });
+      const partial = await mcp.callTool({ name: "homebox_create_item", arguments: { token: "Bearer token", name: "Drill", notes: "n" } });
       const itemId = homebox.items()[0]?.id;
       expect(partial.structuredContent).toMatchObject({ itemId, errors: [{ stage: "details" }] });
       expect(partial.content).toMatchObject([{ text: expect.stringMatching(new RegExp(`Item ${itemId} was created but is incomplete.*Do not create it again`)) as string }]);
 
       homebox.failNext("PUT", /\/entities\//);
-      const bulk = await mcp.callTool({ name: "homebox_import_items_bulk", arguments: { token: "Bearer token", items: [{ name: "Saw", notes: "n" }] } });
-      expect(bulk.content).toMatchObject([{ text: expect.stringContaining("Bulk import finished with errors: 1 error(s), 1 created, 0 updated") as string }]);
+      const bulk = await mcp.callTool({ name: "homebox_upsert_items_bulk", arguments: { token: "Bearer token", items: [{ name: "Saw", notes: "n" }] } });
+      expect(bulk.content).toMatchObject([{ text: expect.stringContaining("Bulk item upsert finished with errors: 1 error(s), 1 created, 0 updated") as string }]);
     } finally {
       await mcp.close();
       await server.close();
@@ -234,6 +234,6 @@ describe("location creation", () => {
   it("explains what to do when the collection has no location entity type", async () => {
     homebox.entityTypes.splice(1, 1);
 
-    await expect(client.createLocation("token", { name: "Garage" })).rejects.toThrow(/homebox_create_entity_type/);
+    await expect(client.createLocation("token", { name: "Garage" })).rejects.toThrow(/no location entity type\. Create a location type in Homebox/);
   });
 });

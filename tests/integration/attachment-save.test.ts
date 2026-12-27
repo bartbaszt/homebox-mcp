@@ -35,8 +35,8 @@ describe("attachment download to disk", () => {
     const { client } = await connectClient();
 
     const result = await client.callTool({
-      name: "homebox_download_entity_attachment",
-      arguments: { token: "Bearer test-token", entityId: "entity-1", attachmentId: "att-1", saveTo: "downloads/report.pdf" },
+      name: "homebox_download_attachment",
+      arguments: { token: "Bearer test-token", itemId: "entity-1", attachmentId: "att-1", saveTo: "downloads/report.pdf" },
     });
 
     expect(result.isError).not.toBe(true);
@@ -57,8 +57,8 @@ describe("attachment download to disk", () => {
     const { client } = await connectClient();
 
     const result = await client.callTool({
-      name: "homebox_download_entity_attachment",
-      arguments: { token: "Bearer test-token", entityId: "entity-1", attachmentId: "att-1", saveTo: "../escape.pdf" },
+      name: "homebox_download_attachment",
+      arguments: { token: "Bearer test-token", itemId: "entity-1", attachmentId: "att-1", saveTo: "../escape.pdf" },
     });
 
     expect(result.isError).toBe(true);
@@ -72,8 +72,8 @@ describe("attachment download to disk", () => {
     const { client } = await connectClient(large);
 
     const result = await client.callTool({
-      name: "homebox_download_entity_attachment",
-      arguments: { token: "Bearer test-token", entityId: "entity-1", attachmentId: "att-1", saveTo: "large.bin" },
+      name: "homebox_download_attachment",
+      arguments: { token: "Bearer test-token", itemId: "entity-1", attachmentId: "att-1", saveTo: "large.bin" },
     });
 
     expect(result.isError).not.toBe(true);
@@ -111,8 +111,8 @@ describe("attachment download to disk", () => {
     const { client } = await connectClient(oversized, false);
 
     const result = await client.callTool({
-      name: "homebox_download_entity_attachment",
-      arguments: { token: "Bearer test-token", entityId: "entity-1", attachmentId: "att-1", saveTo: "too-big.bin" },
+      name: "homebox_download_attachment",
+      arguments: { token: "Bearer test-token", itemId: "entity-1", attachmentId: "att-1", saveTo: "too-big.bin" },
     });
 
     expect(result.isError).toBe(true);

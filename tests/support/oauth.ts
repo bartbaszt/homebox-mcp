@@ -76,6 +76,7 @@ export function testConfig(homeboxBaseUrl: string, apiToken?: string): AppConfig
     port: 0,
     mcpPath: "/mcp",
     apiToken,
+    toolProfile: "full",
     timeoutMs: 5_000,
     maxUploadBytes: 1024 * 1024,
     maxDownloadBytes: 1024 * 1024,
