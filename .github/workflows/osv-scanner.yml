@@ -41,7 +41,7 @@ jobs:
       actions: read
       contents: read
       security-events: write
-    uses: "google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@b7e784d42d6abb3382061ad6219ec31318d506ec" # v2.8.1
+    uses: "google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@b063649de1d90608953d3544d68935524358a428" # v2.8.1
     with:
       # Fork PRs get a read-only GITHUB_TOKEN and cannot upload SARIF, so
       # only upload for pull requests from this repository.
