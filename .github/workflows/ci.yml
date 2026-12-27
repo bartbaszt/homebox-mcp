@@ -39,6 +39,17 @@ jobs:
       - name: Run checks
         run: npm run check
 
+      # Node.js 24 is the oldest supported version; the Docker image runs on 26.
+      # A second setup instead of a matrix, because a matrix renames the required check.
+      - name: Setup Node.js of the Docker image
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Run integration tests on Node.js of the Docker image
+        run: npm test
+
   e2e:
     name: Homebox E2E
     runs-on: ubuntu-latest
@@ -68,7 +79,8 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          # Same major version as the Dockerfile.
+          node-version: 26
           cache: npm
 
       - name: Install dependencies

@@ -29,6 +29,8 @@ The command stops at the first failing step:
 | Unused code | `npm run unused` | Unused files, exports and dependencies (knip, `knip.json`) |
 | Tests | `npm run test` | Behavior covered by the mocked integration tests |
 
+The checks run on Node.js 24, the oldest supported version. `Build and test` then repeats `npm test` on Node.js 26, the version of the Docker image, and `Homebox E2E` uses only that version. When the `Dockerfile` moves to another major version, change `ci.yml` too.
+
 `Homebox E2E` runs `npm run test:e2e` against a disposable Homebox v0.27.1 container. It covers behavior that a mock cannot prove, such as which request keys Homebox really stores.
 
 ## Mocked Integration Tests
