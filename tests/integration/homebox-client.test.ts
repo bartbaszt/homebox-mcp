@@ -298,7 +298,7 @@ describe("Homebox client", () => {
       if (req.method === "POST" && req.path === "/api/v1/actions/create-missing-thumbnails") return json(res, 200, { ok: true });
       if (req.method === "POST" && req.path === "/api/v1/actions/ensure-asset-ids") return json(res, 200, { ok: true });
       if (req.method === "POST" && req.path === "/api/v1/actions/ensure-import-refs") return json(res, 200, { ok: true });
-      if (req.method === "POST" && req.path === "/api/v1/actions/set-primary-photos") return json(res, 200, { ok: true });
+
       if (req.method === "POST" && req.path === "/api/v1/actions/wipe-inventory") {
         expect(req.body).toEqual({ wipeTags: true });
         return json(res, 200, { ok: true });
@@ -381,7 +381,7 @@ describe("Homebox client", () => {
     await expect(client.createMissingThumbnails("token")).resolves.toMatchObject({ ok: true });
     await expect(client.ensureAssetIds("token")).resolves.toMatchObject({ ok: true });
     await expect(client.ensureImportRefs("token")).resolves.toMatchObject({ ok: true });
-    await expect(client.setPrimaryPhotos("token")).resolves.toMatchObject({ ok: true });
+
     await expect(client.wipeInventory("token", { wipeTags: true })).resolves.toMatchObject({ ok: true });
     await expect(client.zeroItemTimeFields("token")).resolves.toMatchObject({ ok: true });
     await expect(client.getAssetByAssetId("token", "asset-1")).resolves.toMatchObject({ assetId: "asset-1" });

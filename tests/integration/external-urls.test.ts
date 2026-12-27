@@ -1,5 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { loadConfig } from "../../src/config.js";
@@ -35,7 +36,7 @@ describe("HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false", () => {
     expect(await health.json()).toMatchObject({ allowExternalUrls: false });
 
     const names = (await client.listTools()).tools.map((tool) => tool.name);
-    for (const name of ["create_notifier", "test_notifier", "update_notifier", "import_collection_zip"]) {
+    for (const name of ["create_notifier", "test_notifier", "update_notifier", "import_collection_zip", "create_external_attachment"]) {
       expect(names).not.toContain(`homebox_${name}`);
     }
     expect(names).toContain("homebox_list_notifiers");
@@ -79,13 +80,51 @@ describe("HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false", () => {
     "/api/v1/%6eotifiers",
     "/api/v1/NOTIFIERS",
     "/api/v1/group/import",
+    "/api/v1/entities/item-1/attachments/external",
+    "api/v1/entities/item-1/attachments/external/",
+    "/api/v1/entities/item-1//attachments/external",
+    "/api/v1/entities/item-1/attachments/%65xternal",
   ])("rejects the generic request for %s", async (path) => {
     await expect(restrictedClient().apiRequest("POST", path, { token })).rejects.toThrow(/HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false/);
   });
 });
 
-function restrictedClient(): HomeboxClient {
-  return new HomeboxClient("http://127.0.0.1:1", 5_000, 1024, 1024, undefined, false, true, 100, 1, 1_000, false);
+// Homebox answers a download of an external link with a redirect to the address that a caller stored earlier.
+describe("downloads that Homebox redirects", () => {
+  const FOLLOWED = /private|loopback/;
+  const downloads: Array<[string, (client: HomeboxClient, attachmentId: string) => Promise<unknown>]> = [
+    ["download", (client, attachmentId) => client.downloadEntityAttachment(token, "item-1", attachmentId)],
+    ["save", (client, attachmentId) => client.downloadEntityAttachmentToFile(token, "item-1", attachmentId, { saveDirectory: "." })],
+    ["compare", (client, attachmentId) => client.hashEntityAttachment(token, "item-1", attachmentId)],
+  ];
+
+  it.each(downloads)("does not follow an external link when external URLs are off (%s)", async (_name, download) => {
+    const url = await startRedirectingHomebox();
+
+    await expect(download(restrictedClient(url), "link-1")).rejects.toThrow(/HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false blocks this download/);
+    await expect(download(restrictedClient(url), "missing-1")).rejects.toThrow(/has no attachment missing-1/);
+  });
+
+  it.each(downloads)("follows the redirect of a stored file, and of a link when external URLs are on (%s)", async (_name, download) => {
+    const url = await startRedirectingHomebox();
+
+    // The address check of the redirect target answers, so the redirect was followed.
+    await expect(download(restrictedClient(url), "file-1")).rejects.toThrow(FOLLOWED);
+    await expect(download(new HomeboxClient(url, 5_000, 1024, 1024, tmpdir()), "link-1")).rejects.toThrow(FOLLOWED);
+  });
+});
+
+function restrictedClient(url = "http://127.0.0.1:1"): HomeboxClient {
+  return new HomeboxClient(url, 5_000, 1024, 1024, tmpdir(), false, true, 100, 1, 1_000, false);
+}
+
+async function startRedirectingHomebox(): Promise<string> {
+  const attachments = [{ id: "link-1", title: "Manual", mimeType: "link/url" }, { id: "file-1", title: "manual.pdf", mimeType: "application/pdf" }];
+  mock = await startMockHomebox((req, res) => {
+    if (req.path === "/api/v1/entities/item-1") return json(res, 200, { id: "item-1", attachments });
+    res.writeHead(302, { location: "http://127.0.0.1:1/target" }).end();
+  });
+  return mock.url;
 }
 
 async function startWithoutExternalUrls(): Promise<Client> {

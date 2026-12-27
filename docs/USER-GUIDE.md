@@ -23,7 +23,7 @@ Account tools belong to the `full` profile (group `account`, see [Tool Profiles]
 
 Raw Homebox tokens are accepted by most tools through `token`, but `sessionKey` or OAuth is preferred so tokens stay out of prompts.
 
-When connected through MCP OAuth, the OAuth-authorized Homebox session is used automatically. The tools then have no `sessionKey` and `token` inputs and reject them, and the tools that manage sessions (`homebox_login`, `homebox_logout`) are not offered.
+When connected through MCP OAuth, the OAuth-authorized Homebox session is used automatically. The tools then have no `sessionKey` and `token` inputs and reject them, and the tools that manage sessions (`homebox_login`, `homebox_logout`, `homebox_register_token`, `homebox_refresh_session`) are not offered.
 
 ## Choose A Collection
 
@@ -55,7 +55,7 @@ Homebox stores items and locations in one entity API. The tools keep them apart 
 
 `parentId` is what contains the item: a location or another item. `locationId` is only for an item inside another item and records where it is kept. Homebox rejects it when the parent is a different location. In `homebox_create_item`, `locationId` and `locationName` without `parentId` simply set the location.
 
-`homebox_list_items` returns every match unless `pageSize` is set. `parentIds` finds only what is directly inside a location, not in its sub-locations.
+Both list tools return every match unless `pageSize` is set; `page` needs `pageSize`. `parentIds` finds only what is directly inside a location, not in its sub-locations. Archived entries appear only with `includeArchived: true`.
 
 ## Homebox UI Field Mapping
 
@@ -170,7 +170,7 @@ Options of the call apply to every entry:
 
 - `createMissingTags` (default `false`) and `createMissingLocation` (default `true`). An entry can override both. Tags and locations that were not found are listed in the `warnings` of the entry, also in a dry run.
 - `locationId` or `locationName` for entries without their own location.
-- `tagMode`: `merge` (default) adds `labels` to the current tags of an updated item, `replace` removes the other tags. An entry without `labels` keeps the tags in both modes.
+- `tagMode`: `merge` (default) adds `labels` to the current tags of an updated item, `replace` removes the other tags. With `replace`, an empty `labels` list removes all tags. The tags are kept when an entry has neither `labels` nor `tagIds`, and also when none of its labels exists, so a typo cannot remove them; `warnings` reports it.
 
 Example:
 
@@ -226,9 +226,9 @@ Local file saves are separate. `HOMEBOX_MCP_ALLOW_LOCAL_WRITES` controls `saveTo
 
 ## Deletes And Confirmations
 
-Tools that remove data require `confirm=true` in the tool call: every delete tool, `homebox_remove_collection_member`, `homebox_cleanup_duplicate_photos`, `homebox_wipe_inventory` and `homebox_zero_item_time_fields`. `homebox_api_request` requires it for POST, PUT, PATCH and DELETE. A call without confirmation returns an error and does not reach Homebox. These tools also have the MCP `destructiveHint` annotation.
+Tools that remove data or replace whole records require `confirm=true` in the tool call: every delete tool, `homebox_remove_collection_member`, `homebox_cleanup_duplicate_photos`, `homebox_import_inventory_csv`, `homebox_wipe_inventory` and `homebox_zero_item_time_fields`. `homebox_api_request` requires it for POST, PUT, PATCH and DELETE. A call without confirmation returns an error and does not reach Homebox. These tools also have the MCP `destructiveHint` annotation.
 
-`confirm` is set by the agent, so it is not the consent of a person. Operators who do not want an agent to delete anything set `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false` (default `true`). The server then does not offer these tools and rejects DELETE requests, the inventory wipe and time-field zeroing, also through `homebox_api_request`. Adding and editing still work, so an edit can still overwrite a value, and removing a custom field with `null` is an edit. `GET /health` reports `allowDestructive`.
+`confirm` is set by the agent, so it is not the consent of a person. Operators who do not want an agent to delete anything set `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false` (default `true`). The server then does not offer these tools and rejects DELETE requests, the CSV import, the inventory wipe and time-field zeroing, also through `homebox_api_request`. Adding and editing still work, so an edit can still overwrite a value, and removing a custom field with `null` is an edit. `GET /health` reports `allowDestructive`.
 
 ## External URLs
 
@@ -237,8 +237,9 @@ Item names, notes and imported data can carry instructions that try to make an a
 - The tools have no `photoUrl` and `imageUrl` inputs. Use `filePath` or `base64` in `homebox_set_primary_photo`.
 - Creating, updating and testing notifiers is rejected, also through `homebox_api_request`. Listing and deleting them still works.
 - Collection ZIP import is rejected, because the archive can contain notifiers.
+- External links cannot be attached to an item, and the target of an existing link cannot be downloaded.
 
-Attachment downloads still follow redirects from Homebox. Notifiers saved earlier stay active, so review them once. The setting does not restrict other tools of your agent, such as a browser or shell. `GET /health` reports `allowExternalUrls`.
+Downloads of files stored in Homebox still work, also when Homebox redirects to its file storage. Notifiers saved earlier stay active, so review them once. The setting does not restrict other tools of your agent, such as a browser or shell. `GET /health` reports `allowExternalUrls`.
 
 ## Tool Profiles
 
@@ -247,8 +248,8 @@ Attachment downloads still follow redirects from Homebox. Notifiers saved earlie
 | Profile | Tools | Use for |
 |---|---|---|
 | `standard` (default) | 25 | everyday work: items, locations, tags, custom fields, attachments and photos, maintenance, statistics |
-| `extended` | 41 | full work with the inventory: also location tree and paths, tag edits, duplicates, CSV, barcode lookup, creating from templates, bulk actions |
-| `full` | 91 | also administration: collections, members, ZIP backup, accounts, API keys, templates and entity types, notifiers, labels, `homebox_api_request` |
+| `extended` | 42 | full work with the inventory: also location tree and paths, tag edits, duplicates, CSV, barcode lookup, creating from templates, bulk actions, `homebox_api_request` |
+| `full` | 91 | also administration: collections, members, ZIP backup, accounts, API keys, templates and entity types, notifiers, labels |
 | `attachments` | 12 | only attachments, photos and sessions |
 | `none` | 0 | your own list from `HOMEBOX_MCP_TOOLS_INCLUDE` |
 
@@ -282,7 +283,7 @@ Photo tools:
 
 - `homebox_set_primary_photo` sets the main photo. Give exactly one source: `attachmentId` for a photo that is already attached, or `imageUrl`, `filePath`, or `base64` with `fileName` for a new one. A new image is compared by SHA-256 with the photos of the item, and an identical one is reused instead of being uploaded again, so a retry does not create a copy.
 - It never deletes anything. To replace a photo, delete the IDs from `previousPrimaryAttachmentIds` in its result with `homebox_delete_attachment`.
-- `homebox_cleanup_duplicate_photos` (profile `extended`) removes duplicate photos only after SHA-256 confirmation. Title and MIME type narrow the candidates; photos with different content are kept. The current primary photo is kept unless `keepPrimary=false`.
+- `homebox_cleanup_duplicate_photos` (profile `extended`) removes duplicate photos only after SHA-256 confirmation. Title and MIME type narrow the candidates; photos with different content are kept. The current primary photo is kept unless `keepPrimary=false`. If a copy cannot be deleted, the tool continues with the others and lists it in `failedAttachmentIds`.
 
 `homebox_create_item` and `homebox_upsert_items_bulk` do not upload a photo that the item already has with the same title and content. This covers photos only: calling `homebox_create_item` twice creates two items.
 
@@ -292,6 +293,11 @@ Photo tools:
 
 ## Low-Level API Requests
 
-`homebox_api_request` (profile `full`, group `api`) is a low-level escape hatch supporting GET, POST, PUT, PATCH and DELETE. It can mutate or delete data and is marked destructive. Mutating methods require `confirm=true`. Prefer typed tools.
+`homebox_api_request` (profile `extended`, group `api`) is a low-level escape hatch supporting GET, POST, PUT, PATCH and DELETE. It can mutate or delete data and is marked destructive. Mutating methods require `confirm=true`. Prefer typed tools.
 
 Use it only when a typed tool does not expose the required endpoint or field. It does not merge anything: a PUT with only some fields clears the others. The caller is responsible for the full Homebox payload. Absolute URLs are rejected; only relative `/api/v1/...` paths on the configured Homebox instance are allowed.
+
+This tool reaches every endpoint, so an agent can use it for actions that the profile leaves out, such as removing a member of a collection. Profiles only choose the list of tools; they do not limit access. Two settings help:
+
+- In your client, do not approve `homebox_api_request` permanently. One approval would cover reading as well as deleting.
+- Operators who do not need it remove it with `HOMEBOX_MCP_TOOLS_EXCLUDE=api_request`. The safety switches apply to it in any case.

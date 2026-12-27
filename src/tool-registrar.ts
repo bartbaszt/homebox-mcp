@@ -156,7 +156,7 @@ export class ToolRegistrar {
         // Strict, so that a parameter that does not exist gives an error instead of being ignored.
         inputSchema: z.strictObject({
           ...tool.input,
-          ...(confirm ? { confirm: z.boolean().optional().describe(destructive ? "Must be true. Set it only when the user wants this removal." : "Must be true for POST, PUT, PATCH and DELETE.") } : {}),
+          ...(confirm ? { confirm: z.boolean().optional().describe(destructive ? "Must be true. Set it only when the user wants this, because it removes or replaces data." : "Must be true for POST, PUT, PATCH and DELETE.") } : {}),
         }),
         ...(tool.output ? { outputSchema: tool.output } : {}),
         annotations: {
@@ -183,8 +183,10 @@ export class ToolRegistrar {
   }
 
   private async runConfirmed(name: string, confirmed: boolean, args: Record<string, unknown>, call: () => Promise<CallToolResult>): Promise<CallToolResult> {
+    const method = typeof args.method === "string" ? args.method.toUpperCase() : undefined;
     if (!confirmed) {
-      return { isError: true, content: [{ type: "text", text: `${name} requires confirm=true for this destructive operation.` }] };
+      const reason = method ? ` for ${method} requests` : ", because it removes or replaces data";
+      return { isError: true, content: [{ type: "text", text: `${name} requires confirm=true${reason}.` }] };
     }
     let ok = false;
     try {
@@ -194,7 +196,7 @@ export class ToolRegistrar {
     } finally {
       logEvent("info", "destructive_tool", {
         tool: name,
-        method: typeof args.method === "string" ? args.method.toUpperCase() : undefined,
+        method,
         ok,
         session: sessionLabel(this.state.connectionSession?.current.sessionKey ?? (args.sessionKey as string | undefined) ?? this.state.defaultSessionKey),
       });
@@ -234,12 +236,13 @@ export function defaultSessionToken(state: ToolState): string | undefined {
 async function toolResult<T>(action: () => T | Promise<T>, message: string | ((data: T) => string), hasOutputSchema: boolean): Promise<CallToolResult> {
   try {
     const data = await action();
-    const content = downloadImageContent(data) ?? savedDownloadContent(data);
+    const done = typeof message === "function" ? message(data) : message;
+    const content = downloadImageContent(data, done) ?? savedDownloadContent(data);
     const fallback = content
       ? undefined
       : currentResultMode() === "compatible" && data !== undefined
         ? [{ type: "text" as const, text: compatibleText(data) }]
-        : [{ type: "text" as const, text: `${typeof message === "function" ? message(data) : message}.` }];
+        : [{ type: "text" as const, text: `${done}.` }];
     return {
       content: content ?? fallback as CallToolResult["content"],
       structuredContent: toStructuredContent(data),
@@ -279,13 +282,13 @@ function savedDownloadContent(data: unknown): CallToolResult["content"] | undefi
   return [{ type: "text", text: `Saved to ${saved.savedPath}${size}.` }];
 }
 
-function downloadImageContent(data: unknown): CallToolResult["content"] | undefined {
+function downloadImageContent(data: unknown, done: string): CallToolResult["content"] | undefined {
   if (!data || typeof data !== "object") return undefined;
   const file = data as { base64?: unknown; contentType?: string; contentLength?: number };
   if (typeof file.base64 !== "string" || !file.contentType?.startsWith("image/")) return undefined;
   return [
     { type: "image", data: file.base64, mimeType: file.contentType },
-    { type: "text", text: `Attachment downloaded (${file.contentType}, ${file.contentLength} bytes).` },
+    { type: "text", text: `${done} (${file.contentType}, ${file.contentLength} bytes).` },
   ];
 }
 

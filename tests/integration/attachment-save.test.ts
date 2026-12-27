@@ -49,6 +49,24 @@ describe("attachment download to disk", () => {
     expect(result.content).toEqual(
       expect.arrayContaining([expect.objectContaining({ type: "text", text: expect.stringContaining("Saved to") })]),
     );
+    expect(await temporaryFiles()).toEqual([]);
+
+    await client.close();
+  });
+
+  it("never overwrites an existing file with saveTo", async () => {
+    await writeFile(join(localRoot, "report.pdf"), "old");
+    const { client } = await connectClient();
+
+    const result = await client.callTool({
+      name: "homebox_download_attachment",
+      arguments: { token: "Bearer test-token", itemId: "entity-1", attachmentId: "att-1", saveTo: "report.pdf" },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("saveTo already exists");
+    expect(await readFile(join(localRoot, "report.pdf"), "utf8")).toBe("old");
+    expect(await temporaryFiles()).toEqual([]);
 
     await client.close();
   });
@@ -99,6 +117,7 @@ describe("attachment download to disk", () => {
         started!.state.homebox.downloadEntityAttachmentToFile("Bearer test-token", "entity-1", "att-1", { saveTo: "cancel.bin" }),
       )).rejects.toThrow(/cancelled/);
       await expect(readFile(join(localRoot, "cancel.bin"))).rejects.toBeDefined();
+      expect(await temporaryFiles()).toEqual([]);
     } finally {
       spy.mockRestore();
     }
@@ -118,7 +137,7 @@ describe("attachment download to disk", () => {
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toContain("MAX_DOWNLOAD_BYTES");
     await expect(readFile(join(localRoot, "too-big.bin"))).rejects.toBeDefined();
-    expect((await readdir(localRoot)).filter((name) => name.endsWith(".part"))).toEqual([]);
+    expect(await temporaryFiles()).toEqual([]);
 
     await client.close();
   });
@@ -142,6 +161,11 @@ describe("attachment download to disk", () => {
     await client.close();
   });
 });
+
+/** Downloads are written to .homebox-mcp-tmp/<instance>/ first, so the whole tree has to be searched. */
+async function temporaryFiles(): Promise<string[]> {
+  return (await readdir(localRoot, { recursive: true })).filter((name) => name.endsWith(".part"));
+}
 
 async function connectClient(payload: Buffer = PAYLOAD, advertiseLength = true): Promise<{ client: Client }> {
   mock = await startMockHomebox((req, res) => {

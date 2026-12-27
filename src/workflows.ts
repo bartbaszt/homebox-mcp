@@ -182,6 +182,8 @@ export interface CleanupDuplicatePhotosResult {
   itemId: string;
   keptPrimaryAttachmentId?: string;
   deletedAttachmentIds: string[];
+  /** Duplicates that Homebox did not delete. They are still attached. */
+  failedAttachmentIds: string[];
   duplicateGroups: number;
   warnings: string[];
 }
@@ -192,7 +194,7 @@ export interface BulkUpsertInput {
   createMissingTags?: boolean;
   createMissingLocation?: boolean;
   dedupeBy?: DedupeKey[];
-  /** "merge" (default) keeps the tags that a matched item already has; "replace" sets exactly the resolved labels. */
+  /** "merge" (default) keeps the tags that a matched item already has; "replace" sets exactly the tags of the entry. */
   tagMode?: "merge" | "replace";
   dryRun?: boolean;
   items: ItemWorkflowInput[];
@@ -537,6 +539,7 @@ export async function cleanupDuplicatePhotos(client: HomeboxClient, token: strin
   const photos = attachments.filter(isPhotoAttachment);
   const warnings: string[] = [];
   const deletedAttachmentIds: string[] = [];
+  const failedAttachmentIds: string[] = [];
 
   const groups = new Map<string, Array<{ id?: string; title?: string }>>();
   for (const att of photos) {
@@ -578,18 +581,28 @@ export async function cleanupDuplicatePhotos(client: HomeboxClient, token: strin
       }) : [...matches];
       for (const entry of sorted.slice(1)) {
         if (!entry.id) continue;
-        await client.deleteEntityAttachment(token, input.itemId, entry.id);
-        deletedAttachmentIds.push(entry.id);
+        throwIfAborted();
+        // One failure must not hide what was already deleted.
+        try {
+          await client.deleteEntityAttachment(token, input.itemId, entry.id);
+          deletedAttachmentIds.push(entry.id);
+        } catch (error) {
+          throwIfAborted();
+          failedAttachmentIds.push(entry.id);
+          warnings.push(`could not delete duplicate ${entry.id}, which is still attached: ${toSafeError(error).message}`);
+        }
       }
       if (matches.length > 1) warnings.push(`confirmed duplicate photo hash ${hash.slice(0, 12)}… in group`);
     }
   }
   if (duplicateGroups > 0) warnings.push(`found ${duplicateGroups} duplicate photo group(s); deleted ${deletedAttachmentIds.length} duplicate attachment(s)`);
-  const remaining = deletedAttachmentIds.length > 0 ? asRecords(await client.listEntityAttachments(token, input.itemId)) : attachments;
+  const remaining = deletedAttachmentIds.length > 0
+    ? await client.listEntityAttachments(token, input.itemId).then(asRecords, () => attachments.filter((attachment) => !deletedAttachmentIds.includes(readId(attachment) ?? "")))
+    : attachments;
   const keptPrimary = remaining.find(isPrimaryAttachment);
   const keptPrimaryAttachmentId = keptPrimary ? readId(keptPrimary) : undefined;
 
-  return { itemId: input.itemId, keptPrimaryAttachmentId, deletedAttachmentIds, duplicateGroups, warnings };
+  return { itemId: input.itemId, keptPrimaryAttachmentId, deletedAttachmentIds, failedAttachmentIds, duplicateGroups, warnings };
 }
 
 export async function upsertItemsBulk(client: HomeboxClient, token: string, input: BulkUpsertInput): Promise<BulkUpsertResult> {
@@ -620,9 +633,10 @@ export async function upsertItemsBulk(client: HomeboxClient, token: string, inpu
       if (existing) claimedIds.add(existing.itemId);
       const prepared = await prepareItem(client, token, fullItem, lookups);
       warnings.push(...(prepared.warnings ?? []));
-      const warningOutput = warnings.length > 0 ? { warnings } : {};
       const current = existing ? await client.getEntity(token, existing.itemId) : undefined;
-      if (current && input.tagMode !== "replace") keepCurrentTags(prepared.payload, current);
+      if (current && input.tagMode === "replace") warnings.push(...replaceTags(prepared, item));
+      else if (current) keepCurrentTags(prepared.payload, current);
+      const warningOutput = warnings.length > 0 ? { warnings } : {};
       if (dryRun) {
         (existing ? result.updated : result.created).push({ index, matchedBy: existing?.matchedBy, itemId: existing?.itemId, payload: prepared.payload, tags: prepared.tags, location: prepared.location, ...warningOutput });
         continue;
@@ -654,6 +668,15 @@ function keepCurrentTags(payload: JsonObject, current: JsonObject): void {
   if (!Array.isArray(payload.tagIds)) return;
   const currentIds = asRecords(current.tags).map(readId).filter((id): id is string => Boolean(id));
   payload.tagIds = [...new Set([...currentIds, ...payload.tagIds])];
+}
+
+/** An empty list removes all tags. Labels that do not exist keep them, so that a typo cannot remove every tag. */
+function replaceTags({ payload, tags }: PreparedItem, item: ItemWorkflowInput): string[] {
+  const given = [item.labels, item.tagIds].filter((list) => list !== undefined);
+  if (payload.tagIds !== undefined || given.length === 0 || tags.toCreate.length > 0) return [];
+  if (given.some((list) => list.length > 0)) return ["None of the labels exists, so the item keeps its current tags."];
+  payload.tagIds = [];
+  return [];
 }
 
 async function uploadBulkPhoto(

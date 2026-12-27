@@ -164,7 +164,7 @@ function serverInstructions(state: RuntimeState, oauthConnection: boolean): stri
     "Items and locations have separate tools, although Homebox stores both as entities.",
     config.readOnly && "The server is in read-only mode (HOMEBOX_MCP_READ_ONLY): nothing in Homebox can be changed.",
     config.allowDestructive === false && "Deleting is switched off (HOMEBOX_MCP_ALLOW_DESTRUCTIVE).",
-    config.allowExternalUrls === false && "External URLs are switched off (HOMEBOX_MCP_ALLOW_EXTERNAL_URLS): photos cannot come from a URL, and notifiers cannot be changed.",
+    config.allowExternalUrls === false && "External URLs are switched off (HOMEBOX_MCP_ALLOW_EXTERNAL_URLS): photos cannot come from a URL, external links cannot be attached or downloaded, notifiers can only be listed and deleted, and a collection ZIP cannot be imported.",
     missing.length > 0 && `Not enabled on this server: ${missing.join(", ")}. When the user needs one of these groups, tell them that the server operator can add it with HOMEBOX_MCP_TOOLS_INCLUDE=group:<name> or choose a larger HOMEBOX_MCP_TOOL_PROFILE.`,
   ], selectTools(selection));
 }
@@ -793,7 +793,9 @@ function setAuthorizePageHeaders(res: Response, redirectUri: string): void {
 
 function cspSource(uri: string): string | undefined {
   try {
-    const origin = new URL(uri).origin;
+    const { origin, protocol, hostname } = new URL(uri);
+    // A CSP source cannot name an IPv6 address, so only the scheme is left to allow the redirect.
+    if (hostname.startsWith("[")) return protocol;
     return CSP_SOURCE_PATTERN.test(origin) ? origin : undefined;
   } catch {
     return undefined;

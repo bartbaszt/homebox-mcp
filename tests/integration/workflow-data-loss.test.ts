@@ -147,6 +147,36 @@ describe("bulk upsert matching", () => {
   });
 });
 
+describe("tags of a repeated bulk import", () => {
+  const KEPT = "None of the labels exists, so the item keeps its current tags.";
+
+  beforeEach(async () => {
+    await createItemFull(client, "token", { name: "Drill", labels: ["Old", "Tool"], createMissingTags: true });
+  });
+
+  it.each<[string, BulkUpsertInput["tagMode"], Partial<BulkUpsertInput["items"][number]>, string[], boolean]>([
+    ["clears them for an empty labels list", "replace", { labels: [] }, [], false],
+    ["clears them for an empty tagIds list", "replace", { tagIds: [] }, [], false],
+    ["keeps them without labels and tagIds", "replace", {}, ["Old", "Tool"], false],
+    ["keeps them when no label exists", "replace", { labels: ["Toool"] }, ["Old", "Tool"], true],
+    ["sets the labels that exist", "replace", { labels: ["Tool", "Toool"] }, ["Tool"], false],
+    ["keeps them for an empty labels list when it merges", "merge", { labels: [] }, ["Old", "Tool"], false],
+  ])("%s (tagMode=%s)", async (_case, tagMode, entry, expected, warned) => {
+    const result = await upsert([{ name: "Drill", ...entry }], { tagMode });
+
+    expect(result).toMatchObject({ errors: [], created: [], updated: [{ matchedBy: "name" }] });
+    expect(homebox.items()[0]?.tags.map(({ name }) => name)).toEqual(expected);
+    expect(JSON.stringify(result.updated).includes(KEPT)).toBe(warned);
+  });
+
+  it("does not say in a dry run that labels are missing when it would create them", async () => {
+    const result = await upsert([{ name: "Drill", labels: ["New"] }], { tagMode: "replace", createMissingTags: true, dryRun: true });
+
+    expect(result.errors).toEqual([]);
+    expect(JSON.stringify(result)).not.toContain(KEPT);
+  });
+});
+
 describe("item creation that fails half-way", () => {
   it("returns the item ID and the failed stage when the details cannot be saved", async () => {
     homebox.failNext("PUT", /\/entities\//);

@@ -17,7 +17,7 @@ If you use administration tools (collections, members, account, notifiers, templ
 ### Changed
 
 - **Breaking:** the server offers 25 tools by default instead of 124. The new default profile
-  `standard` covers everyday work with items, locations, tags, files and maintenance. `extended` (41
+  `standard` covers everyday work with items, locations, tags, files and maintenance. `extended` (42
   tools) adds advanced inventory work, and `full` (91 tools) adds administration. The tool definitions
   that a client loads shrink from about 44,000 tokens to about 13,000.
 - **Breaking:** tools that did the same under an `item` and an `entity` name are now one tool, and
@@ -27,6 +27,8 @@ If you use administration tools (collections, members, account, notifiers, templ
 - **Breaking:** every tool rejects unknown parameters. Before, most tools ignored them, so a misspelled
   parameter had no effect and no error.
 - **Breaking:** free-form `body` parameters became named parameters with descriptions.
+- **Breaking:** `homebox_import_inventory_csv` needs `confirm=true`. A row with a known `HB.import_ref`
+  replaces the whole item, so tags, custom fields and values without a column in the file are lost.
 - `HOMEBOX_MCP_READ_ONLY=true` hides the tools and parameters that cannot work in this mode.
   `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` and MCP OAuth connections do the same for theirs.
 - `homebox_create_item` does everything that `homebox_create_item_full` did, and stores every field that
@@ -41,12 +43,15 @@ If you use administration tools (collections, members, account, notifiers, templ
 - `HOMEBOX_MCP_TOOLS_INCLUDE` and `HOMEBOX_MCP_TOOLS_EXCLUDE` add tools to a profile or remove them, by
   tool name or by group, for example `group:templates`. The profile `none` offers only the included
   tools. An unknown name stops the start, and an old name points to the new one.
-- `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false` blocks everything that removes data (deletes, the inventory wipe
-  and the reset of time fields), also through `homebox_api_request`, and hides these tools. Edits still
-  work, so existing values can still be overwritten. `/health` reports `allowDestructive`.
+- `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false` blocks everything that removes data (deletes, the inventory wipe,
+  the reset of time fields and the CSV import), also through `homebox_api_request`, and hides these
+  tools. Edits still work, so existing values can still be overwritten. `/health` reports
+  `allowDestructive`.
 - `homebox_update_item` accepts `customFields` as names and values. `null` removes a field, which no
   item tool could do except a full replace.
 - `homebox_list_items` filters by `hasPhoto` and finds an item by `assetId`.
+- `homebox_list_locations` filters by text, parent and tags, returns pages, and finds archived locations
+  with `includeArchived`.
 - `homebox_get_statistics` accepts `start` and `end` for purchase prices.
 
 ### Removed
@@ -56,6 +61,8 @@ If you use administration tools (collections, members, account, notifiers, templ
   to limit changes.
 - **Breaking:** tools for raw PUT and PATCH requests to an item. Use `homebox_update_item`, or
   `homebox_api_request` for anything else.
+- **Breaking:** the bulk action that sets primary photos. Homebox v0.27.1 also runs it on items that
+  already have a primary photo, and they end up with two. Use `homebox_set_primary_photo` for each item.
 
 ### Fixed
 
@@ -77,6 +84,26 @@ If you use administration tools (collections, members, account, notifiers, templ
   overwrite a file.
 - Clients that check results against the output schema show the reason of a failed call. They reported
   a schema mismatch instead.
+- `homebox_upsert_items_bulk` with `tagMode=replace` removes all tags when an entry has an empty `labels`
+  or `tagIds` list. It kept them and reported an update. When none of the given labels exists, the tags
+  stay and `warnings` says so.
+- `homebox_cleanup_duplicate_photos` reports what it deleted when a later delete fails.
+  `failedAttachmentIds` names the copies that are still attached.
+- `homebox_list_items` rejects `page` without `pageSize`, and `homebox_download_attachment` rejects
+  `fileName` without `saveDirectory`. Both parameters had no effect in that case.
+- The OAuth consent page works for clients with an IPv6 loopback redirect such as `http://[::1]:8080`.
+  The browser blocked the redirect after the login.
+- A damaged HEIC file with deeply nested or cut boxes gives a validation error instead of an internal
+  error.
+- `docs/DEPLOYMENT.md` said that a password change keeps all sessions. Homebox v0.27.1 ends every other
+  session of the user. The session that made the change and the API keys keep working.
+
+### Security
+
+- `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` also covers external links. An agent could attach a link to an
+  address of its choice and then download it, so the server sent a request to that address. Creating
+  such a link and downloading its target are now blocked. Files stored in Homebox are not affected.
+- The error for an unknown `sessionKey` no longer repeats the key.
 
 ### Migration From 0.5.x
 
@@ -119,7 +146,8 @@ All names have the prefix `homebox_`. Tools that are not listed keep their name.
 | `list_entity_templates` | `list_templates` | |
 | `get_entity_template`, `create_entity_template`, `update_entity_template`, `delete_entity_template` | `get_template`, `create_template`, `update_template`, `delete_template` | `customFields` instead of `fields` |
 | `create_entity_from_template` | `create_item_from_template` | |
-| `action_create_missing_thumbnails`, `action_ensure_asset_ids`, `action_ensure_import_refs`, `action_set_primary_photos` | `run_inventory_action` | with `action` |
+| `action_create_missing_thumbnails`, `action_ensure_asset_ids`, `action_ensure_import_refs` | `run_inventory_action` | with `action` |
+| `action_set_primary_photos` | `set_primary_photo` | one item per call |
 | `action_wipe_inventory` | `wipe_inventory` | |
 | `action_zero_item_time_fields` | `zero_item_time_fields` | |
 | `get_group` | `list_collections` | |
@@ -137,14 +165,16 @@ All names have the prefix `homebox_`. Tools that are not listed keep their name.
 | Old parameter | Replacement |
 | --- | --- |
 | `entityId` | `itemId` |
-| `body` | the named parameters of the tool |
+| `body` | the named parameters of the tool, for example `name` and `notes` of `create_item` |
+| `body` of `update_user_settings` | `settings`; other settings are kept, and only `homebox_api_request` can remove one |
+| `currency` of `create_group` | `update_collection`, because Homebox ignores it on create |
 | `patch.fields` of `update_item` | `patch.customFields` |
 | `locationOverrideId` of the create and bulk tools | `locationId` together with `parentId` |
 | `syncChildItemsLocations` | `syncChildEntityLocations` of `update_item` |
 | `names` of `resolve_tags` | `labels` |
 | `name` of `resolve_location` | `locationName` |
 | `photoUrl` of the photo tools | `imageUrl` (`create_item` and the bulk tool keep `photoUrl`) |
-| `primary` of `upload_attachment` | `set_primary_photo` |
+| `primary` of `upload_attachment` and `update_entity_attachment` | `set_primary_photo` |
 | `dedupe`, `dedupeMode` | none: the content is always compared |
 | `cleanupDuplicates`, `deletePreviousPrimary` | `cleanup_duplicate_photos`, `delete_attachment` |
 | `query` and `filterChildren` of the list tools | the named filters, or `homebox_api_request` |

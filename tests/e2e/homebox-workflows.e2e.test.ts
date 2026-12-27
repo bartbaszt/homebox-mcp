@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { HomeboxClient } from "../../src/homebox-client.js";
 import { startServer, type StartedServer } from "../../src/server.js";
-import { e2eDisposableEnabled, testAccess } from "../support/e2e-access.js";
+import { e2eDisposableEnabled, testAccess, type TestAccess } from "../support/e2e-access.js";
 
 const PIXEL_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
@@ -33,6 +33,7 @@ interface ToolData {
 describe.skipIf(!e2eDisposableEnabled)("item workflows on a disposable Homebox", () => {
   let started: StartedServer;
   let client: Client;
+  let access: TestAccess;
   let sessionKey: string;
   let cabin: string;
 
@@ -49,7 +50,7 @@ describe.skipIf(!e2eDisposableEnabled)("item workflows on a disposable Homebox",
     (await call("homebox_list_locations", { collectionId })).items.filter((location) => location.name === name);
 
   beforeAll(async () => {
-    const access = await testAccess();
+    access = await testAccess();
     started = await startServer({
       homeboxBaseUrl: access.url,
       host: "127.0.0.1",
@@ -210,6 +211,58 @@ describe.skipIf(!e2eDisposableEnabled)("item workflows on a disposable Homebox",
     expect(await reimport(["network"])).toEqual(["by-hand", "network"]);
     expect(await reimport([])).toEqual(["by-hand", "network"]);
     expect(await reimport(["network"], { tagMode: "replace" })).toEqual(["network"]);
+    expect(await reimport(["missing"], { tagMode: "replace", createMissingTags: false })).toEqual(["network"]);
+    expect(await reimport([], { tagMode: "replace" })).toEqual([]);
+  });
+
+  it("filters locations and finds archived ones", async () => {
+    const collectionId = (await call("homebox_create_collection", { name: "Places" })).id;
+    const { locationId: shelfId } = await call("homebox_resolve_location", { collectionId, locationName: "Garage/Shelf", createMissing: true });
+    await call("homebox_create_location", { collectionId, name: "Cellar" });
+    await call("homebox_update_item", { collectionId, itemId: shelfId, patch: { archived: true } });
+    const garageId = (await call("homebox_list_locations", { collectionId, q: "Garage" })).items[0]?.id;
+    const names = async (filters: Record<string, unknown>): Promise<string[]> =>
+      (await call("homebox_list_locations", { collectionId, ...filters })).items.map(({ name }) => name).sort();
+
+    expect(await names({})).toEqual(["Cellar", "Garage"]);
+    expect(await names({ includeArchived: true })).toEqual(["Cellar", "Garage", "Shelf"]);
+    expect(await names({ q: "shelf", includeArchived: true })).toEqual(["Shelf"]);
+    expect(await names({ parentIds: [garageId], includeArchived: true })).toEqual(["Shelf"]);
+    expect(await names({ page: 2, pageSize: 1 })).toEqual(["Garage"]);
+  });
+
+  it("creates an item from a template inside another item with its own location", async () => {
+    const template = await call("homebox_create_template", { name: `Battery ${randomUUID()}` });
+    const { itemId: parentId } = await call("homebox_create_item", { name: "Camera case", locationName: `Case shelf ${randomUUID()}` });
+    const { locationId } = await call("homebox_resolve_location", { locationName: `Charger ${randomUUID()}`, createMissing: true });
+
+    const created = await call("homebox_create_item_from_template", { templateId: template.id, name: "Battery", parentId, locationId });
+
+    expect(await call("homebox_get_item", { itemId: created.id })).toMatchObject({ name: "Battery", parent: { id: parentId }, locationId });
+  });
+
+  it("asks before a CSV import, because a known import reference replaces the whole item", async () => {
+    const collectionId = (await call("homebox_create_collection", { name: "CSV" })).id;
+    const importCsv = (text: string, options: Record<string, unknown> = {}): Promise<CallToolResult> =>
+      callRaw("homebox_import_inventory_csv", { collectionId, fileName: "items.csv", base64: Buffer.from(text).toString("base64"), ...options });
+    expect((await importCsv("HB.import_ref,HB.name,HB.location,HB.notes\nref-1,Drill,Bench,kept?\n", { confirm: true })).isError).not.toBe(true);
+    const [drill] = (await call("homebox_list_items", { collectionId })).items;
+    const notes = async (): Promise<unknown> => (await call("homebox_get_item", { collectionId, itemId: drill?.id })).notes;
+
+    expect((await importCsv("HB.import_ref,HB.name,HB.location\nref-1,Drill,Bench\n")).isError).toBe(true);
+    expect(await notes()).toBe("kept?");
+    expect((await importCsv("HB.import_ref,HB.name,HB.location\nref-1,Drill,Bench\n", { confirm: true })).isError).not.toBe(true);
+    expect(await notes()).toBe("");
+  });
+
+  it("does not follow a stored external link when external URLs are off", async () => {
+    const { itemId } = await call("homebox_create_item", { name: "Manual holder" });
+    await call("homebox_create_external_attachment", { itemId, url: "https://example.com/manual", title: "Manual" });
+    const [link] = (await call("homebox_get_item", { itemId })).attachments as Entry[];
+    const restricted = new HomeboxClient(access.url, 30_000, 1024, 1024, undefined, false, true, 100, 1, 1_000, false);
+    const { token } = await restricted.login(access.login, access.password, false);
+
+    await expect(restricted.downloadEntityAttachment(token, itemId, String(link?.id))).rejects.toThrow(/HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false blocks this download/);
   });
 
   it("makes another photo primary and keeps the previous one", async () => {
@@ -343,6 +396,31 @@ describe.skipIf(!e2eDisposableEnabled)("item workflows on a disposable Homebox",
 
     const changed = await callRaw("homebox_change_password", { currentPassword: "wrong", newPassword: randomUUID() });
     expect(changed.isError).toBe(true);
+  });
+
+  it("ends the other sessions after a password change, but not this one or the API keys", async () => {
+    const user = await testAccess();
+    const newPassword = randomUUID();
+    const signIn = (password: string): Promise<CallToolResult> =>
+      callRaw("homebox_login", { sessionKey: undefined, username: user.login, password });
+    const keyOf = (result: CallToolResult): string => (result.structuredContent as ToolData).sessionKey;
+    const rejected = async (key: string): Promise<boolean> =>
+      Boolean((await callRaw("homebox_get_user_self", { sessionKey: key })).isError);
+
+    const current = keyOf(await signIn(user.password));
+    const other = keyOf(await signIn(user.password));
+    const created = await call("homebox_create_api_key", { sessionKey: current, name: "survivor" });
+    const token = /hb_[\w-]+/.exec(JSON.stringify(created))?.[0];
+    const apiKey = (await call("homebox_register_token", { sessionKey: undefined, token })).sessionKey;
+    expect(await rejected(other)).toBe(false);
+
+    await call("homebox_change_password", { sessionKey: current, currentPassword: user.password, newPassword });
+
+    expect(await rejected(other)).toBe(true);
+    expect(await rejected(current)).toBe(false);
+    expect(await rejected(apiKey)).toBe(false);
+    expect((await signIn(user.password)).isError).toBe(true);
+    expect((await signIn(newPassword)).isError).toBeFalsy();
   });
 
   it("names a collection that the user cannot access", async () => {

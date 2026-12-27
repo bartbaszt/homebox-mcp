@@ -80,10 +80,12 @@ Coverage:
 - Tool calls through Streamable HTTP client.
 - Tool contracts: strict input schemas reject unknown parameters before any Homebox request, annotations match the behavior, and an error of a tool with an output schema keeps its reason.
 - Merged tools (`tests/integration/merged-tools.test.ts`): the parameters choose the right Homebox endpoint, and invalid combinations fail before any request.
-- Confirmation gate: destructive tools reject calls without `confirm=true` before any Homebox request, and `homebox_api_request` gates only mutating methods.
+- Confirmation gate: destructive tools reject calls without `confirm=true` before any Homebox request, and `homebox_api_request` gates each of POST, PUT, PATCH and DELETE.
 - Tool surface: every tool is listed once with a description for itself and for each parameter, a strict input schema and annotations. Descriptions and server instructions name only tools that the connection offers. The tables in `docs/API-COVERAGE.md` match the tool catalog, and no document names a tool that does not exist.
 - Tool profiles (`tests/integration/tool-profiles.test.ts`): the exact tools per profile, the effect of read-only mode, `HOMEBOX_MCP_ALLOW_DESTRUCTIVE`, `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS` and OAuth, the include and exclude lists, and startup errors for unknown and replaced names.
 - `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false` and read-only mode (`tests/integration/no-destructive.test.ts`, `read-only.test.ts`) also block requests in the Homebox client, including unusual spellings of a path.
+- `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` (`tests/integration/external-urls.test.ts`) covers photo URLs, notifiers, ZIP import and external links. A link is not followed on download, save or comparison, while a redirect for a stored file is.
+- Downloads never overwrite a file and leave no partial file behind, also after an error or a cancellation.
 - Streamed attachment uploads across multiple chunks, and a clean failure when the file shrinks during the upload.
 - Temporary files: cleanup only touches stale per-instance directories, user files survive with local writes disabled, concurrent instances stay isolated, photo uploads work when the local file root is not writable, source files are always closed, and a same-size source modification fails the snapshot.
 - Concurrency and publication: the HEIC limiter never exceeds its limit, and a download cancelled just before publication leaves no target file.

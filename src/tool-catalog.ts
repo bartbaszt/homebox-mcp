@@ -24,7 +24,7 @@ interface ToolSpec {
   level: ToolLevel;
   /** Still useful when HOMEBOX_MCP_READ_ONLY blocks every Homebox write. */
   readOnlyMode?: true;
-  /** Removes data. Needs confirm=true and disappears with HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false. */
+  /** Removes data or replaces whole records. Needs confirm=true and disappears with HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false. */
   destructive?: true;
   /** Manages a Homebox session of this server. Always rejected on MCP OAuth connections. */
   session?: true;
@@ -68,7 +68,7 @@ const TOOL_CATALOG = {
   download_attachment: { group: "attachments", level: "standard", readOnlyMode: true, attachmentsProfile: true },
   delete_attachment: { group: "attachments", level: "standard", destructive: true, attachmentsProfile: true },
   set_primary_photo: { group: "attachments", level: "standard", attachmentsProfile: true },
-  create_external_attachment: { group: "attachments", level: "extended", attachmentsProfile: true },
+  create_external_attachment: { group: "attachments", level: "extended", externalUrl: true, attachmentsProfile: true },
   update_attachment: { group: "attachments", level: "extended", attachmentsProfile: true },
   cleanup_duplicate_photos: { group: "attachments", level: "extended", destructive: true, attachmentsProfile: true },
 
@@ -79,7 +79,7 @@ const TOOL_CATALOG = {
 
   get_statistics: { group: "statistics", level: "standard", readOnlyMode: true },
 
-  import_inventory_csv: { group: "csv", level: "extended" },
+  import_inventory_csv: { group: "csv", level: "extended", destructive: true },
   export_inventory_csv: { group: "csv", level: "extended", readOnlyMode: true },
 
   list_entity_types: { group: "entity-types", level: "extended", readOnlyMode: true },
@@ -143,7 +143,7 @@ const TOOL_CATALOG = {
   status: { group: "server", level: "full", readOnlyMode: true },
   list_currencies: { group: "server", level: "full", readOnlyMode: true },
 
-  api_request: { group: "api", level: "full", readOnlyMode: true },
+  api_request: { group: "api", level: "extended", readOnlyMode: true },
 } as const satisfies Record<string, ToolSpec>;
 
 /** Tool name without the `homebox_` prefix. */
@@ -201,7 +201,7 @@ const RENAMED_TOOLS: Record<string, ToolName> = {
   action_create_missing_thumbnails: "run_inventory_action",
   action_ensure_asset_ids: "run_inventory_action",
   action_ensure_import_refs: "run_inventory_action",
-  action_set_primary_photos: "run_inventory_action",
+  action_set_primary_photos: "set_primary_photo",
   action_wipe_inventory: "wipe_inventory",
   action_zero_item_time_fields: "zero_item_time_fields",
   get_group: "list_collections",

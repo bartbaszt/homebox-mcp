@@ -210,7 +210,7 @@ A server with neither an API token nor OAuth listens on loopback only. It also a
 
 ## OAuth Details
 
-OAuth requires HTTPS. `HOMEBOX_MCP_PUBLIC_URL` is required whenever `HOMEBOX_MCP_OAUTH_ENABLED=true` and must be the exact public MCP endpoint URL including the `HOMEBOX_MCP_PATH` path (`/mcp` by default) — access tokens are bound to this value as their `resource` identifier.
+OAuth requires HTTPS. `HOMEBOX_MCP_PUBLIC_URL` is required whenever `HOMEBOX_MCP_OAUTH_ENABLED=true` and must be the exact public MCP endpoint URL including the `HOMEBOX_MCP_PATH` path (`/mcp` by default) — access tokens are bound to this value as their `resource` identifier. The older name `HOMEBOX_MCP_OAUTH_PUBLIC_URL` is still read when `HOMEBOX_MCP_PUBLIC_URL` is not set.
 
 The server refuses to start when the public URL is missing or when its path does not match `HOMEBOX_MCP_PATH`. Deriving the identifier from the request `Host` header is only permitted for loopback development (`HOMEBOX_MCP_HOST` loopback, `HOMEBOX_MCP_OAUTH_ALLOW_INSECURE_HTTP=true`, `HOMEBOX_MCP_TRUST_PROXY` unset), because a reverse proxy, tunnel or extra DNS alias changes the derived value and invalidates already issued tokens.
 
@@ -246,7 +246,7 @@ Token lifetimes and issuer:
 ### End A Connection
 
 - **Client:** `POST /oauth/revoke` with the form fields `client_id` and `token` (the access or the refresh token). Both tokens of the connection stop working at once. The endpoint is announced as `revocation_endpoint` in the authorization server metadata.
-- **User:** `homebox_revoke_all_tokens` ends all Homebox sessions of the user. The tool needs the `full` profile or `HOMEBOX_MCP_TOOLS_INCLUDE=homebox_revoke_all_tokens`. Tool calls of every connection fail from then on, and its next token refresh removes it. A password change alone does not do this: Homebox v0.27.1 keeps existing sessions.
+- **User:** `homebox_revoke_all_tokens` ends all Homebox sessions of the user. The tool needs the `full` profile or `HOMEBOX_MCP_TOOLS_INCLUDE=homebox_revoke_all_tokens`. Tool calls of every connection fail from then on, and its next token refresh removes it. A password change alone is not enough: Homebox v0.27.1 ends every other session of the user, but keeps the session that made the change. API keys survive both, so delete them separately.
 
 ### Consent And Redirect Allowlist
 
@@ -263,7 +263,7 @@ At most 16 bare origins, comma-separated, no path/query/fragment/credentials, `*
 
 ## Logs
 
-The server writes warnings, errors and security events to stderr, one JSON object per line with `time`, `level` and `event`:
+The server writes warnings, errors and security events to stderr, one JSON object per line with `time`, `level` and `event`. The messages about start and stop are plain text, so a log parser has to skip lines that are not JSON:
 
 | Event | Meaning |
 |---|---|

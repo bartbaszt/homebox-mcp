@@ -2,7 +2,7 @@
 
 Targets **Homebox v0.27.1** (Entity API). The legacy `/v1/items/*` and `/v1/locations/*` endpoints were removed in v0.26.0; this server only uses the unified `/api/v1/entities/*` API.
 
-The server has 91 tools. `HOMEBOX_MCP_TOOL_PROFILE` decides how many of them it offers: `standard` (default, 25), `extended` (41), `full` (91), `attachments` (12) or `none`. How to choose and adjust a profile: [Tool Profiles](USER-GUIDE.md#tool-profiles). Tool names of version 0.5 and their replacements are in the [changelog](../CHANGELOG.md).
+The server has 91 tools. `HOMEBOX_MCP_TOOL_PROFILE` decides how many of them it offers: `standard` (default, 25), `extended` (42), `full` (91), `attachments` (12) or `none`. How to choose and adjust a profile: [Tool Profiles](USER-GUIDE.md#tool-profiles). Tool names of version 0.5 and their replacements are in the [changelog](../CHANGELOG.md).
 
 ## MCP Authentication
 
@@ -33,7 +33,7 @@ The heading of each group has the name for `HOMEBOX_MCP_TOOLS_INCLUDE` and `HOME
 Marks:
 
 - **R**: still offered with `HOMEBOX_MCP_READ_ONLY=true`.
-- **D**: removes data. Requires `confirm=true` and is not offered with `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false`.
+- **D**: removes data or replaces whole records. Requires `confirm=true` and is not offered with `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false`.
 - **U**: not offered with `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false`.
 
 ### Group `session`
@@ -67,14 +67,14 @@ The `attachments` profile contains all four.
 - `homebox_update_item` accepts `name`, `description`, `quantity`, `insured`, `archived`, `assetId`, `serialNumber`, `modelNumber`, `manufacturer`, `lifetimeWarranty`, `warrantyExpires`, `warrantyDetails`, `purchaseTime` or `purchaseDate`, `purchaseFrom`, `purchasePrice`, `soldTime` or `soldDate`, `soldTo`, `soldPrice`, `soldNotes`, `notes`, `parentId`, `locationId`, `entityTypeId`, `tagIds`, `customFields` and `syncChildEntityLocations` in `patch`. Homebox ignores `purchaseTime` and `soldTime`, so they are sent as `purchaseDate` and `soldDate`.
 - `customFields` is an object of names and values. New fields get `type:"text"`; an existing number or boolean field keeps its type when the value fits. `null` removes a field in `homebox_update_item`.
 - `parentId` is containment (location or item). `locationId` is a separate v0.27 location override: with no parent it becomes the parent location, with an item parent it records where the item lives, and a different location parent is rejected. GET returns `locationId` only for an explicit override. `homebox_update_item` clears an existing override when `parentId` changes unless the same patch also supplies `locationId`.
-- `homebox_upsert_items_bulk` matches by `externalAssetId`, then `orderId` together with `name`, then `name` alone. An item that carries a different external asset ID or order ID is never matched by a weaker key, and one that carries any of them is matched by name only if the entry shares one; otherwise the entry creates a new item with a warning. All pages of the search results are read. An entry that repeats an earlier entry of the same call is reported in `errors` and not written. `tagMode` decides whether `labels` are added to the tags of an updated item (`merge`, default) or replace them. Tags and locations that were not found are reported in `warnings`.
+- `homebox_upsert_items_bulk` matches by `externalAssetId`, then `orderId` together with `name`, then `name` alone. An item that carries a different external asset ID or order ID is never matched by a weaker key, and one that carries any of them is matched by name only if the entry shares one; otherwise the entry creates a new item with a warning. All pages of the search results are read. An entry that repeats an earlier entry of the same call is reported in `errors` and not written. `tagMode` decides whether `labels` are added to the tags of an updated item (`merge`, default) or replace them. With `replace`, an empty list removes all tags, and labels that all do not exist leave the tags as they are, with a warning. Tags and locations that were not found are reported in `warnings`.
 - `externalSource`, `externalAssetId`, `orderId`, `sourceUrls` and `photoUrl` are saved in the custom fields `External Source`, `External Asset ID`, `Order ID`, `Source URL` and `Photo URL`.
 
 ### Group `locations`
 
 | Tool | Profile | Marks | Homebox endpoint |
 |---|---|---|---|
-| `homebox_list_locations` | `standard` | R | `GET /entities?isLocation=true`, all pages |
+| `homebox_list_locations` | `standard` | R | `GET /entities?isLocation=true` with `q`, `parentIds`, `tags`, `includeArchived`; all pages unless `pageSize` is set |
 | `homebox_create_location` | `standard` | | `POST /entities` with the default location `entityTypeId` unless one is given; Homebox ignores `isLocation` on create |
 | `homebox_update_location` | `standard` | | GET, merge and `PUT /entities/{id}` |
 | `homebox_delete_location` | `standard` | D | `DELETE /entities/{id}`; the direct contents are kept without a parent |
@@ -98,7 +98,7 @@ The `attachments` profile contains all four.
 | `homebox_download_attachment` | `standard` | R | `GET /entities/{id}/attachments/{attachmentId}`; `saveTo` or `saveDirectory` writes to disk instead of returning base64 |
 | `homebox_delete_attachment` | `standard` | D | GET to check the item, then `DELETE /entities/{id}/attachments/{attachmentId}` |
 | `homebox_set_primary_photo` | `standard` | | upload if needed, then `PUT /entities/{id}/attachments/{attachmentId}` with `primary: true` |
-| `homebox_create_external_attachment` | `extended` | | `POST /entities/{id}/attachments/external`, an HTTP(S) link without a stored file |
+| `homebox_create_external_attachment` | `extended` | U | `POST /entities/{id}/attachments/external`, an HTTP(S) link without a stored file |
 | `homebox_update_attachment` | `extended` | | GET, merge and `PUT /entities/{id}/attachments/{attachmentId}` |
 | `homebox_cleanup_duplicate_photos` | `extended` | D | compares downloads, then `DELETE` for each confirmed copy |
 | `homebox_list_attachments` | `full` | R | `GET /entities/{id}`, only its attachments |
@@ -106,7 +106,8 @@ The `attachments` profile contains all four.
 The `attachments` profile contains all eight.
 
 - `homebox_set_primary_photo` takes exactly one of `attachmentId`, `imageUrl`, `filePath` or `base64` with `fileName`. A new image is compared by SHA-256 with the photos of the item and reused when it is already there. The tool never deletes a photo; `previousPrimaryAttachmentIds` names the ones that were primary before.
-- `homebox_cleanup_duplicate_photos` narrows candidates by title and MIME type and deletes only copies with the same SHA-256. It always keeps one of each; `keepPrimary=true` (default) prefers the primary photo.
+- `homebox_cleanup_duplicate_photos` narrows candidates by title and MIME type and deletes only copies with the same SHA-256. It always keeps one of each; `keepPrimary=true` (default) prefers the primary photo. `failedAttachmentIds` names copies that Homebox did not delete.
+- Homebox answers the download of an external link with a redirect to the linked address, and `homebox_download_attachment` returns the content from there. With `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` it returns an error instead. Redirects for stored files are followed in both cases.
 - `filePath`, `saveTo` and `saveDirectory` work only when the operator configures `HOMEBOX_MCP_LOCAL_FILE_ROOT`. Resolved paths are confined beneath that root. Never configure the OAuth `HOMEBOX_MCP_DATA_DIR`, or any directory containing secrets, as the local-file root.
 
 ### Group `maintenance`
@@ -131,7 +132,9 @@ Homebox returns the purchase price statistics of the last month when no dates ar
 | Tool | Profile | Marks | Homebox endpoint |
 |---|---|---|---|
 | `homebox_export_inventory_csv` | `extended` | R | `GET /entities/export`; `report=bill_of_materials` `GET /reporting/bill-of-materials` |
-| `homebox_import_inventory_csv` | `extended` | | `POST /entities/import`, multipart `csv` from base64 |
+| `homebox_import_inventory_csv` | `extended` | D | `POST /entities/import`, multipart `csv` from base64 |
+
+A row whose `HB.import_ref` belongs to an existing item replaces that whole item. Homebox clears everything that has no column in the file: tags, custom fields, notes and the other values.
 
 ### Group `entity-types`
 
@@ -157,11 +160,13 @@ Homebox returns the purchase price statistics of the last month when no dates ar
 
 | Tool | Profile | Marks | Homebox endpoint |
 |---|---|---|---|
-| `homebox_run_inventory_action` | `extended` | | `POST /actions/create-missing-thumbnails`, `/ensure-asset-ids`, `/ensure-import-refs` or `/set-primary-photos` |
+| `homebox_run_inventory_action` | `extended` | | `POST /actions/create-missing-thumbnails`, `/ensure-asset-ids` or `/ensure-import-refs` |
 | `homebox_wipe_inventory` | `full` | D | `POST /actions/wipe-inventory` with `wipeTags`, `wipeLocations`, `wipeMaintenance` |
 | `homebox_zero_item_time_fields` | `full` | D | `POST /actions/zero-item-time-fields` |
 
 Homebox v0.27.1 deletes every item and every location on a wipe, whatever `wipeLocations` says.
+
+`POST /actions/set-primary-photos` has no tool on purpose. Homebox v0.27.1 also marks a photo on items that already have a primary one, so they end up with two. `homebox_set_primary_photo` repairs such an item.
 
 ### Group `collections`
 
@@ -246,9 +251,11 @@ API keys take on the access level of the creating user and are prefixed with `hb
 
 | Tool | Profile | Marks | Homebox endpoint |
 |---|---|---|---|
-| `homebox_api_request` | `full` | R | any relative `/api/v1/...` path with GET, POST, PUT, PATCH or DELETE |
+| `homebox_api_request` | `extended` | R | any relative `/api/v1/...` path with GET, POST, PUT, PATCH or DELETE |
 
 It can mutate or delete data and is advertised with `destructiveHint:true`. POST, PUT, PATCH and DELETE require `confirm=true`. In read-only mode it accepts only GET, and with `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false` it has no DELETE. Prefer the named tools; the caller owns payload compatibility.
+
+This tool reaches every endpoint, also those of tools that the profile leaves out. `HOMEBOX_MCP_TOOLS_EXCLUDE=api_request` removes it.
 
 ## Version-Specific Gaps
 

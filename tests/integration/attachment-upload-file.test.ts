@@ -190,7 +190,7 @@ describe("attachment upload from local file", () => {
 describe("base64 uploads", () => {
   const uploads = [
     ["homebox_upload_attachment", { itemId: "entity-1" }],
-    ["homebox_import_inventory_csv", {}],
+    ["homebox_import_inventory_csv", { confirm: true }],
     ["homebox_import_collection_zip", {}],
   ] as const;
   const invalid = [`data:text/plain;base64,${Buffer.from(FILE_CONTENT).toString("base64")}`, "not base64!", "aGVsb"];

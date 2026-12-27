@@ -10,7 +10,7 @@ How an MCP agent should connect to Homebox MCP, choose authentication and use to
 | MCP API token | HTTP | An agent or script has a static bearer token. Multi-user through Homebox sessions. |
 | stdio | stdin/stdout | A local single-user harness launches the server as a child process. |
 
-HTTP is the default transport. `--stdio` or `HOMEBOX_MCP_TRANSPORT=stdio` selects stdio. stdio has no HTTP listener, TLS, CORS or OAuth endpoints, so those settings are ignored there.
+HTTP is the default transport. `--stdio` or `HOMEBOX_MCP_TRANSPORT=stdio` selects stdio. stdio has no HTTP listener, TLS, CORS or OAuth endpoints, so those settings have no effect there. An invalid value still stops the start.
 
 ## Authentication
 
@@ -38,13 +38,13 @@ HTTP is the default transport. `--stdio` or `HOMEBOX_MCP_TRANSPORT=stdio` select
 | Profile | Tools | Contains |
 |---|---|---|
 | `standard` (default) | 25 | Everyday work with items, locations, tags, custom fields, attachments, maintenance and statistics |
-| `extended` | 41 | `standard` plus location tree, tag edits, duplicates, CSV, barcode lookup, creating from templates and bulk actions |
-| `full` | 91 | `extended` plus collections, members, backup, accounts, templates and types, notifiers, labels and `homebox_api_request` |
+| `extended` | 42 | `standard` plus location tree, tag edits, duplicates, CSV, barcode lookup, creating from templates, bulk actions and `homebox_api_request` |
+| `full` | 91 | `extended` plus collections, members, backup, accounts, templates and types, notifiers and labels |
 | `attachments` | 12 | Attachment, photo and session tools |
 | `none` | 0 | Only the tools in `HOMEBOX_MCP_TOOLS_INCLUDE` |
 
 - `HOMEBOX_MCP_TOOLS_INCLUDE` and `HOMEBOX_MCP_TOOLS_EXCLUDE` add and remove tool names or `group:<name>`. Exclude wins over include, and the safety switches below win over both.
-- When a task needs a tool that is not in your list, do not look for a way around it. The server instructions name the groups that are not enabled; tell the user which one the operator would have to enable.
+- When a task needs a tool that is not in your list, do not look for a way around it, also not with `homebox_api_request`. The server instructions name the groups that are not enabled; tell the user which one the operator would have to enable.
 - `GET /health` reports the active profile. The complete list with groups is in [API-COVERAGE.md](API-COVERAGE.md#tools-by-group).
 
 ## Result Mode
@@ -55,9 +55,9 @@ HTTP is the default transport. `--stdio` or `HOMEBOX_MCP_TRANSPORT=stdio` select
 
 - `HOMEBOX_MCP_READ_ONLY=true` rejects every Homebox write at the client layer, except login and logout. Tools and inputs that only write are not offered. `/health` reports `readOnly`.
 - `HOMEBOX_MCP_ALLOW_LOCAL_WRITES` controls `saveTo`/`saveDirectory` downloads. It defaults to the opposite of read-only. `/health` reports `allowLocalWrites`.
-- `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false` rejects everything that removes data: deletes, inventory wipe and time-field zeroing, also through `homebox_api_request`. The tools for it are not offered. Adding and editing still work. `/health` reports `allowDestructive`.
-- `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` rejects `photoUrl`/`imageUrl`, notifier create, update and test, and collection ZIP import. Use `filePath` or `base64` for photos. Do not retry a rejected URL. `/health` reports `allowExternalUrls`.
-- Destructive tools require `confirm=true`: explicit deletes, duplicate-photo cleanup, inventory wipe, time-field zeroing, member removal, and `homebox_api_request` with POST/PUT/PATCH/DELETE. Set it only when the user asked for this change. The gate is independent of the switches above.
+- `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false` rejects everything that removes data: deletes, the CSV import (it can replace whole items), inventory wipe and time-field zeroing, also through `homebox_api_request`. The tools for it are not offered. Adding and editing still work. `/health` reports `allowDestructive`.
+- `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` rejects `photoUrl`/`imageUrl`, external link attachments and their download, notifier create, update and test, and collection ZIP import. Use `filePath` or `base64` for photos. Do not retry a rejected URL. `/health` reports `allowExternalUrls`.
+- Destructive tools require `confirm=true`: explicit deletes, duplicate-photo cleanup, CSV import, inventory wipe, time-field zeroing, member removal, and `homebox_api_request` with POST/PUT/PATCH/DELETE. Set it only when the user asked for this change. The gate is independent of the switches above.
 - `HOMEBOX_MCP_IP_RATE_LIMIT_PER_MINUTE` and `HOMEBOX_MCP_PRINCIPAL_RATE_LIMIT_PER_MINUTE` limit HTTP requests per IP before auth and per principal after auth.
 
 ## Local Files
@@ -66,7 +66,7 @@ HTTP is the default transport. `--stdio` or `HOMEBOX_MCP_TRANSPORT=stdio` select
 
 - `homebox_upload_attachment` and `homebox_set_primary_photo` accept `base64` plus `fileName`, or `filePath` when the root is configured. `homebox_set_primary_photo` also accepts a public `imageUrl` or the `attachmentId` of a photo that is already attached.
 - Upload files one at a time. If a tool reports that Homebox did not store the file, repeat that upload.
-- Attachment downloads accept `saveTo`/`saveDirectory` plus `fileName` when the root is configured. Saved files are created exclusively and never overwritten.
+- Attachment downloads accept `saveTo`, or `saveDirectory` with an optional `fileName`, when the root is configured. Saved files are created exclusively and never overwritten.
 - Resolved paths stay beneath the root. Symlinks cannot expose OAuth data or TLS files, and sizes are bounded.
 - Never point `HOMEBOX_MCP_LOCAL_FILE_ROOT` at `HOMEBOX_MCP_DATA_DIR` or another directory containing secrets.
 

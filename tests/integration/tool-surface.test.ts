@@ -88,6 +88,11 @@ describe("tool surface", () => {
     expect(unknown).toEqual([]);
   });
 
+  it.each(["homebox-client.ts", "workflows.ts", "session-store.ts", "index.ts"])("names no tool in %s, which does not know what is offered", async (file) => {
+    const source = await readFile(new URL(`src/${file}`, repository), "utf8");
+    expect(source.match(/\bhomebox_[a-z_]+/g) ?? []).toEqual([]);
+  });
+
   it("matches the tables in docs/API-COVERAGE.md", async () => {
     const full = selectTools({ profile: "full" });
     const readOnly = selectTools({ profile: "full", readOnly: true });

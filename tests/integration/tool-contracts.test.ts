@@ -35,7 +35,9 @@ describe("MCP tool contracts", () => {
     expect(nestedObjectSchema(update.inputSchema, "patch").additionalProperties).toBe(false);
     expect(update.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
 
-    expect(tool(tools, "homebox_api_request").annotations?.destructiveHint).toBe(true);
+    for (const name of ["api_request", "import_inventory_csv", "reset_password", "revoke_all_tokens"]) {
+      expect(tool(tools, `homebox_${name}`).annotations?.destructiveHint, name).toBe(true);
+    }
     expect(tool(tools, "homebox_set_primary_photo").annotations?.destructiveHint).toBe(false);
     // MCP clients treat a missing hint as destructive, although a download never overwrites a file.
     expect(tool(tools, "homebox_download_attachment").annotations?.destructiveHint).toBe(false);

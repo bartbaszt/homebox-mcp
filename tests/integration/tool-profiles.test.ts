@@ -24,6 +24,7 @@ const EXTENDED_EXTRA = [
   "import_inventory_csv", "export_inventory_csv",
   "list_entity_types", "list_templates", "create_item_from_template",
   "run_inventory_action",
+  "api_request",
 ];
 const ATTACHMENTS = [
   "login", "logout", "register_token", "refresh_session",
@@ -58,11 +59,11 @@ describe("tool profiles", () => {
   });
 
   it.each<[string, ToolSelectionOptions, [number, number, number]]>([
-    ["no switch", {}, [25, 41, 91]],
-    ["read-only", { readOnly: true }, [12, 19, 38]],
-    ["no destructive tools", { allowDestructive: false }, [21, 35, 74]],
-    ["no external URLs", { allowExternalUrls: false }, [25, 41, 87]],
-    ["OAuth connection", { oauthConnection: true }, [23, 39, 87]],
+    ["no switch", {}, [25, 42, 91]],
+    ["read-only", { readOnly: true }, [12, 20, 38]],
+    ["no destructive tools", { allowDestructive: false }, [21, 35, 73]],
+    ["no external URLs", { allowExternalUrls: false }, [25, 41, 86]],
+    ["OAuth connection", { oauthConnection: true }, [23, 40, 87]],
   ])("keeps the documented size with %s", (_label, options, sizes) => {
     const profiles = ["standard", "extended", "full"] as const;
     expect(profiles.map((profile) => selectTools({ ...options, profile }).size)).toEqual(sizes);
@@ -127,6 +128,7 @@ describe("tool exceptions", () => {
   it.each([
     ["HOMEBOX_MCP_TOOLS_INCLUDE", "homebox_list_entities", /HOMEBOX_MCP_TOOLS_INCLUDE names homebox_list_entities, which was replaced in 0\.6\.0\. Use homebox_list_items/],
     ["HOMEBOX_MCP_TOOLS_EXCLUDE", "ensure_primary_photo", /Use homebox_set_primary_photo/],
+    ["HOMEBOX_MCP_TOOLS_INCLUDE", "action_set_primary_photos", /Use homebox_set_primary_photo/],
     ["HOMEBOX_MCP_TOOLS_EXCLUDE", "delete_itme", /HOMEBOX_MCP_TOOLS_EXCLUDE names an unknown tool 'delete_itme'/],
     ["HOMEBOX_MCP_TOOLS_INCLUDE", "group:printers", /unknown group 'printers'\. Groups: .*labels/],
     ["HOMEBOX_MCP_TOOLS_INCLUDE", "constructor", /unknown tool 'constructor'/],
@@ -140,7 +142,7 @@ describe("tool exceptions", () => {
   });
 
   it("names the groups that the operator can add, without those hidden by a safety switch", async () => {
-    expect(disabledGroups({ profile: "extended" })).toEqual(["members", "backup", "notifiers", "account", "labels", "server", "api"]);
+    expect(disabledGroups({ profile: "extended" })).toEqual(["members", "backup", "notifiers", "account", "labels", "server"]);
     expect(disabledGroups({ profile: "full" })).toEqual([]);
     expect(disabledGroups({ profile: "standard", readOnly: true })).toContain("templates");
     expect(disabledGroups({ profile: "standard", readOnly: true })).not.toContain("actions");

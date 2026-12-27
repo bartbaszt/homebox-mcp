@@ -68,10 +68,10 @@ export class SessionStore {
 
   get(sessionKey: string): HomeboxSession {
     const session = this.sessions.get(sessionKey);
-    if (!session) throw new HomeboxMcpError("auth", `Unknown sessionKey '${sessionKey}'. Call homebox_login first.`);
+    if (!session) throw new HomeboxMcpError("auth", "Unknown sessionKey. Sign in to Homebox again and use the new sessionKey.");
     if (isExpired(session, Date.now())) {
       this.sessions.delete(sessionKey);
-      throw new HomeboxMcpError("auth", "Session expired. Call homebox_login again.");
+      throw new HomeboxMcpError("auth", "Session expired. Sign in to Homebox again and use the new sessionKey.");
     }
     this.touch(session);
     return session;

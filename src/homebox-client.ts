@@ -116,6 +116,8 @@ export interface EntityFilters {
   orderDirection?: string;
 }
 
+export type LocationFilters = Pick<EntityFilters, "q" | "parentIds" | "tags" | "includeArchived" | "page" | "pageSize">;
+
 /** Custom field values by field name. Null removes the field. */
 export type CustomFieldValues = Record<string, string | number | boolean | null>;
 
@@ -302,10 +304,6 @@ export class HomeboxClient {
     return this.request("POST", "/api/v1/actions/ensure-import-refs", { token });
   }
 
-  async setPrimaryPhotos(token: string): Promise<unknown> {
-    return this.request("POST", "/api/v1/actions/set-primary-photos", { token });
-  }
-
   async wipeInventory(token: string, options: { wipeTags?: boolean; wipeLocations?: boolean; wipeMaintenance?: boolean }): Promise<unknown> {
     return this.request("POST", "/api/v1/actions/wipe-inventory", { token, body: options });
   }
@@ -455,8 +453,21 @@ export class HomeboxClient {
   }
 
   async downloadEntityAttachment(token: string, itemId: string, attachmentId: string): Promise<DownloadedFile & { itemId: string; attachmentId: string }> {
-    const file = await this.downloadFile(`/api/v1/entities/${encodeURIComponent(itemId)}/attachments/${encodeURIComponent(attachmentId)}`, token);
+    const file = await this.downloadFile(
+      `/api/v1/entities/${encodeURIComponent(itemId)}/attachments/${encodeURIComponent(attachmentId)}`,
+      token,
+      undefined,
+      () => this.assertRedirectAllowed(token, itemId, attachmentId),
+    );
     return { itemId, attachmentId, ...file };
+  }
+
+  /** Homebox chooses the address behind a stored file, but the address of an external link was chosen by a caller. */
+  private async assertRedirectAllowed(token: string, entityId: string, attachmentId: string): Promise<void> {
+    if (this.allowExternalUrls) return;
+    const { mimeType } = await this.ownAttachment(token, entityId, attachmentId);
+    if (typeof mimeType === "string" && !mimeType.startsWith("link/")) return;
+    throw new HomeboxMcpError("validation", "HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false blocks this download, because the attachment is a link to an external address.");
   }
 
   /** Homebox replaces title, type and primary together, so fields missing in the body keep their current value. */
@@ -570,10 +581,12 @@ export class HomeboxClient {
     return this.request("DELETE", `/api/v1/notifiers/${encodeURIComponent(notifierId)}`, { token });
   }
 
-  async listLocations(token: string): Promise<unknown> {
+  /** Reads every page unless pageSize asks for a single one. */
+  async listLocations(token: string, filters: LocationFilters = {}): Promise<unknown> {
+    if (filters.pageSize !== undefined) return this.listEntities(token, { isLocation: true, ...filters });
     const pageSize = 500;
     let page = 1;
-    const first = await this.request("GET", "/api/v1/entities", { token, query: { isLocation: true, page, pageSize } });
+    const first = await this.listEntities(token, { isLocation: true, ...filters, page, pageSize });
     if (Array.isArray(first)) return first;
     const firstRecord = objectRecord(first);
     if (!firstRecord || !Array.isArray(firstRecord.items)) return first;
@@ -583,7 +596,7 @@ export class HomeboxClient {
     let lastPageSize = firstRecord.items.length;
     while ((total !== undefined ? items.length < total : lastPageSize === pageSize) && page < 10_000) {
       page += 1;
-      const next = objectRecord(await this.request("GET", "/api/v1/entities", { token, query: { isLocation: true, page, pageSize } }));
+      const next = objectRecord(await this.listEntities(token, { isLocation: true, ...filters, page, pageSize }));
       const nextItems = Array.isArray(next?.items) ? next.items : [];
       items.push(...nextItems);
       lastPageSize = nextItems.length;
@@ -612,7 +625,6 @@ export class HomeboxClient {
     }
     return id;
   }
-
 
   async listTags(token: string): Promise<unknown> {
     return this.request("GET", "/api/v1/tags", { token });
@@ -800,6 +812,7 @@ export class HomeboxClient {
         await response.body?.cancel().catch(() => undefined);
         const location = response.headers.get("location");
         if (!location) throw new HomeboxMcpError("validation", "Download redirect did not include Location header");
+        await this.assertRedirectAllowed(token, entityId, attachmentId);
         const target = new URL(location, response.url || this.url(path));
         const fetched = await fetchPublicUrlLimited(target.toString(), this.timeoutMs, maxBytes, tooLarge);
         return createHash("sha256").update(fetched.buffer).digest("hex");
@@ -912,17 +925,19 @@ export class HomeboxClient {
   }
 
   async downloadEntityAttachmentToFile(token: string, itemId: string, attachmentId: string, options: SaveDownloadOptions): Promise<SavedDownload & { itemId: string; attachmentId: string }> {
-    const saved = await this.downloadFileToPath(`/api/v1/entities/${encodeURIComponent(itemId)}/attachments/${encodeURIComponent(attachmentId)}`, token, undefined, options);
+    const path = `/api/v1/entities/${encodeURIComponent(itemId)}/attachments/${encodeURIComponent(attachmentId)}`;
+    const saved = await this.downloadFileToPath(path, token, options, () => this.assertRedirectAllowed(token, itemId, attachmentId));
     return { itemId, attachmentId, ...saved };
   }
 
-  private async downloadFileToPath(path: string, token: string, query: Record<string, QueryValue> | undefined, options: SaveDownloadOptions): Promise<SavedDownload> {
-    return this.rawRequest("GET", path, { token, query }, true, async (response) => {
+  private async downloadFileToPath(path: string, token: string, options: SaveDownloadOptions, beforeRedirect: () => Promise<void>): Promise<SavedDownload> {
+    return this.rawRequest("GET", path, { token }, true, async (response) => {
       if (isRedirectStatus(response.status)) {
         await response.body?.cancel().catch(() => undefined);
         const location = response.headers.get("location");
         if (!location) throw new HomeboxMcpError("validation", "Download redirect did not include Location header");
-        const target = new URL(location, response.url || this.url(path, query));
+        await beforeRedirect();
+        const target = new URL(location, response.url || this.url(path));
         return this.fetchPublicUrlToFile(target.toString(), options);
       }
 
@@ -1151,10 +1166,10 @@ export class HomeboxClient {
         throw new HomeboxMcpError("validation", `Read-only mode (HOMEBOX_MCP_READ_ONLY) blocks ${method.toUpperCase()} ${path.split("?")[0]}. Disable read-only mode to make changes.`);
       }
       if (!this.allowDestructive && deletesData(method, path)) {
-        throw new HomeboxMcpError("validation", `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false blocks ${method.toUpperCase()} ${path.split("?")[0]}, because it removes data.`);
+        throw new HomeboxMcpError("validation", `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false blocks ${method.toUpperCase()} ${path.split("?")[0]}, because it removes or replaces data.`);
       }
       if (!this.allowExternalUrls && canSetExternalUrl(method, path)) {
-        throw new HomeboxMcpError("validation", `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false blocks ${method.toUpperCase()} ${path.split("?")[0]}, because it can make Homebox send requests to an external URL.`);
+        throw new HomeboxMcpError("validation", `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false blocks ${method.toUpperCase()} ${path.split("?")[0]}, because it can store or call an external URL.`);
       }
       if (externalSignal?.aborted) throw new HomeboxMcpError("network", "Homebox API request was cancelled");
       const headers = new Headers(options.headers);
@@ -1194,7 +1209,7 @@ export class HomeboxClient {
   private async throwResponseError(response: Response, collectionId?: string): Promise<never> {
     const text = await response.text().catch(() => "");
     if (response.status === 403 && collectionId) {
-      throw new HomeboxMcpError("auth", `Homebox denied access to collection ${collectionId} (403). Check the ID with homebox_list_collections. Owner-only actions also need the owner role in that collection.`, response.status);
+      throw new HomeboxMcpError("auth", `Homebox denied access to collection ${collectionId} (403). Check the collection ID. Owner-only actions also need the owner role in that collection.`, response.status);
     }
     if (response.status === 401 || response.status === 403) {
       throw new HomeboxMcpError("auth", `Homebox authorization failed (${response.status}). Login again or refresh the session.`, response.status);
@@ -1231,12 +1246,13 @@ export class HomeboxClient {
     return `${resolved.pathname}${resolved.search}`;
   }
 
-  private async downloadFile(path: string, token: string, query?: Record<string, QueryValue>): Promise<DownloadedFile> {
+  private async downloadFile(path: string, token: string, query?: Record<string, QueryValue>, beforeRedirect?: () => Promise<void>): Promise<DownloadedFile> {
     return this.rawRequest("GET", path, { token, query }, true, async (response) => {
       if (isRedirectStatus(response.status)) {
         await response.body?.cancel().catch(() => undefined);
         const location = response.headers.get("location");
         if (!location) throw new HomeboxMcpError("validation", "Download redirect did not include Location header");
+        await beforeRedirect?.();
         const target = new URL(location, response.url || this.url(path, query));
         const fetched = await fetchPublicUrlLimited(target.toString(), this.timeoutMs, this.maxDownloadBytes, "Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES");
         return downloadedFile(fetched.buffer, headerValue(fetched.headers["content-type"]));
@@ -1518,18 +1534,22 @@ function mediaType(value: string | undefined): string | undefined {
 const HEIF_BRANDS = new Set(["heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1"]);
 const HEIF_CONTAINERS = new Set(["meta", "iprp", "ipco"]);
 
+/** Containers wait in a list instead of a recursive call, because a crafted file can nest thousands of them. */
 function heifPixelCount(buffer: Buffer): number | undefined {
   let maxPixels = 0;
   let found = false;
 
-  const walk = (start: number, end: number): void => {
-    let offset = start;
+  const pending: Array<[start: number, end: number]> = [[0, buffer.length]];
+  for (let range = pending.pop(); range; range = pending.pop()) {
+    const end = range[1];
+    let offset = range[0];
     while (offset + 8 <= end) {
       const size = buffer.readUInt32BE(offset);
       const type = buffer.toString("ascii", offset + 4, offset + 8);
       const header = size === 1 ? 16 : 8;
+      if (offset + header > end) break;
       const boxSize = size === 1 ? Number(buffer.readBigUInt64BE(offset + 8)) : size === 0 ? end - offset : size;
-      if (boxSize < header || offset + boxSize > end) return;
+      if (boxSize < header || offset + boxSize > end) break;
       const body = offset + header;
       const bodyEnd = offset + boxSize;
 
@@ -1541,13 +1561,11 @@ function heifPixelCount(buffer: Buffer): number | undefined {
           maxPixels = Math.max(maxPixels, width * height);
         }
       } else if (HEIF_CONTAINERS.has(type)) {
-        walk(body + (type === "meta" ? 4 : 0), bodyEnd);
+        pending.push([body + (type === "meta" ? 4 : 0), bodyEnd]);
       }
       offset += boxSize;
     }
-  };
-
-  walk(0, buffer.length);
+  }
   return found ? maxPixels : undefined;
 }
 
@@ -1672,19 +1690,25 @@ function routedPath(path: string): string {
     .toLowerCase();
 }
 
-/** Notifiers hold destination URLs, and a group import restores them without Homebox validating them. */
+/**
+ * Notifiers hold destination URLs, and a group import restores them without Homebox validating them.
+ * An external attachment is a link that a later download follows.
+ */
 function canSetExternalUrl(method: string, path: string): boolean {
   const verb = method.toUpperCase();
   if (verb === "GET" || verb === "HEAD" || verb === "OPTIONS" || verb === "DELETE") return false;
-  return /^\/api\/v1\/(notifiers|group\/import)(\/|;|$)/.test(routedPath(path));
+  return /^\/api\/v1\/(notifiers|group\/import|entities\/[^/]+\/attachments\/external)(\/|;|$)/.test(routedPath(path));
 }
 
-/** Every DELETE, and the two actions that remove data with a POST. An edit that overwrites a value is not covered. */
+/**
+ * Every DELETE, the two actions that remove data with a POST, and the CSV import, which replaces the whole item of a
+ * known import reference and clears what the file does not contain. An edit that overwrites a value is not covered.
+ */
 function deletesData(method: string, path: string): boolean {
   const verb = method.toUpperCase();
   if (verb === "DELETE") return true;
   if (verb === "GET" || verb === "HEAD" || verb === "OPTIONS") return false;
-  return /^\/api\/v1\/actions\/(wipe-inventory|zero-item-time-fields)(\/|;|$)/.test(routedPath(path));
+  return /^\/api\/v1\/(actions\/(wipe-inventory|zero-item-time-fields)|entities\/import)(\/|;|$)/.test(routedPath(path));
 }
 
 /** Homebox sends a label to its printer on GET, so the method alone does not show that this is not a read. */

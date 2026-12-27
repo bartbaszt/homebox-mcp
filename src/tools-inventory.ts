@@ -66,6 +66,7 @@ const cleanupDuplicatePhotosOutput = {
   itemId: z.string(),
   keptPrimaryAttachmentId: z.string().optional(),
   deletedAttachmentIds: z.array(z.string()),
+  failedAttachmentIds: z.array(z.string()).describe("Duplicates that could not be deleted. They are still attached; warnings has the reasons."),
   duplicateGroups: z.number(),
   warnings: z.array(z.string()),
 };
@@ -130,7 +131,10 @@ function registerItemTools(tools: ToolRegistrar): void {
         ...filters,
         ...(hasPhoto === undefined ? {} : hasPhoto ? { onlyWithPhoto: true } : { onlyWithoutPhoto: true }),
       };
-      if (assetId === undefined) return tools.homebox.listEntities(auth, query);
+      if (assetId === undefined) {
+        checkPaging(filters);
+        return tools.homebox.listEntities(auth, query);
+      }
       const others = Object.entries({ ...filters, hasPhoto }).filter(([, value]) => value !== undefined).map(([name]) => name);
       if (others.length > 0) throw new HomeboxMcpError("validation", `assetId finds one exact asset, so it cannot be combined with: ${others.join(", ")}.`);
       return tools.homebox.getAssetByAssetId(auth, assetId);
@@ -176,7 +180,7 @@ function registerItemTools(tools: ToolRegistrar): void {
   tools.add("update_item", {
     title: "Update Item",
     description: [
-      "Change fields of one item. Fields that are not in patch keep their value.",
+      "Change fields of one item. Fields that are not in patch keep their value, but tagIds replaces all tags at once.",
       "To archive an item instead of deleting it, set archived to true.",
       "Also works with a location ID; homebox_update_location has the usual fields of a location.",
       "Use homebox_upsert_items_bulk to change several items.",
@@ -229,7 +233,7 @@ function registerItemTools(tools: ToolRegistrar): void {
       locationName: z.string().min(1).optional().describe("Location name or path for entries without their own location."),
       createMissingTags: z.boolean().optional().describe("Create the tags in labels that do not exist. Default false: they are skipped and listed in warnings."),
       createMissingLocation: z.boolean().optional().describe("Create the locations that do not exist. Default true."),
-      tagMode: z.enum(["merge", "replace"]).optional().describe("merge (default) adds the labels to the tags of a matched item. replace sets exactly the labels of the entry; an entry without labels keeps the tags."),
+      tagMode: z.enum(["merge", "replace"]).optional().describe("merge (default) adds the labels to the tags of a matched item. replace sets exactly the tags of the entry: an empty labels list removes all tags. The tags are kept when the entry has no labels and no tagIds, or when none of its labels exists."),
       dedupeBy: z.array(z.enum(["externalAssetId", "orderId", "name"])).min(1).optional().describe("Keys that may match an existing item. Default all three."),
       dryRun: z.boolean().optional().describe("Only return the plan and change nothing. Default false."),
     },
@@ -304,13 +308,24 @@ function registerLocationTools(tools: ToolRegistrar): void {
   tools.add("list_locations", {
     title: "List Locations",
     description: [
-      "List all locations of a collection as a flat list with IDs and names.",
+      "List the locations of a collection as a flat list with IDs and names. Filters are combined with AND, and every match is returned unless pageSize is set.",
       "Use homebox_list_location_tree to see how they are nested.",
       "The items in a location come from homebox_list_items with parentIds.",
     ],
-    input: tools.collection,
+    input: {
+      ...tools.collection,
+      q: z.string().optional().describe("Text to find, for example in names and descriptions. Every word must match; put an exact phrase in double quotes."),
+      parentIds: z.array(z.string().min(1)).optional().describe("Location IDs. Returns only their direct sub-locations."),
+      tags: z.array(z.string().min(1)).optional().describe("Tag IDs. A location with any of them matches."),
+      includeArchived: z.boolean().optional().describe("Also return archived locations. Default false."),
+      page: z.number().int().positive().optional().describe("Page number from 1. Needs pageSize."),
+      pageSize: pageSize.optional().describe("Entries per page, at most 500. The result has the total count."),
+    },
     hints: READS,
-    run: (args) => tools.homebox.listLocations(tools.token(args)),
+    run: ({ sessionKey, token, ...filters }) => {
+      checkPaging(filters);
+      return tools.homebox.listLocations(tools.token({ sessionKey, token }), filters);
+    },
     done: "Locations returned",
   });
 
@@ -517,7 +532,9 @@ function registerAttachmentTools(tools: ToolRegistrar): void {
       "Get the content of one attachment. An image is returned as an image, any other file as base64, with text when it is a text file.",
       tools.allowLocalWrites && "With saveTo or saveDirectory the file is saved on the MCP server instead, which keeps a large file out of the conversation. Existing files are never overwritten.",
       "Attachment IDs come from homebox_get_item.",
-      "An external link has no content to download.",
+      tools.allowExternalUrls
+        ? "For an external link it returns the content of the linked address."
+        : "The content of an external link is not available, because external URLs are switched off on this server.",
     ],
     input: {
       ...tools.collection,
@@ -531,9 +548,12 @@ function registerAttachmentTools(tools: ToolRegistrar): void {
     },
     output: { ...downloadedFileOutput, itemId: z.string(), attachmentId: z.string() },
     hints: tools.allowLocalWrites ? ADDS : READS,
-    run: async ({ saveTo, saveDirectory, fileName, ...args }) => saveTo || saveDirectory
-      ? tools.homebox.downloadEntityAttachmentToFile(tools.token(args), args.itemId, args.attachmentId, { saveTo, saveDirectory, fileName })
-      : tools.homebox.downloadEntityAttachment(tools.token(args), args.itemId, args.attachmentId),
+    run: async ({ saveTo, saveDirectory, fileName, ...args }) => {
+      if (fileName && !saveDirectory) throw new HomeboxMcpError("validation", "fileName works only with saveDirectory. With saveTo, put the file name into the path.");
+      return saveTo || saveDirectory
+        ? tools.homebox.downloadEntityAttachmentToFile(tools.token(args), args.itemId, args.attachmentId, { saveTo, saveDirectory, fileName })
+        : tools.homebox.downloadEntityAttachment(tools.token(args), args.itemId, args.attachmentId);
+    },
     done: "Attachment downloaded",
   });
 
@@ -577,7 +597,8 @@ function registerAttachmentTools(tools: ToolRegistrar): void {
   tools.add("create_external_attachment", {
     title: "Create External Attachment",
     description: [
-      "Attach a web link, such as an online manual, to one item or location. Homebox stores only the address and does not download the file.",
+      "Attach a web link, such as an online manual, to one item or location. Homebox stores only the address and the title, not the file.",
+      "homebox_download_attachment later fetches the linked address.",
       "Use homebox_upload_attachment to store the file itself.",
     ],
     input: {
@@ -626,7 +647,9 @@ function registerAttachmentTools(tools: ToolRegistrar): void {
     output: cleanupDuplicatePhotosOutput,
     hints: EDITS,
     run: (args) => cleanupDuplicatePhotos(tools.homebox, tools.token(args), { itemId: args.itemId, keepPrimary: args.keepPrimary ?? true }),
-    done: "Duplicate photo cleanup completed",
+    done: ({ failedAttachmentIds }) => failedAttachmentIds.length > 0
+      ? `Duplicate photo cleanup finished with errors: ${failedAttachmentIds.length} duplicate(s) could not be deleted and are still attached. See warnings in the structured result`
+      : "Duplicate photo cleanup completed",
   });
 }
 
@@ -711,7 +734,7 @@ function registerReportTools(tools: ToolRegistrar): void {
   tools.add("get_statistics", {
     title: "Get Statistics",
     description: [
-      "Get totals of a collection. by=total returns the number of items, locations, tags and users, and the total value. location and tag return the value for each location or tag. purchase_price returns the value over time.",
+      "Get totals of a collection. by=total returns the number of items, items with a warranty, locations, tags and users, and the total purchase value. location and tag return the total purchase value for each location or tag. purchase_price returns the value at the start and at the end of a period and the purchases in it.",
       "For the list of items behind a number, use homebox_list_items.",
     ],
     input: {
@@ -735,7 +758,7 @@ function registerReportTools(tools: ToolRegistrar): void {
   tools.add("export_inventory_csv", {
     title: "Export Inventory CSV",
     description: [
-      "Export the whole collection as CSV text. report=items has all fields and custom fields and can be imported again. report=bill_of_materials is a short parts list with quantities and prices.",
+      "Export the whole collection as a CSV file, returned as text and as base64. report=items has all fields and custom fields and can be imported again. report=bill_of_materials is a short parts list with quantities and prices. A file above the download limit of the MCP server gives an error.",
       "homebox_import_inventory_csv reads the items report.",
       "To answer a question about some items, use homebox_list_items, because the export can be large.",
     ],
@@ -751,9 +774,10 @@ function registerReportTools(tools: ToolRegistrar): void {
   tools.add("import_inventory_csv", {
     title: "Import Inventory CSV",
     description: [
-      "Import items from a CSV file in the Homebox format, with columns such as HB.import_ref, HB.name, HB.location, HB.tags and HB.quantity. A row whose HB.import_ref exists updates that item; other rows create items. Missing tags and locations are created.",
-      "homebox_export_inventory_csv returns a file with all columns.",
-      "For data in another format, use homebox_upsert_items_bulk, which also reports each entry.",
+      "Import items from a CSV file in the Homebox format, with columns such as HB.import_ref, HB.name, HB.location, HB.tags and HB.quantity. Missing tags and locations are created.",
+      "A row whose HB.import_ref exists replaces that whole item: tags, custom fields and values without a column in the file are cleared. Other rows create items. There is no preview and no undo.",
+      "To change existing items, start from the complete file of homebox_export_inventory_csv.",
+      "To change only some fields, or for data in another format, use homebox_upsert_items_bulk, which has dryRun and reports each entry.",
     ],
     input: {
       ...tools.collection,
@@ -764,6 +788,13 @@ function registerReportTools(tools: ToolRegistrar): void {
     run: ({ fileName, base64, ...args }) => tools.homebox.importEntities({ token: tools.token(args), fileName, base64, contentType: "text/csv" }),
     done: "Inventory imported",
   });
+}
+
+/** Homebox ignores page without pageSize and returns every match, which would look like one page. */
+function checkPaging(filters: { page?: number; pageSize?: number }): void {
+  if (filters.page !== undefined && filters.pageSize === undefined) {
+    throw new HomeboxMcpError("validation", "page needs pageSize. Without pageSize every match is returned at once.");
+  }
 }
 
 const fileInput = {

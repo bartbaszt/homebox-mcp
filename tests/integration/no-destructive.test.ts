@@ -52,7 +52,7 @@ describe("HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false", () => {
 
     const tools = (await client.listTools()).tools;
     const names = tools.map((tool) => tool.name);
-    expect(names.filter((name) => /delete|remove|wipe|zero|cleanup/.test(name))).toEqual([]);
+    expect(names.filter((name) => /delete|remove|wipe|zero|cleanup|import_inventory/.test(name))).toEqual([]);
     expect(names).toContain("homebox_update_item");
     const method = tools.find((tool) => tool.name === "homebox_api_request")?.inputSchema.properties?.method as { enum?: string[] } | undefined;
     expect(method?.enum).toEqual(["GET", "POST", "PUT", "PATCH"]);
@@ -77,6 +77,11 @@ describe("HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false", () => {
     ["POST", "/api/v1/%61ctions/wipe-inventory"],
     ["POST", "/api/v1/ACTIONS/WIPE-INVENTORY"],
     ["POST", "/api/v1/actions/zero-item-time-fields"],
+    // A CSV row with a known import reference replaces the whole item.
+    ["POST", "/api/v1/entities/import"],
+    ["POST", "api/v1/entities/import/"],
+    ["POST", "/api/v1/entities/%69mport"],
+    ["POST", "/api/v1/Entities/Import"],
   ] as const)("rejects the generic request %s %s", async (method, path) => {
     const client = new HomeboxClient("http://127.0.0.1:1", 5_000, 1024, 1024, undefined, false, true, 100, 1, 1_000, true, false);
 

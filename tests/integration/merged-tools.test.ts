@@ -4,6 +4,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { startServer, type StartedServer } from "../../src/server.js";
+import type { ToolProfile } from "../../src/tool-catalog.js";
 import { startFakeHomebox, type FakeEntity } from "../support/fake-homebox.js";
 import { json, startMockHomebox, type MockHomeboxServer } from "../support/mock-homebox.js";
 
@@ -41,7 +42,7 @@ describe("tools that choose a Homebox endpoint from their parameters", () => {
     ["homebox_run_inventory_action", { action: "create_missing_thumbnails" }, "/api/v1/actions/create-missing-thumbnails"],
     ["homebox_run_inventory_action", { action: "ensure_asset_ids" }, "/api/v1/actions/ensure-asset-ids"],
     ["homebox_run_inventory_action", { action: "ensure_import_refs" }, "/api/v1/actions/ensure-import-refs"],
-    ["homebox_run_inventory_action", { action: "set_primary_photos" }, "/api/v1/actions/set-primary-photos"],
+
   ])("%s with %j calls %s", async (name, args, expected) => {
     await connect(await startMockHomebox((_req, res) => json(res, 200, [])));
 
@@ -49,6 +50,30 @@ describe("tools that choose a Homebox endpoint from their parameters", () => {
 
     expect(result.isError, text(result)).not.toBe(true);
     expect(homebox.requests.map(({ path, query }) => `${path}${query.size > 0 ? `?${query}` : ""}`)).toEqual([expected]);
+  });
+
+  it.each<[Record<string, unknown>, Record<string, string>]>([
+    [{}, { page: "1", pageSize: "500" }],
+    [{ q: "shelf", parentIds: ["loc-1"], tags: ["tag-1"], includeArchived: true }, { q: "shelf", parentIds: "loc-1", tags: "tag-1", includeArchived: "true", page: "1", pageSize: "500" }],
+    [{ page: 2, pageSize: 10 }, { page: "2", pageSize: "10" }],
+  ])("homebox_list_locations with %j lets Homebox filter", async (args, expected) => {
+    await connect(await startMockHomebox((_req, res) => json(res, 200, [])));
+
+    const result = await call("homebox_list_locations", args);
+
+    expect(result.isError, text(result)).not.toBe(true);
+    expect(homebox.requests.map(({ path, query }) => [path, Object.fromEntries(query)])).toEqual([["/api/v1/entities", { isLocation: "true", ...expected }]]);
+  });
+
+  it("creates an item from a template with its own location inside another item", async () => {
+    await connect(await startMockHomebox((_req, res) => json(res, 201, { id: "item-1" })));
+
+    const result = await call("homebox_create_item_from_template", { templateId: "template-1", name: "Battery", parentId: "case-1", locationId: "loc-1" });
+
+    expect(result.isError, text(result)).not.toBe(true);
+    expect(homebox.requests).toMatchObject([
+      { method: "POST", path: "/api/v1/templates/template-1/create-item", body: { name: "Battery", parentId: "case-1", locationId: "loc-1" } },
+    ]);
   });
 
   it.each<[string, Record<string, unknown>, RegExp]>([
@@ -59,6 +84,13 @@ describe("tools that choose a Homebox endpoint from their parameters", () => {
     ["homebox_update_tag", { tagId: "tag-1" }, /at least one field to change/],
     ["homebox_set_primary_photo", { itemId: "item-1" }, /exactly one photo source/],
     ["homebox_set_primary_photo", { itemId: "item-1", attachmentId: "photo-1", filePath: "photo.png" }, /exactly one photo source/],
+    // Homebox ignores page without pageSize, so the answer would hold every match instead of one page.
+    ["homebox_list_items", { page: 2 }, /page needs pageSize/],
+    ["homebox_list_locations", { page: 2 }, /page needs pageSize/],
+    ["homebox_download_attachment", { itemId: "item-1", attachmentId: "file-1", fileName: "manual.pdf" }, /fileName works only with saveDirectory/],
+    ["homebox_download_attachment", { itemId: "item-1", attachmentId: "file-1", saveTo: "a.pdf", fileName: "b.pdf" }, /fileName works only with saveDirectory/],
+    // The Homebox action marks a second main photo on items that already have one.
+    ["homebox_run_inventory_action", { action: "set_primary_photos" }, /ensure_import_refs/],
   ])("%s rejects %j before it calls Homebox", async (name, args, message) => {
     await connect(await startMockHomebox((_req, res) => json(res, 200, [])));
 
@@ -97,6 +129,41 @@ describe("homebox_set_primary_photo", () => {
   });
 });
 
+describe("homebox_cleanup_duplicate_photos", () => {
+  it("reports what it deleted and what is left when Homebox refuses one deletion", async () => {
+    const fake = await connect(await startFakeHomebox());
+    fake.addItem({ name: "Drill" });
+    const itemId = fake.items()[0]?.id;
+    for (let copy = 0; copy < 3; copy += 1) {
+      await call("homebox_upload_attachment", { itemId, fileName: "photo.png", base64: PNG.toString("base64") });
+    }
+    const [kept, ...copies] = (fake.items()[0]?.attachments ?? []).map(({ id }) => id);
+    fake.failNext("DELETE", /\/attachments\//);
+
+    const result = await call("homebox_cleanup_duplicate_photos", { itemId, confirm: true });
+
+    expect(result.structuredContent).toMatchObject({
+      keptPrimaryAttachmentId: kept,
+      failedAttachmentIds: [copies[0]],
+      deletedAttachmentIds: [copies[1]],
+      warnings: expect.arrayContaining([expect.stringContaining(`could not delete duplicate ${copies[0]}`)]),
+    });
+    expect(text(result)).toContain("1 duplicate(s) could not be deleted and are still attached");
+    expect(fake.items()[0]?.attachments.map(({ id }) => id)).toEqual([kept, copies[0]]);
+  });
+});
+
+describe("tools that return an image", () => {
+  it.each([
+    ["homebox_create_qr_code", { data: "https://example.com" }, "QR code created (image/jpeg, 4 bytes)"],
+    ["homebox_get_labelmaker_label", { kind: "item", id: "item-1" }, "Label returned (image/jpeg, 4 bytes)"],
+  ])("%s says what the image is", async (name, args, expected) => {
+    await connect(await startMockHomebox((_req, res) => void res.writeHead(200, { "content-type": "image/jpeg" }).end(Buffer.from([0xff, 0xd8, 0xff, 0xd9]))), "full");
+
+    expect(text(await call(name, args))).toContain(expected);
+  });
+});
+
 describe("customFields of homebox_update_item", () => {
   it("adds, changes and removes fields and keeps the others", async () => {
     const fake = await connect(await startFakeHomebox());
@@ -123,7 +190,7 @@ describe("customFields of homebox_update_item", () => {
   });
 });
 
-async function connect<T extends MockHomeboxServer>(target: T): Promise<T> {
+async function connect<T extends MockHomeboxServer>(target: T, toolProfile: ToolProfile = "extended"): Promise<T> {
   homebox = target;
   server = await startServer({
     homeboxBaseUrl: target.url,
@@ -133,7 +200,7 @@ async function connect<T extends MockHomeboxServer>(target: T): Promise<T> {
     timeoutMs: 5_000,
     maxUploadBytes: 1024,
     maxDownloadBytes: 1024,
-    toolProfile: "extended",
+    toolProfile,
   });
   mcp = new Client({ name: "merged-tools-test", version: "0.0.0" });
   await mcp.connect(new StreamableHTTPClientTransport(new URL(server.url)));

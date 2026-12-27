@@ -156,7 +156,7 @@ describe("collection errors", () => {
     const result = await call("homebox_list_items", { collectionId: foreign });
 
     expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.content)).toContain(`Homebox denied access to collection ${foreign} (403)`);
+    expect(JSON.stringify(result.content)).toContain(`Homebox denied access to collection ${foreign} (403). Check the collection ID.`);
   });
 });
 

@@ -438,13 +438,14 @@ function registerTemplateTools(tools: ToolRegistrar): void {
     description: [
       "Create one item from a template. Homebox copies the quantity, manufacturer, model, insurance, warranty and custom fields of the template. It does not copy the default name, description, tags and location, so pass them here.",
       "Use homebox_create_item when no template fits, because it can set all details, tags by name and a photo in one call.",
-      "Other details can be added afterwards with homebox_update_item.",
+      "Details without a parameter here, such as notes or other values of the custom fields, can be set afterwards with homebox_update_item.",
     ],
     input: {
       ...tools.collection,
       templateId: id("Template"),
       name: z.string().min(1).max(255).describe("Item name."),
       parentId: z.string().min(1).describe("ID of the location or item that will contain the new item. Homebox requires it here."),
+      locationId: z.string().min(1).optional().describe("Only when parentId is another item: ID of the location where the new item is kept. Default: the location of that item."),
       description: z.string().optional().describe("Short description. Not copied from the template."),
       quantity: z.number().nonnegative().optional().describe("Quantity. Default: from the template."),
       entityTypeId: z.string().min(1).optional().describe("Entity type ID. Default: the default item type."),
@@ -535,11 +536,15 @@ function templateFields() {
 function registerActionTools(tools: ToolRegistrar): void {
   tools.add("run_inventory_action", {
     title: "Run Inventory Action",
-    description: ["Run one repair action on the whole collection. It only fills in missing data, never overwrites or deletes anything, and returns the number of changed entries."],
+    description: [
+      "Run one repair action on the whole collection. It only fills in missing data, never overwrites or deletes anything, and returns the number of changed entries.",
+      "To choose the main photo of an item, use homebox_set_primary_photo.",
+    ],
     input: {
       ...tools.collection,
-      action: z.enum(["create_missing_thumbnails", "ensure_asset_ids", "ensure_import_refs", "set_primary_photos"]).describe(
-        "create_missing_thumbnails makes thumbnails for photos without one. ensure_asset_ids gives an asset ID to entries without one. ensure_import_refs adds the reference that a CSV import uses to recognize an item. set_primary_photos makes the first photo the main one where no main photo is set.",
+      // Homebox also has set-primary-photos, but it marks a second main photo on items that already have one.
+      action: z.enum(["create_missing_thumbnails", "ensure_asset_ids", "ensure_import_refs"]).describe(
+        "create_missing_thumbnails makes thumbnails for photos without one. ensure_asset_ids gives an asset ID to entries without one. ensure_import_refs adds the reference that a CSV import uses to recognize an item.",
       ),
     },
     hints: EDITS,
@@ -547,8 +552,7 @@ function registerActionTools(tools: ToolRegistrar): void {
       const token = tools.token(args);
       if (action === "create_missing_thumbnails") return tools.homebox.createMissingThumbnails(token);
       if (action === "ensure_asset_ids") return tools.homebox.ensureAssetIds(token);
-      if (action === "ensure_import_refs") return tools.homebox.ensureImportRefs(token);
-      return tools.homebox.setPrimaryPhotos(token);
+      return tools.homebox.ensureImportRefs(token);
     },
     done: "Inventory action completed",
   });
@@ -715,7 +719,7 @@ function registerAccountTools(tools: ToolRegistrar): void {
   tools.add("change_password", {
     title: "Change Password",
     description: [
-      "Change the password of the signed-in user, who must know the current one.",
+      "Change the password of the signed-in user, who must know the current one. This session and the API keys keep working. All other sessions of the user end.",
       "For a forgotten password, use homebox_forgot_password.",
     ],
     input: {
@@ -767,7 +771,7 @@ function registerAccountTools(tools: ToolRegistrar): void {
       token: z.string().min(20).describe("Reset token from the email."),
       password: z.string().min(6).describe("New password, at least 6 characters."),
     },
-    hints: ADDS,
+    hints: { ...ADDS, destructiveHint: true },
     run: (args) => tools.homebox.resetPassword({ token: args.token, password: args.password }),
     done: "Password reset completed",
   });
@@ -788,7 +792,7 @@ function registerAccountTools(tools: ToolRegistrar): void {
   tools.add("revoke_all_tokens", {
     title: "Revoke All Tokens",
     description: [
-      "Sign the user out of Homebox everywhere, on every device and in this session. API keys keep working.",
+      "Sign the user out of Homebox everywhere, on every device and in this session. Later calls need a new sign-in. API keys keep working.",
       "To end only this session, use homebox_revoke_token.",
     ],
     input: tools.auth,

@@ -67,7 +67,7 @@ Then connect agents to `http://<host>:<port>/mcp`. Authenticate to the MCP endpo
 - 25 tools for everyday inventory work by default. Larger [profiles](#tools) add advanced and administration tools, up to 91.
 - Switches for read-only use, for use without deletes and for use without external URLs. Tools that cannot work are not offered.
 - Edits keep every field that you do not pass, although Homebox replaces the whole object.
-- Generic `homebox_api_request` in the `full` profile for version-specific `/api/v1/...` endpoints.
+- Generic `homebox_api_request` from the `extended` profile on, for version-specific `/api/v1/...` endpoints.
 - Targets Homebox v0.27.1 (Entity API): items and locations are unified under `/api/v1/entities/*`. The legacy `/v1/items/*` and `/v1/locations/*` endpoints were removed in v0.26.0 and are not supported.
 - Covers the v0.27 API: items, locations, tags, attachments, maintenance, entity types, templates, collections with members and invitations, statistics, CSV and ZIP export/import, bulk actions, notifiers, accounts, API keys, barcode lookup, labels and QR codes.
 
@@ -211,9 +211,9 @@ stdio is single-user: no HTTP listener, TLS, CORS or OAuth. Client configuration
 
 - `HOMEBOX_MCP_TOOL_PROFILE`: `standard` (default), `extended`, `full`, `attachments` or `none`. See [Tools](#tools).
 - `HOMEBOX_MCP_READ_ONLY=true` blocks Homebox writes. `HOMEBOX_MCP_ALLOW_LOCAL_WRITES` controls local saves.
-- `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false` blocks everything that removes data. Adding and editing still work.
+- `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false` blocks everything that removes data, including the CSV import, which can replace whole items. Adding and editing still work.
 - `HOMEBOX_MCP_LOCAL_FILE_ROOT` enables `filePath` uploads and `saveTo` downloads. Never point it at secrets.
-- `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` blocks photo URLs, notifier changes and tests, and collection ZIP import, so a prompt injection cannot send data to a URL of its choice through them.
+- `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` blocks photo URLs, external link attachments, creating, changing and testing notifiers, and collection ZIP import, so a prompt injection cannot send data to a URL of its choice through them.
 - Tools that cannot work with these settings are not offered. Destructive tools require `confirm=true`.
 
 Connection, auth, safety and update rules in full: [`docs/AGENT-GUIDE.md`](docs/AGENT-GUIDE.md).
@@ -225,8 +225,8 @@ Connection, auth, safety and update rules in full: [`docs/AGENT-GUIDE.md`](docs/
 | Profile | Tools | Definitions | Contents |
 |---|---|---|---|
 | `standard` (default) | 25 | about 13k tokens | Items, locations, tags, custom fields, attachments and photos, maintenance, statistics |
-| `extended` | 41 | about 19k tokens | Also location tree, tag edits, duplicates, CSV, barcode lookup, templates and entity types (read and use), bulk actions, more attachment tools |
-| `full` | 91 | about 34k tokens | Also collections and members, ZIP backup, accounts and API keys, template and type management, notifiers, labels, `homebox_api_request` |
+| `extended` | 42 | about 20k tokens | Also location tree, tag edits, duplicates, CSV, barcode lookup, templates and entity types (read and use), bulk actions, more attachment tools, `homebox_api_request` |
+| `full` | 91 | about 34k tokens | Also collections and members, ZIP backup, accounts and API keys, template and type management, notifiers, labels |
 | `attachments` | 12 | about 5k tokens | Only attachments, photos and sessions |
 | `none` | 0 | | Only the tools in `HOMEBOX_MCP_TOOLS_INCLUDE` |
 

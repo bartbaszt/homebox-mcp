@@ -82,6 +82,17 @@ describe("uploads that Homebox accepts but does not store", () => {
     expect(names.filter((name) => titles().includes(name))).toEqual(reportedAsStored);
   });
 
+  it("does not take a file that another client stored meanwhile for the lost one", async () => {
+    homebox.addPhotoBeforeNextUpload("other.png", Buffer.from(PNG, "base64"));
+    homebox.loseNextUpload();
+
+    const result = await call("homebox_upload_attachment", { itemId, fileName: "receipt.txt", base64: TEXT });
+
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain('did not store "receipt.txt"');
+    expect(titles()).toEqual(["other.png"]);
+  });
+
   it("keeps the previous primary photo when its replacement is lost", async () => {
     await call("homebox_set_primary_photo", { itemId, fileName: "old.png", base64: OLD_PNG });
     homebox.loseNextUpload();
