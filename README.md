@@ -10,6 +10,7 @@ Unofficial third-party MCP server for Homebox. It is not affiliated with or endo
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 [![Homebox MCP on mcprush](https://mcprush.com/badge/bartbaszt-homebox-mcp/score.svg)](https://mcprush.com/to/bartbaszt-homebox-mcp?ref=badge)
 [![Homebox MCP MCP server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/bartbaszt/homebox-mcp/badges/score.svg)](https://glama.ai/mcp/servers/bartbaszt/homebox-mcp)
+[![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/bartbaszt/homebox-mcp)
 
 The server exposes one configured Homebox instance to external agents over MCP Streamable HTTP, or to local harnesses over stdio. It supports many Homebox users through ChatGPT-compatible OAuth connections or in-memory `sessionKey` sessions, and exposes Homebox groups as collections: tools take an optional `collectionId` and use the user's default collection without it.
 

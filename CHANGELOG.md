@@ -8,6 +8,13 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+## [0.5.7] - 2026-12-27
+
+### Changed
+
+- The Docker image runs on Node.js 26, the current LTS line, instead of Node.js 24. The npm package
+  still supports Node.js 24 or newer.
+
 ## [0.5.6] - 2026-12-26
 
 ### Fixed
