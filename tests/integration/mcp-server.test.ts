@@ -278,8 +278,8 @@ describe("HTTP MCP server", () => {
     const items = await client.callTool({ name: "homebox_list_items", arguments: { sessionKey, pageSize: 1 } });
     expect(items.structuredContent).toMatchObject({ total: 1 });
 
-    const entities = await client.callTool({ name: "homebox_list_entities", arguments: { sessionKey, q: "drill" } });
-    expect(entities.structuredContent).toMatchObject({ total: 1 });
+    const locations = await client.callTool({ name: "homebox_list_locations", arguments: { sessionKey } });
+    expect(locations.structuredContent).toMatchObject({ total: 1 });
 
     const entityTypes = await client.callTool({ name: "homebox_list_entity_types", arguments: { sessionKey } });
     expect(entityTypes.structuredContent).toMatchObject({ data: [{ id: "type-1" }] });
@@ -416,7 +416,7 @@ describe("HTTP MCP server", () => {
 
     const rejectedSessionOverride = await client.callTool({ name: "homebox_list_items", arguments: { sessionKey: "other-session", pageSize: 1 } });
     expect(rejectedSessionOverride.isError).toBe(true);
-    expect(rejectedSessionOverride.structuredContent).toMatchObject({ kind: "auth" });
+    expect(JSON.stringify(rejectedSessionOverride.content)).toMatch(/Unrecognized key.*sessionKey/);
 
     await client.close();
   });
@@ -470,6 +470,33 @@ describe("HTTP MCP server", () => {
     expect(page.headers.get("x-frame-options")).toBe("DENY");
     expect(page.headers.get("x-content-type-options")).toBe("nosniff");
     expect(page.headers.get("cache-control")).toContain("no-store");
+  });
+
+  it("lets the consent form redirect to an IPv6 loopback client", async () => {
+    started = await startServer(oauthTestConfig("http://127.0.0.1:1"));
+    const origin = new URL(started.url).origin;
+    const redirectUri = "http://[::1]:4321/callback";
+    const registration = await fetch(`${origin}/oauth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_name: "IPv6 client", redirect_uris: [redirectUri] }),
+    });
+    const registered = (await registration.json()) as { client_id: string };
+    const query = new URLSearchParams({
+      response_type: "code",
+      client_id: registered.client_id,
+      redirect_uri: redirectUri,
+      code_challenge: createHash("sha256").update(PKCE_VERIFIER).digest("base64url"),
+      code_challenge_method: "S256",
+      resource: started.url,
+      state: "state-ipv6",
+    });
+
+    const page = await fetch(`${origin}/oauth/authorize?${query.toString()}`);
+
+    expect(page.status).toBe(200);
+    // A CSP source has no syntax for an IPv6 address, so the scheme has to be enough.
+    expect(page.headers.get("content-security-policy")).toMatch(/form-action 'self' http:(;|$)/);
   });
 
   it("declines authorization without using Homebox credentials and refuses implicit consent", async () => {

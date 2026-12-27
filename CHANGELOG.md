@@ -8,6 +8,180 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-27
+
+This release regroups the tools. **It breaks clients that call tools by their old names and servers
+that rely on the full tool list.** The [migration tables](#migration-from-05x) below list every change.
+
+If you use administration tools (collections, members, account, notifiers, templates), set
+`HOMEBOX_MCP_TOOL_PROFILE=full`, or add only what you need with `HOMEBOX_MCP_TOOLS_INCLUDE`.
+
+### Changed
+
+- **Breaking:** the server offers 25 tools by default instead of 124. The new default profile
+  `standard` covers everyday work with items, locations, tags, files and maintenance. `extended` (42
+  tools) adds advanced inventory work, and `full` (91 tools) adds administration. The tool definitions
+  that a client loads shrink from about 44,000 tokens to about 14,000.
+- **Breaking:** tools that did the same under an `item` and an `entity` name are now one tool, and
+  tools that differed only in a detail became one tool with a parameter.
+- **Breaking:** tools use one vocabulary: item, location and collection. "Group" and "entity" are gone
+  from the names, except for entity types.
+- **Breaking:** every tool rejects unknown parameters. Before, most tools ignored them, so a misspelled
+  parameter had no effect and no error.
+- **Breaking:** free-form `body` parameters became named parameters with descriptions.
+- **Breaking:** `homebox_import_inventory_csv` needs `confirm=true`. A row with a known `HB.import_ref`
+  replaces the whole item, so tags, custom fields and values without a column in the file are lost.
+- `HOMEBOX_MCP_READ_ONLY=true` hides the tools and parameters that cannot work in this mode.
+  `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` and MCP OAuth connections do the same for theirs.
+- `homebox_create_item` does everything that `homebox_create_item_full` did, and stores every field that
+  it accepts.
+- `homebox_set_primary_photo` uploads a photo or selects an existing one. It does not upload the same
+  photo twice and never deletes one. The result has `previousPrimaryAttachmentIds`, so the old photo
+  can be removed with `homebox_delete_attachment`.
+- `homebox_list_collections` marks the default collection with `isDefault`.
+
+### Added
+
+- `HOMEBOX_MCP_TOOLS_INCLUDE` and `HOMEBOX_MCP_TOOLS_EXCLUDE` add tools to a profile or remove them, by
+  tool name or by group, for example `group:templates`. The profile `none` offers only the included
+  tools. An unknown name stops the start, and an old name points to the new one.
+- `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false` blocks everything that removes data (deletes, the inventory wipe,
+  the reset of time fields and the CSV import), also through `homebox_api_request`, and hides these
+  tools. Edits still work, so existing values can still be overwritten. `/health` reports
+  `allowDestructive`.
+- `homebox_update_item` accepts `customFields` as names and values. `null` removes a field, which no
+  item tool could do except a full replace.
+- `homebox_list_items` filters by `hasPhoto` and finds an item by `assetId`.
+- `homebox_list_locations` filters by text, parent and tags, returns pages, and finds archived locations
+  with `includeArchived`.
+- `homebox_get_statistics` accepts `start` and `end` for purchase prices. Homebox applies them to the
+  day when an item was added, not to the purchase date, and does not count the day `end` itself.
+
+### Removed
+
+- **Breaking:** the `core` profile. A server with `HOMEBOX_MCP_TOOL_PROFILE=core` does not start and names
+  the replacement: `standard`, with `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false` or `HOMEBOX_MCP_READ_ONLY=true`
+  to limit changes.
+- **Breaking:** tools for raw PUT and PATCH requests to an item. Use `homebox_update_item`, or
+  `homebox_api_request` for anything else.
+- **Breaking:** the bulk action that sets primary photos. Homebox v0.27.1 also runs it on items that
+  already have a primary photo, and they end up with two. Use `homebox_set_primary_photo` for each item.
+
+### Fixed
+
+- An edit of a tag, entity type, template, notifier, maintenance entry, collection, user or user
+  settings keeps the fields that it does not name. Homebox replaces the whole record, so renaming a tag
+  also removed its description, color, icon and parent, and renaming a notifier turned it off.
+- `homebox_update_attachment` and `homebox_delete_attachment` stop with an error when the attachment is
+  not in the given item. Homebox does not check this, so a wrong `itemId` changed or deleted a file of
+  another item.
+- `homebox_search_from_barcode` works. It sent a parameter name that Homebox does not know, so every
+  call failed.
+- `homebox_change_password` sends the field names that Homebox expects.
+- `homebox_wipe_inventory` offers the option `wipeTags`. The old description named `wipeLabels`, which
+  Homebox ignores. The description now also says that a wipe removes every item and every location,
+  whatever the options are.
+- Purchase price statistics can cover more than the last month.
+- `HOMEBOX_MCP_READ_ONLY=true` also blocks printing through `homebox_get_labelmaker_label`.
+- Downloads are no longer marked as destructive, so clients need not ask before each one. They never
+  overwrite a file.
+- Clients that check results against the output schema show the reason of a failed call. They reported
+  a schema mismatch instead.
+- `homebox_upsert_items_bulk` with `tagMode=replace` removes all tags when an entry has an empty `labels`
+  or `tagIds` list. It kept them and reported an update. When none of the given labels exists, the tags
+  stay and `warnings` says so.
+- `homebox_cleanup_duplicate_photos` reports what it deleted when a later delete fails.
+  `failedAttachmentIds` names the copies that are still attached.
+- `homebox_list_items` rejects `page` without `pageSize`, and `homebox_download_attachment` rejects
+  `fileName` without `saveDirectory`. Both parameters had no effect in that case.
+- The OAuth consent page works for clients with an IPv6 loopback redirect such as `http://[::1]:8080`.
+  The browser blocked the redirect after the login.
+- A damaged HEIC file with deeply nested or cut boxes gives a validation error instead of an internal
+  error.
+- `docs/DEPLOYMENT.md` said that a password change keeps all sessions. Homebox v0.27.1 ends every other
+  session of the user. The session that made the change and the API keys keep working.
+
+### Security
+
+- `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` also covers external links. An agent could attach a link to an
+  address of its choice and then download it, so the server sent a request to that address. Creating
+  such a link and downloading its target are now blocked. Files stored in Homebox are not affected.
+- The error for an unknown `sessionKey` no longer repeats the key.
+
+### Migration From 0.5.x
+
+All names have the prefix `homebox_`. Tools that are not listed keep their name.
+
+| Old tool | New tool | What changes |
+| --- | --- | --- |
+| `list_entities` | `list_items` | items only; `homebox_list_locations` lists locations |
+| `get_asset_by_asset_id` | `list_items` | with `assetId` |
+| `get_entity` | `get_item` | also reads locations |
+| `create_item_full`, `create_entity` | `create_item` | flat parameters |
+| `put_item`, `patch_item`, `put_entity`, `patch_entity` | `update_item` | changed fields in `patch`; the rest is kept |
+| `delete_entity` | `delete_item` | locations have `homebox_delete_location` |
+| `import_items_bulk` | `upsert_items_bulk` | same behavior |
+| `duplicate_entity` | `duplicate_item` | |
+| `get_entity_path` | `get_item_path` | |
+| `list_entity_field_names` | `list_custom_fields` | |
+| `list_entity_field_values`, `list_custom_field_values` | `list_custom_fields` | with `field` |
+| `list_entities_tree` | `list_location_tree` | |
+| `find_or_create_location` | `resolve_location` | with `createMissing=true` |
+| `get_tag` | `list_tags` | |
+| `list_entity_attachments` | `list_attachments` | |
+| `upload_entity_attachment` | `upload_attachment` | |
+| `download_entity_attachment` | `download_attachment` | the result has `itemId` |
+| `update_entity_attachment` | `update_attachment` | |
+| `delete_entity_attachment` | `delete_attachment` | |
+| `create_external_entity_attachment` | `create_external_attachment` | `url`, `title` and `type` |
+| `set_primary_attachment` | `set_primary_photo` | with `attachmentId` |
+| `ensure_primary_photo`, `upload_primary_photo_from_file` | `set_primary_photo` | |
+| `replace_primary_photo` | `set_primary_photo` | then `delete_attachment` for the previous photo |
+| `list_entity_maintenance` | `list_maintenance` | with `itemId` |
+| `create_entity_maintenance` | `create_maintenance_entry` | |
+| `list_group_statistics` | `get_statistics` | |
+| `list_location_statistics` | `get_statistics` | with `by=location` |
+| `list_tag_statistics` | `get_statistics` | with `by=tag` |
+| `list_purchase_price_statistics` | `get_statistics` | with `by=purchase_price` |
+| `export_entities` | `export_inventory_csv` | |
+| `bill_of_materials` | `export_inventory_csv` | with `report=bill_of_materials` |
+| `import_entities` | `import_inventory_csv` | |
+| `list_entity_templates` | `list_templates` | |
+| `get_entity_template`, `create_entity_template`, `update_entity_template`, `delete_entity_template` | `get_template`, `create_template`, `update_template`, `delete_template` | `customFields` instead of `fields` |
+| `create_entity_from_template` | `create_item_from_template` | |
+| `action_create_missing_thumbnails`, `action_ensure_asset_ids`, `action_ensure_import_refs` | `run_inventory_action` | with `action` |
+| `action_set_primary_photos` | `set_primary_photo` | one item per call |
+| `action_wipe_inventory` | `wipe_inventory` | |
+| `action_zero_item_time_fields` | `zero_item_time_fields` | |
+| `get_group` | `list_collections` | |
+| `create_group`, `update_group`, `delete_group` | `create_collection`, `update_collection`, `delete_collection` | |
+| `list_group_members`, `remove_group_member` | `list_collection_members`, `remove_collection_member` | |
+| `list_group_invitations`, `create_group_invitation`, `delete_group_invitation` | `list_collection_invitations`, `create_collection_invitation`, `delete_collection_invitation` | |
+| `accept_group_invitation` | `accept_collection_invitation` | `invitationToken` instead of `invitationId` |
+| `list_group_exports`, `get_group_export` | `list_collection_exports` | |
+| `start_group_export`, `delete_group_export` | `start_collection_export`, `delete_collection_export` | |
+| `download_group_export_artifact` | `download_collection_export` | |
+| `import_group_zip` | `import_collection_zip` | |
+| `logout_homebox` | `revoke_token` | |
+| `logout_all_homebox` | `revoke_all_tokens` | |
+
+| Old parameter | Replacement |
+| --- | --- |
+| `entityId` | `itemId` |
+| `body` | the named parameters of the tool, for example `name` and `notes` of `create_item` |
+| `body` of `update_user_settings` | `settings`; other settings are kept, and only `homebox_api_request` can remove one |
+| `currency` of `create_group` | `update_collection`, because Homebox ignores it on create |
+| `patch.fields` of `update_item` | `patch.customFields` |
+| `locationOverrideId` of the create and bulk tools | `locationId` together with `parentId` |
+| `syncChildItemsLocations` | `syncChildEntityLocations` of `update_item` |
+| `names` of `resolve_tags` | `labels` |
+| `name` of `resolve_location` | `locationName` |
+| `photoUrl` of the photo tools | `imageUrl` (`create_item` and the bulk tool keep `photoUrl`) |
+| `primary` of `upload_attachment` and `update_entity_attachment` | `set_primary_photo` |
+| `dedupe`, `dedupeMode` | none: the content is always compared |
+| `cleanupDuplicates`, `deletePreviousPrimary` | `cleanup_duplicate_photos`, `delete_attachment` |
+| `query` and `filterChildren` of the list tools | the named filters, or `homebox_api_request` |
+
 ## [0.5.7] - 2026-12-27
 
 ### Changed
@@ -401,7 +575,10 @@ releases, `edge` follows `master`.
 - SSRF-safe public URL fetching with per-redirect address validation and hard byte limits.
 - Open SSE streams follow refresh-token rotation and close when the OAuth grant is revoked.
 
-[Unreleased]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.5...HEAD
+[Unreleased]: https://github.com/bartbaszt/homebox-mcp/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.7...v0.6.0
+[0.5.7]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.6...v0.5.7
+[0.5.6]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.2...v0.5.3

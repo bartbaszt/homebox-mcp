@@ -24,8 +24,12 @@ describe("session store", () => {
     const sessions = new SessionStore(1);
     sessions.set({ sessionKey: "expired", token: "Bearer expired", expiresAt: "2000-01-01T00:00:00.000Z" });
 
-    expect(() => sessions.get("expired")).toThrow(/Session expired.*homebox_login/);
+    expect(() => sessions.get("expired")).toThrow(/^Session expired\. Sign in to Homebox again/);
     expect(sessions.list()).toEqual([]);
+  });
+
+  it("does not repeat an unknown sessionKey in its error", () => {
+    expect(() => new SessionStore(1).get("mistyped-secret")).toThrow(/^Unknown sessionKey\. Sign in to Homebox again and use the new sessionKey\.$/);
   });
 
   it("accepts new sessions when it is full of sessions without an expiry date", () => {

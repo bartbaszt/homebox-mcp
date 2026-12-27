@@ -11,9 +11,9 @@ import { isIP } from "node:net";
 import { isAbsolute, parse, relative, resolve, sep } from "node:path";
 
 import { HomeboxMcpError } from "./errors.js";
+import { type ToolProfile, type ToolSelectionOptions, parseToolProfile, validateToolSelection } from "./tool-catalog.js";
 
 export type TransportKind = "http" | "stdio";
-export type ToolProfile = "full" | "core" | "attachments";
 export type ResultMode = "structured" | "compatible";
 
 export interface AppConfig {
@@ -40,6 +40,8 @@ export interface AppConfig {
   allowLocalWrites?: boolean;
   /** Allows photo URL downloads and Homebox changes that can set a notifier URL. Defaults to true. */
   allowExternalUrls?: boolean;
+  /** Allows tools and requests that delete Homebox data. Defaults to true. */
+  allowDestructive?: boolean;
   /** Maximum decoded HEIC pixel count. Defaults to 40 megapixels. */
   maxImagePixels?: number;
   /** Maximum concurrent HEIC conversions. Defaults to 1. */
@@ -52,8 +54,12 @@ export interface AppConfig {
   principalRateLimitPerMinute?: number;
   /** Tool result rendering. `compatible` duplicates structured data as JSON text. Defaults to structured. */
   resultMode?: ResultMode;
-  /** Tool surface exposed over MCP. Defaults to full. */
+  /** Set of tools exposed over MCP. Defaults to standard. */
   toolProfile?: ToolProfile;
+  /** Tool names or `group:<name>` added to the profile. */
+  toolsInclude?: string[];
+  /** Tool names or `group:<name>` removed from the profile. */
+  toolsExclude?: string[];
   timeoutMs: number;
   maxUploadBytes: number;
   maxDownloadBytes: number;
@@ -103,11 +109,21 @@ function readResultMode(env: NodeJS.ProcessEnv): ResultMode {
   throw new HomeboxMcpError("config", "HOMEBOX_MCP_RESULT_MODE must be 'structured' or 'compatible'");
 }
 
-function readToolProfile(env: NodeJS.ProcessEnv): ToolProfile {
-  const raw = env.HOMEBOX_MCP_TOOL_PROFILE?.trim().toLowerCase();
-  if (!raw || raw === "full") return "full";
-  if (raw === "core" || raw === "attachments") return raw;
-  throw new HomeboxMcpError("config", "HOMEBOX_MCP_TOOL_PROFILE must be 'full', 'core' or 'attachments'");
+function readList(env: NodeJS.ProcessEnv, key: string): string[] | undefined {
+  const values = (env[key] ?? "").split(",").map((value) => value.trim()).filter(Boolean);
+  return values.length > 0 ? values : undefined;
+}
+
+/** Settings that decide which tools a connection sees. */
+export function toolSelection(config: AppConfig): ToolSelectionOptions {
+  return {
+    profile: config.toolProfile,
+    include: config.toolsInclude,
+    exclude: config.toolsExclude,
+    readOnly: config.readOnly,
+    allowDestructive: config.allowDestructive,
+    allowExternalUrls: config.allowExternalUrls,
+  };
 }
 
 function readTransport(env: NodeJS.ProcessEnv): TransportKind {
@@ -267,13 +283,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: { tran
     readOnly,
     allowLocalWrites: readBool(env, "HOMEBOX_MCP_ALLOW_LOCAL_WRITES", !readOnly),
     allowExternalUrls: readBool(env, "HOMEBOX_MCP_ALLOW_EXTERNAL_URLS", true),
+    allowDestructive: readBool(env, "HOMEBOX_MCP_ALLOW_DESTRUCTIVE", true),
     maxImagePixels,
     heicConcurrency,
     heicTimeoutMs,
     ipRateLimitPerMinute,
     principalRateLimitPerMinute,
     resultMode,
-    toolProfile: readToolProfile(env),
+    toolProfile: parseToolProfile(env.HOMEBOX_MCP_TOOL_PROFILE?.trim().toLowerCase() || "standard"),
+    toolsInclude: readList(env, "HOMEBOX_MCP_TOOLS_INCLUDE"),
+    toolsExclude: readList(env, "HOMEBOX_MCP_TOOLS_EXCLUDE"),
     timeoutMs: readInt(env, "HOMEBOX_API_TIMEOUT_MS", 30_000),
     maxUploadBytes: readInt(env, "HOMEBOX_MCP_MAX_UPLOAD_BYTES", 10 * 1024 * 1024),
     maxDownloadBytes: readInt(env, "HOMEBOX_MCP_MAX_DOWNLOAD_BYTES", 10 * 1024 * 1024),
@@ -285,6 +304,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, options: { tran
 
 export function validateConfigSecurity(config: AppConfig): void {
   config.homeboxBaseUrl = normalizeHomeboxUrl(config.homeboxBaseUrl);
+  validateToolSelection(toolSelection(config));
   if (config.transport === "stdio") {
     // stdio has no listener, OAuth endpoints, TLS or CORS surface; only file access still needs guarding.
     validateLocalFileRoot(config);

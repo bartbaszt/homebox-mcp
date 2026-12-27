@@ -113,6 +113,7 @@ function testConfig(homeboxBaseUrl: string): AppConfig {
     host: "127.0.0.1",
     port: 0,
     mcpPath: "/mcp",
+    toolProfile: "full",
     timeoutMs: 30_000,
     maxUploadBytes: 1024 * 1024,
     maxDownloadBytes: 1024 * 1024,

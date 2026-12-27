@@ -82,7 +82,7 @@ async function main(): Promise<void> {
     const started = await startStdioServer(config);
     console.error(`Homebox MCP running over stdio (Homebox: ${config.homeboxBaseUrl})`);
     if (started.state.defaultSessionKey) console.error("Default Homebox session configured from HOMEBOX_TOKEN.");
-    else console.error("No HOMEBOX_TOKEN set; call homebox_login and pass sessionKey to tools.");
+    else console.error("No HOMEBOX_TOKEN set; the agent has to sign in to Homebox and pass sessionKey to the tools.");
     installShutdown(started.close);
     return;
   }

@@ -86,13 +86,16 @@ export interface ItemWorkflowInput {
   orderId?: string;
   sourceUrls?: string[];
   labels?: string[];
+  tagIds?: string[];
+  entityTypeId?: string;
+  /** Item or location that contains this item. */
+  parentId?: string;
+  /** Location of the item. With `parentId` it is stored as a separate location of the item. */
   locationId?: string;
-  locationOverrideId?: string;
   locationName?: string;
   createMissingTags?: boolean;
   createMissingLocation?: boolean;
   customFields?: Record<string, FieldValue>;
-  body?: JsonObject;
   photoUrl?: string;
   photoFileName?: string;
   photoContentType?: string;
@@ -161,42 +164,37 @@ export interface PhotoUploadResult {
   warnings?: string[];
 }
 
-export interface ReplacePrimaryPhotoInput extends PhotoUploadInput {
-  deletePreviousPrimary?: boolean;
+export interface SetPrimaryPhotoInput extends PhotoUploadInput {
+  /** Photo that the item already has. */
+  attachmentId?: string;
 }
 
-export interface ReplacePrimaryPhotoResult extends PhotoUploadResult {
-  previousPrimaryAttachmentIds: string[];
-  deletedPreviousPrimaryIds: string[];
-}
-
-export interface EnsurePrimaryPhotoInput extends PhotoUploadInput {
-  dedupe?: boolean;
-  dedupeMode?: "name" | "hash" | "name-and-hash" | "none";
-  cleanupDuplicates?: boolean;
-}
-
-export interface EnsurePrimaryPhotoResult extends PhotoUploadResult {
+interface EnsuredPhoto extends PhotoUploadResult {
   reused: boolean;
   primaryAttachmentId?: string;
+}
+
+export interface SetPrimaryPhotoResult extends EnsuredPhoto {
+  previousPrimaryAttachmentIds: string[];
 }
 
 export interface CleanupDuplicatePhotosResult {
   itemId: string;
   keptPrimaryAttachmentId?: string;
   deletedAttachmentIds: string[];
+  /** Duplicates that Homebox did not delete. They are still attached. */
+  failedAttachmentIds: string[];
   duplicateGroups: number;
   warnings: string[];
 }
 
 export interface BulkUpsertInput {
   locationId?: string;
-  locationOverrideId?: string;
   locationName?: string;
   createMissingTags?: boolean;
   createMissingLocation?: boolean;
   dedupeBy?: DedupeKey[];
-  /** "merge" (default) keeps the tags that a matched item already has; "replace" sets exactly the resolved labels. */
+  /** "merge" (default) keeps the tags that a matched item already has; "replace" sets exactly the tags of the entry. */
   tagMode?: "merge" | "replace";
   dryRun?: boolean;
   items: ItemWorkflowInput[];
@@ -306,20 +304,21 @@ export async function findOrCreateLocation(client: HomeboxClient, token: string,
 
 export async function prepareItem(client: HomeboxClient, token: string, input: ItemWorkflowInput, lookups?: WorkflowLookups): Promise<PreparedItem> {
   const tags = await resolveTags(client, token, { labels: input.labels, createMissing: input.createMissingTags === true, dryRun: input.dryRun === true }, lookups);
-  const payload = buildItemPayload(input, tags.resolved.map((tag) => tag.id).filter((id): id is string => Boolean(id)));
+  const resolvedTagIds = tags.resolved.map((tag) => tag.id).filter((id): id is string => Boolean(id));
+  const payload = buildItemPayload(input, [...new Set([...(input.tagIds ?? []), ...resolvedTagIds])]);
   let location: LocationResult | undefined;
 
-  const locationId = input.locationId;
-  if (locationId) {
-    payload.parentId = locationId;
-  } else if (input.locationName) {
+  let locationId = input.locationId;
+  if (!locationId && input.locationName) {
     location = await findOrCreateLocation(client, token, {
       locationName: input.locationName,
       createMissing: input.createMissingLocation !== false,
       dryRun: input.dryRun === true,
     }, lookups);
-    if (location.locationId) payload.parentId = location.locationId;
+    locationId = location.locationId;
   }
+  if (input.parentId) setDefined(payload, "locationId", locationId);
+  setDefined(payload, "parentId", input.parentId ?? locationId);
 
   const warnings = unresolvedWarnings(tags, location);
   return { payload, tags, location, ...(warnings.length > 0 ? { warnings } : {}) };
@@ -355,20 +354,6 @@ export async function createItemFull(client: HomeboxClient, token: string, input
   return { ...prepared, dryRun: false, itemId, item, photo, ...(errors.length > 0 ? { errors } : {}) };
 }
 
-/** Homebox drops some fields on POST, so they are saved with a follow-up update. */
-export async function createItem(client: HomeboxClient, token: string, body: JsonObject): Promise<unknown> {
-  const { itemId, item, detailsError } = await createEntityWithExtras(client, token, body);
-  if (detailsError) {
-    const missing = Object.keys(splitCreatePayload(body).extra).join(", ");
-    throw new HomeboxMcpError(
-      detailsError.kind,
-      `Homebox created item ${itemId} but did not save ${missing}: ${detailsError.message} Do not create the item again. Set these fields with homebox_update_item and this item ID.`,
-      detailsError.status,
-    );
-  }
-  return item;
-}
-
 /** Once the POST succeeds, later failures are returned with the item ID, because a blind retry would create a duplicate. */
 async function createEntityWithExtras(client: HomeboxClient, token: string, payload: JsonObject): Promise<CreatedEntity> {
   const { core, extra } = splitCreatePayload(payload);
@@ -386,7 +371,7 @@ async function createEntityWithExtras(client: HomeboxClient, token: string, payl
 }
 
 function splitCreatePayload(payload: JsonObject): { core: JsonObject; extra: JsonObject } {
-  // Homebox silently ignores any other key on POST, so the rest must go through PUT.
+  // Homebox silently ignores any other key on POST, so the rest is saved with a follow-up PUT.
   const coreKeys = new Set(["name", "description", "quantity", "parentId", "locationId", "manufacturer", "modelNumber", "entityTypeId", "tagIds"]);
   const core: JsonObject = {};
   const extra: JsonObject = {};
@@ -421,28 +406,7 @@ async function resolveFileSource(input: PhotoUploadInput, client: HomeboxClient)
   if (input.base64 && input.fileName) {
     return { source: "base64", ...(await client.validateBase64Photo(input.base64, input.fileName, input.contentType)) };
   }
-  throw new HomeboxMcpError("validation", "Provide imageUrl, filePath (local file), or base64 with fileName.");
-}
-
-export async function uploadPrimaryPhoto(client: HomeboxClient, token: string, input: PhotoUploadInput): Promise<PhotoUploadResult> {
-  const warnings: string[] = [];
-  const attachments = asRecords(await client.listAttachments(token, input.itemId));
-  const photoCount = attachments.filter(isPhotoAttachment).length;
-  if (photoCount >= 3) warnings.push(`item already has ${photoCount} photo attachments; consider homebox_cleanup_duplicate_photos or homebox_ensure_primary_photo to avoid duplicates`);
-
-  const resolved = await resolveFileSource(input, client);
-  try {
-    assertImage(resolved);
-    throwIfAborted();
-    const knownAttachmentIds = attachmentIds(attachments);
-    const uploadResponse = resolved.filePath
-      ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolved.fileName, contentType: resolved.contentType, primary: true, knownAttachmentIds })
-      : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolved.fileName, base64: resolved.base64 as string, contentType: resolved.contentType, primary: true, knownAttachmentIds });
-    const attachment = await resolveUploadedAttachment(client, token, input.itemId, attachments, uploadResponse, resolved);
-    return { itemId: input.itemId, primary: true, source: resolved.source, url: resolved.url, fileName: resolved.fileName, contentType: resolved.contentType, contentLength: resolved.contentLength, attachment, warnings };
-  } finally {
-    await resolved.cleanup?.();
-  }
+  throw new HomeboxMcpError("validation", "fileName is required with base64.");
 }
 
 function attachmentIds(attachments: JsonObject[]): string[] {
@@ -462,7 +426,7 @@ async function resolveUploadedAttachment(client: HomeboxClient, token: string, i
   }
 
   const beforeIds = new Set(attachmentIds(before));
-  const current = asRecords(hasList ? response?.attachments : await client.listAttachments(token, itemId));
+  const current = asRecords(hasList ? response?.attachments : await client.listEntityAttachments(token, itemId));
   const candidateIds: string[] = [];
   for (const attachment of current) {
     const id = readId(attachment);
@@ -484,121 +448,86 @@ async function contentHash(client: HomeboxClient, photo: ResolvedPhotoSource): P
   return photo.sha256;
 }
 
-export async function replacePrimaryPhoto(client: HomeboxClient, token: string, input: ReplacePrimaryPhotoInput): Promise<ReplacePrimaryPhotoResult> {
-  const deletePrevious = input.deletePreviousPrimary !== false;
-  const attachments = asRecords(await client.listAttachments(token, input.itemId));
-  const previousPrimaryAttachmentIds = attachments.filter(isPrimaryAttachment).map(readId).filter((id): id is string => Boolean(id));
-  const uploaded = await uploadPrimaryPhoto(client, token, { ...input });
-  const uploadedId = readId(toRecord(uploaded.attachment));
-  const deletedPreviousPrimaryIds: string[] = [];
+/** Makes a photo the primary one. A photo that the item already has is reused, and nothing is deleted. */
+export async function setPrimaryPhoto(client: HomeboxClient, token: string, input: SetPrimaryPhotoInput): Promise<SetPrimaryPhotoResult> {
+  const sources = [input.attachmentId, input.imageUrl, input.filePath, input.base64].filter((source) => source !== undefined);
+  if (sources.length !== 1) throw new HomeboxMcpError("validation", "Provide exactly one photo source: attachmentId, imageUrl, filePath or base64 with fileName.");
 
-  if (deletePrevious) {
-    for (const id of previousPrimaryAttachmentIds) {
-      throwIfAborted();
-      if (id === uploadedId) continue;
-      await client.deleteAttachment(token, input.itemId, id);
-      deletedPreviousPrimaryIds.push(id);
-    }
-  }
-
-  return { ...uploaded, previousPrimaryAttachmentIds, deletedPreviousPrimaryIds };
+  const attachments = asRecords(await client.listEntityAttachments(token, input.itemId));
+  const result = input.attachmentId
+    ? await makePrimary(client, token, input.itemId, attachments, input.attachmentId)
+    : await ensurePhoto(client, token, input, attachments, { primary: true, compareAll: true });
+  const previousPrimaryAttachmentIds = attachmentIds(attachments.filter(isPrimaryAttachment)).filter((id) => id !== result.primaryAttachmentId);
+  return { ...result, previousPrimaryAttachmentIds };
 }
 
-export function ensurePrimaryPhoto(client: HomeboxClient, token: string, input: EnsurePrimaryPhotoInput): Promise<EnsurePrimaryPhotoResult> {
-  return ensurePhoto(client, token, input, true);
+async function makePrimary(client: HomeboxClient, token: string, itemId: string, attachments: JsonObject[], attachmentId: string, fileName?: string): Promise<EnsuredPhoto> {
+  const existing = attachments.find((attachment) => readId(attachment) === attachmentId);
+  if (!existing) throw new HomeboxMcpError("not_found", `Item ${itemId} has no attachment ${attachmentId}. Nothing was changed.`);
+  if (!isPhotoAttachment(existing)) throw new HomeboxMcpError("validation", `Attachment ${attachmentId} is not a photo, so it cannot be the primary photo. Nothing was changed.`);
+  const update = { title: readString(existing.title) || fileName || "photo", type: "photo", primary: true };
+  await client.updateEntityAttachment(token, itemId, attachmentId, update);
+  return { itemId, primary: true, source: "existing", fileName: update.title, attachment: { ...existing, ...update }, reused: true, primaryAttachmentId: attachmentId };
 }
 
-function ensureItemPhoto(client: HomeboxClient, token: string, itemId: string, item: ItemWorkflowInput): Promise<EnsurePrimaryPhotoResult> {
+async function ensureItemPhoto(client: HomeboxClient, token: string, itemId: string, item: ItemWorkflowInput): Promise<EnsuredPhoto> {
+  const attachments = asRecords(await client.listEntityAttachments(token, itemId));
   return ensurePhoto(
     client,
     token,
     { itemId, imageUrl: item.photoUrl, fileName: item.photoFileName, contentType: item.photoContentType },
-    item.photoIsPrimary !== false,
+    attachments,
+    { primary: item.photoIsPrimary !== false, compareAll: false },
   );
 }
 
-async function ensurePhoto(client: HomeboxClient, token: string, input: EnsurePrimaryPhotoInput, primary: boolean): Promise<EnsurePrimaryPhotoResult> {
-  const dedupeMode = input.dedupe === false ? "none" : input.dedupeMode ?? "name-and-hash";
-  const attachments = asRecords(await client.listAttachments(token, input.itemId));
+/**
+ * Uploads a photo unless the item already has it. The content decides, and photos with the same title are compared first.
+ * `compareAll` also reads the photos that have another title.
+ */
+async function ensurePhoto(
+  client: HomeboxClient,
+  token: string,
+  input: PhotoUploadInput,
+  attachments: JsonObject[],
+  { primary, compareAll }: { primary: boolean; compareAll: boolean },
+): Promise<EnsuredPhoto> {
+  const { itemId } = input;
   const warnings: string[] = [];
-
   const resolved = await resolveFileSource(input, client);
   try {
-    assertImage({ contentType: resolved.contentType, fileName: resolved.fileName });
-    const resolvedFile = { fileName: resolved.fileName, contentType: resolved.contentType, contentLength: resolved.contentLength, url: resolved.url };
+    const { fileName, contentType, contentLength, url } = resolved;
+    assertImage({ contentType, fileName });
+    const file = { url, fileName, contentType, contentLength };
 
-    let existingId: string | undefined;
-    if (dedupeMode !== "none") {
-      const photos = attachments.filter(isPhotoAttachment);
-      if (dedupeMode === "name" || dedupeMode === "name-and-hash") {
-        const candidates = photos.filter((att) => readString(att.title) === resolvedFile.fileName);
-        // Versions up to 0.4.0 cleared the title of a reused photo, so untitled photos are compared by content.
-        if (dedupeMode === "name-and-hash") candidates.push(...photos.filter((att) => !readString(att.title)));
-        for (const att of candidates) {
-          throwIfAborted();
-          const attId = readId(att);
-          if (!attId) continue;
-          if (dedupeMode === "name") {
-            existingId = attId;
-            warnings.push(`reused existing attachment by title: ${resolvedFile.fileName}`);
-            break;
-          }
-          const downloadedHash = await client.hashEntityAttachment(token, input.itemId, attId).catch(() => undefined);
-          if (downloadedHash === await contentHash(client, resolved)) {
-            existingId = attId;
-            warnings.push(`reused existing attachment by ${readString(att.title) ? "title and content hash" : "content hash"}: ${resolvedFile.fileName}`);
-            break;
-          }
-          if (downloadedHash && readString(att.title)) warnings.push(`title matched but content differs: ${resolvedFile.fileName}`);
-        }
-      }
-      if (!existingId && dedupeMode === "hash") {
-        const targetHash = await contentHash(client, resolved);
-        for (const att of photos) {
-          throwIfAborted();
-          const attId = readId(att);
-          if (!attId) continue;
-          const downloadedHash = await client.hashEntityAttachment(token, input.itemId, attId).catch(() => undefined);
-          if (!downloadedHash) continue;
-          if (downloadedHash === targetHash) {
-            existingId = attId;
-            warnings.push(`reused existing attachment by content hash: ${att.title ?? attId}`);
-            break;
-          }
-        }
-      }
-    }
-
-    let resultAttachment: unknown;
-    let primaryAttachmentId: string | undefined;
-    if (existingId) {
+    const photos = attachments.filter(isPhotoAttachment);
+    const sameTitle = photos.filter((photo) => readString(photo.title) === fileName);
+    // Versions up to 0.4.0 cleared the title of a reused photo, so untitled photos are always compared.
+    const others = photos.filter((photo) => !sameTitle.includes(photo) && (compareAll || !readString(photo.title)));
+    for (const photo of [...sameTitle, ...others]) {
       throwIfAborted();
-      const existing = attachments.find((a) => readId(a) === existingId);
-      if (!primary) {
-        // The photo is already there. It stays the primary photo if it is one.
-        const isPrimary = isPrimaryAttachment(existing ?? {});
-        return { itemId: input.itemId, primary: isPrimary, source: "existing", ...resolvedFile, attachment: existing, warnings, reused: true, primaryAttachmentId: isPrimary ? existingId : undefined };
+      const id = readId(photo);
+      if (!id) continue;
+      const storedHash = await client.hashEntityAttachment(token, itemId, id).catch(() => undefined);
+      if (storedHash !== await contentHash(client, resolved)) {
+        if (storedHash && sameTitle.includes(photo)) warnings.push(`title matched but content differs: ${fileName}`);
+        continue;
       }
-      const update = { title: readString(existing?.title) || resolvedFile.fileName, type: "photo", primary: true };
-      await client.updateEntityAttachment(token, input.itemId, existingId, update);
-      resultAttachment = { ...existing, ...update };
-      primaryAttachmentId = existingId;
-      if (input.cleanupDuplicates) await cleanupDuplicatePhotos(client, token, { itemId: input.itemId });
-      return { itemId: input.itemId, primary: true, source: "existing", url: resolvedFile.url, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, contentLength: resolvedFile.contentLength, attachment: resultAttachment, warnings, reused: true, primaryAttachmentId };
+      throwIfAborted();
+      warnings.push(`reused existing attachment by ${sameTitle.includes(photo) ? "title and content hash" : "content hash"}: ${fileName}`);
+      if (primary) return { ...await makePrimary(client, token, itemId, attachments, id, fileName), ...file, warnings };
+      // The photo is already there. It stays the primary photo if it is one.
+      const isPrimary = isPrimaryAttachment(photo);
+      return { itemId, primary: isPrimary, source: "existing", ...file, attachment: photo, warnings, reused: true, primaryAttachmentId: isPrimary ? id : undefined };
     }
 
     throwIfAborted();
-    const knownAttachmentIds = attachmentIds(attachments);
-    const uploadResponse = resolved.filePath
-      ? await client.uploadAttachment({ token, itemId: input.itemId, filePath: resolved.filePath, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, primary, knownAttachmentIds })
-      : await client.uploadAttachment({ token, itemId: input.itemId, fileName: resolvedFile.fileName, base64: resolved.base64 as string, contentType: resolvedFile.contentType, primary, knownAttachmentIds });
-    const attachment = await resolveUploadedAttachment(client, token, input.itemId, attachments, uploadResponse, resolved);
-    resultAttachment = attachment;
+    const upload = { token, entityId: itemId, fileName, contentType, primary, knownAttachmentIds: attachmentIds(attachments) };
+    const uploadResponse = await client.uploadEntityAttachment({ ...upload, ...(resolved.filePath ? { filePath: resolved.filePath } : { base64: resolved.base64 }) });
+    const attachment = await resolveUploadedAttachment(client, token, itemId, attachments, uploadResponse, resolved);
     // Homebox makes the first photo of an item the primary one, even when the upload does not ask for it.
     const isPrimary = primary || isPrimaryAttachment(toRecord(attachment) ?? {});
-    primaryAttachmentId = isPrimary ? readId(toRecord(attachment)) : undefined;
-    if (input.cleanupDuplicates) await cleanupDuplicatePhotos(client, token, { itemId: input.itemId });
-    return { itemId: input.itemId, primary: isPrimary, source: resolved.source, url: resolvedFile.url, fileName: resolvedFile.fileName, contentType: resolvedFile.contentType, contentLength: resolvedFile.contentLength, attachment: resultAttachment, warnings, reused: false, primaryAttachmentId };
+    return { itemId, primary: isPrimary, source: resolved.source, ...file, attachment, warnings, reused: false, primaryAttachmentId: isPrimary ? readId(toRecord(attachment)) : undefined };
   } finally {
     await resolved.cleanup?.();
   }
@@ -606,10 +535,11 @@ async function ensurePhoto(client: HomeboxClient, token: string, input: EnsurePr
 
 export async function cleanupDuplicatePhotos(client: HomeboxClient, token: string, input: { itemId: string; keepPrimary?: boolean }): Promise<CleanupDuplicatePhotosResult> {
   const keepPrimary = input.keepPrimary !== false;
-  const attachments = asRecords(await client.listAttachments(token, input.itemId));
+  const attachments = asRecords(await client.listEntityAttachments(token, input.itemId));
   const photos = attachments.filter(isPhotoAttachment);
   const warnings: string[] = [];
   const deletedAttachmentIds: string[] = [];
+  const failedAttachmentIds: string[] = [];
 
   const groups = new Map<string, Array<{ id?: string; title?: string }>>();
   for (const att of photos) {
@@ -651,18 +581,28 @@ export async function cleanupDuplicatePhotos(client: HomeboxClient, token: strin
       }) : [...matches];
       for (const entry of sorted.slice(1)) {
         if (!entry.id) continue;
-        await client.deleteAttachment(token, input.itemId, entry.id);
-        deletedAttachmentIds.push(entry.id);
+        throwIfAborted();
+        // One failure must not hide what was already deleted.
+        try {
+          await client.deleteEntityAttachment(token, input.itemId, entry.id);
+          deletedAttachmentIds.push(entry.id);
+        } catch (error) {
+          throwIfAborted();
+          failedAttachmentIds.push(entry.id);
+          warnings.push(`could not delete duplicate ${entry.id}, which is still attached: ${toSafeError(error).message}`);
+        }
       }
       if (matches.length > 1) warnings.push(`confirmed duplicate photo hash ${hash.slice(0, 12)}… in group`);
     }
   }
   if (duplicateGroups > 0) warnings.push(`found ${duplicateGroups} duplicate photo group(s); deleted ${deletedAttachmentIds.length} duplicate attachment(s)`);
-  const remaining = deletedAttachmentIds.length > 0 ? asRecords(await client.listAttachments(token, input.itemId)) : attachments;
+  const remaining = deletedAttachmentIds.length > 0
+    ? await client.listEntityAttachments(token, input.itemId).then(asRecords, () => attachments.filter((attachment) => !deletedAttachmentIds.includes(readId(attachment) ?? "")))
+    : attachments;
   const keptPrimary = remaining.find(isPrimaryAttachment);
   const keptPrimaryAttachmentId = keptPrimary ? readId(keptPrimary) : undefined;
 
-  return { itemId: input.itemId, keptPrimaryAttachmentId, deletedAttachmentIds, duplicateGroups, warnings };
+  return { itemId: input.itemId, keptPrimaryAttachmentId, deletedAttachmentIds, failedAttachmentIds, duplicateGroups, warnings };
 }
 
 export async function upsertItemsBulk(client: HomeboxClient, token: string, input: BulkUpsertInput): Promise<BulkUpsertResult> {
@@ -678,7 +618,6 @@ export async function upsertItemsBulk(client: HomeboxClient, token: string, inpu
     const fullItem: ItemWorkflowInput = {
       ...item,
       locationId: item.locationId ?? (item.locationName ? undefined : input.locationId),
-      locationOverrideId: item.locationOverrideId ?? input.locationOverrideId,
       locationName: item.locationName ?? input.locationName,
       createMissingTags: item.createMissingTags ?? input.createMissingTags,
       createMissingLocation: item.createMissingLocation ?? input.createMissingLocation,
@@ -694,9 +633,10 @@ export async function upsertItemsBulk(client: HomeboxClient, token: string, inpu
       if (existing) claimedIds.add(existing.itemId);
       const prepared = await prepareItem(client, token, fullItem, lookups);
       warnings.push(...(prepared.warnings ?? []));
-      const warningOutput = warnings.length > 0 ? { warnings } : {};
       const current = existing ? await client.getEntity(token, existing.itemId) : undefined;
-      if (current && input.tagMode !== "replace") keepCurrentTags(prepared.payload, current);
+      if (current && input.tagMode === "replace") warnings.push(...replaceTags(prepared, item));
+      else if (current) keepCurrentTags(prepared.payload, current);
+      const warningOutput = warnings.length > 0 ? { warnings } : {};
       if (dryRun) {
         (existing ? result.updated : result.created).push({ index, matchedBy: existing?.matchedBy, itemId: existing?.itemId, payload: prepared.payload, tags: prepared.tags, location: prepared.location, ...warningOutput });
         continue;
@@ -730,6 +670,15 @@ function keepCurrentTags(payload: JsonObject, current: JsonObject): void {
   payload.tagIds = [...new Set([...currentIds, ...payload.tagIds])];
 }
 
+/** An empty list removes all tags. Labels that do not exist keep them, so that a typo cannot remove every tag. */
+function replaceTags({ payload, tags }: PreparedItem, item: ItemWorkflowInput): string[] {
+  const given = [item.labels, item.tagIds].filter((list) => list !== undefined);
+  if (payload.tagIds !== undefined || given.length === 0 || tags.toCreate.length > 0) return [];
+  if (given.some((list) => list.length > 0)) return ["None of the labels exists, so the item keeps its current tags."];
+  payload.tagIds = [];
+  return [];
+}
+
 async function uploadBulkPhoto(
   client: HomeboxClient,
   token: string,
@@ -746,7 +695,7 @@ async function uploadBulkPhoto(
 }
 
 function buildItemPayload(input: ItemWorkflowInput, tagIds: string[]): JsonObject {
-  const body: JsonObject = { ...input.body };
+  const body: JsonObject = {};
   setDefined(body, "name", input.name);
   setDefined(body, "description", input.description);
   setDefined(body, "quantity", input.quantity);
@@ -767,11 +716,11 @@ function buildItemPayload(input: ItemWorkflowInput, tagIds: string[]): JsonObjec
   setDefined(body, "soldPrice", input.soldPrice);
   setDefined(body, "soldNotes", input.soldNotes);
   setDefined(body, "notes", input.notes);
-  setDefined(body, "locationId", input.locationOverrideId);
+  setDefined(body, "entityTypeId", input.entityTypeId);
   if (tagIds.length > 0) body.tagIds = tagIds;
 
   const fields = workflowFields(input);
-  if (fields.length > 0) body.fields = mergeFields(Array.isArray(body.fields) ? body.fields : [], fields);
+  if (fields.length > 0) body.fields = fields;
   return body;
 }
 
@@ -884,11 +833,6 @@ function workflowFields(input: ItemWorkflowInput): JsonObject[] {
     if (field) fields.push(field);
   }
   return fields;
-}
-
-function mergeFields(existing: unknown[], incoming: JsonObject[]): unknown[] {
-  const names = new Set(incoming.map((field) => key(readName(field))).filter(Boolean));
-  return [...existing.filter((field) => !names.has(key(readName(toRecord(field) ?? {})))), ...incoming];
 }
 
 function textField(name: string, value: unknown): JsonObject | undefined {

@@ -10,10 +10,10 @@ import { startFakeHomebox, type FakeHomebox } from "../support/fake-homebox.js";
 
 /** Tools that Homebox serves per user or without a login, so a collection has no meaning for them. */
 const TOOLS_WITHOUT_COLLECTION = [
-  "homebox_accept_group_invitation",
+  "homebox_accept_collection_invitation",
   "homebox_change_password",
   "homebox_create_api_key",
-  "homebox_create_group",
+  "homebox_create_collection",
   "homebox_create_qr_code",
   "homebox_delete_api_key",
   "homebox_delete_user_self",
@@ -25,12 +25,12 @@ const TOOLS_WITHOUT_COLLECTION = [
   "homebox_list_currencies",
   "homebox_login",
   "homebox_logout",
-  "homebox_logout_all_homebox",
-  "homebox_logout_homebox",
   "homebox_refresh_session",
   "homebox_register_token",
   "homebox_register_user",
   "homebox_reset_password",
+  "homebox_revoke_all_tokens",
+  "homebox_revoke_token",
   "homebox_search_from_barcode",
   "homebox_status",
   "homebox_update_user_self",
@@ -45,7 +45,7 @@ let cabin: string;
 beforeEach(async () => {
   homebox = await startFakeHomebox();
   cabin = homebox.addCollection("Cabin");
-  server = await startServer({ homeboxBaseUrl: homebox.url, host: "127.0.0.1", port: 0, mcpPath: "/mcp", timeoutMs: 5_000, maxUploadBytes: 1024, maxDownloadBytes: 1024 });
+  server = await startServer({ homeboxBaseUrl: homebox.url, host: "127.0.0.1", port: 0, mcpPath: "/mcp", timeoutMs: 5_000, maxUploadBytes: 1024, maxDownloadBytes: 1024, toolProfile: "full" });
   mcp = new Client({ name: "collections-test", version: "1.0.0" });
   await mcp.connect(new StreamableHTTPClientTransport(new URL(server.url)));
 });
@@ -63,8 +63,8 @@ const names = (entities: Array<{ name: string }>): string[] => entities.map((ent
 
 describe("collection scope", () => {
   it("lists only the items of the requested collection", async () => {
-    await call("homebox_create_item", { body: { name: "Drill" } });
-    await call("homebox_create_item", { collectionId: cabin, body: { name: "Axe" } });
+    await call("homebox_create_item", { name: "Drill" });
+    await call("homebox_create_item", { collectionId: cabin, name: "Axe" });
 
     const [fallback, scoped] = [await call("homebox_list_items", {}), await call("homebox_list_items", { collectionId: cabin })];
 
@@ -73,14 +73,14 @@ describe("collection scope", () => {
   });
 
   it("sends no collection header when collectionId is omitted", async () => {
-    await call("homebox_create_item_full", { name: "Drill", notes: "n", locationName: "Garage" });
+    await call("homebox_create_item", { name: "Drill", notes: "n", locationName: "Garage" });
 
     expect(names(homebox.items())).toEqual(["Drill"]);
     expect(sentCollections()).toEqual([undefined]);
   });
 
   it("keeps every step of an item workflow in the requested collection", async () => {
-    const result = await call("homebox_create_item_full", {
+    const result = await call("homebox_create_item", {
       collectionId: cabin,
       name: "Axe",
       notes: "n",
@@ -98,11 +98,11 @@ describe("collection scope", () => {
 
   it("matches a bulk import only against the requested collection", async () => {
     const items = [{ name: "Axe", externalAssetId: "AE-1", orderId: "O-1" }];
-    await call("homebox_import_items_bulk", { items });
+    await call("homebox_upsert_items_bulk", { items });
     homebox.requests.length = 0;
 
-    const first = await call("homebox_import_items_bulk", { collectionId: cabin, items });
-    const second = await call("homebox_import_items_bulk", { collectionId: cabin, items });
+    const first = await call("homebox_upsert_items_bulk", { collectionId: cabin, items });
+    const second = await call("homebox_upsert_items_bulk", { collectionId: cabin, items });
 
     expect(first.structuredContent).toMatchObject({ created: [{ index: 0 }], updated: [], errors: [] });
     expect(second.structuredContent).toMatchObject({ created: [], updated: [{ matchedBy: "externalAssetId" }], errors: [] });
@@ -111,10 +111,10 @@ describe("collection scope", () => {
   });
 
   it("uploads attachments and sends generic requests to the requested collection", async () => {
-    await call("homebox_create_item", { collectionId: cabin, body: { name: "Axe" } });
-    const entityId = homebox.items(cabin)[0]?.id;
+    await call("homebox_create_item", { collectionId: cabin, name: "Axe" });
+    const itemId = homebox.items(cabin)[0]?.id;
 
-    const upload = await call("homebox_upload_entity_attachment", { collectionId: cabin, entityId, fileName: "a.txt", base64: "aGVsbG8=" });
+    const upload = await call("homebox_upload_attachment", { collectionId: cabin, itemId, fileName: "a.txt", base64: "aGVsbG8=" });
     const generic = await call("homebox_api_request", { collectionId: cabin, path: "/api/v1/groups" });
 
     expect(upload.isError).not.toBe(true);
@@ -126,7 +126,7 @@ describe("collection scope", () => {
   it("keeps parallel calls for different collections apart", async () => {
     await Promise.all(
       Array.from({ length: 10 }, (_, index) =>
-        call("homebox_create_item_full", { ...(index % 2 ? { collectionId: cabin } : {}), name: index % 2 ? "Axe" : "Drill", notes: "n" })),
+        call("homebox_create_item", { ...(index % 2 ? { collectionId: cabin } : {}), name: index % 2 ? "Axe" : "Drill", notes: "n" })),
     );
 
     expect(names(homebox.items())).toEqual(Array(5).fill("Drill"));
@@ -134,7 +134,7 @@ describe("collection scope", () => {
   });
 
   it("deletes the requested collection and not the default one", async () => {
-    const result = await call("homebox_delete_group", { collectionId: cabin, confirm: true });
+    const result = await call("homebox_delete_collection", { collectionId: cabin, confirm: true });
 
     expect(result.isError).not.toBe(true);
     const left = await call("homebox_list_collections", {});
@@ -147,7 +147,7 @@ describe("collection errors", () => {
     const result = await call("homebox_list_items", { collectionId: "Cabin" });
 
     expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.content)).toContain("collectionId must be a collection UUID from homebox_list_collections.");
+    expect(JSON.stringify(result.content)).toContain("collectionId must be a collection UUID. Get it from homebox_list_collections.");
     expect(homebox.requests).toEqual([]);
   });
 
@@ -156,7 +156,7 @@ describe("collection errors", () => {
     const result = await call("homebox_list_items", { collectionId: foreign });
 
     expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.content)).toContain(`Homebox denied access to collection ${foreign} (403)`);
+    expect(JSON.stringify(result.content)).toContain(`Homebox denied access to collection ${foreign} (403). Check the collection ID.`);
   });
 });
 

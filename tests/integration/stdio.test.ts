@@ -58,6 +58,10 @@ describe("stdio MCP server", () => {
         json(response, 200, []);
         return;
       }
+      if (request.method === "GET" && request.path === "/api/v1/users/self") {
+        json(response, 200, { item: { id: "user-1" } });
+        return;
+      }
       json(response, 404, { error: "not found" });
     });
 
