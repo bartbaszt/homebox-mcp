@@ -1,41 +1,11 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { readdir, readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
-import type { AppConfig } from "../../src/config.js";
-import { createMcpServer, createRuntime } from "../../src/server.js";
 import { selectTools, type ToolName } from "../../src/tool-catalog.js";
-
-type JsonSchema = { type?: string; description?: string; properties?: Record<string, JsonSchema>; [key: string]: unknown };
-
-interface ListedTool {
-  name: string;
-  title?: string;
-  description?: string;
-  inputSchema: JsonSchema;
-  outputSchema?: JsonSchema;
-  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean };
-}
-
-interface Surface {
-  tools: ListedTool[];
-  instructions: string;
-}
+import { type JsonSchema, surface, surfaceVariants } from "../support/tool-list.js";
 
 const TOOL_NAME = /\bhomebox_([a-z_]+)/g;
 const repository = new URL("../../", import.meta.url);
-
-const switches: Array<[string, Partial<AppConfig>, boolean]> = [
-  ["no switch", {}, false],
-  ["read-only", { readOnly: true }, false],
-  ["no destructive tools", { allowDestructive: false }, false],
-  ["no external URLs", { allowExternalUrls: false }, false],
-  ["every switch", { readOnly: true, allowDestructive: false, allowExternalUrls: false }, false],
-  ["an OAuth connection", {}, true],
-];
-const profiles = ["standard", "extended", "full", "attachments"] as const;
-const variants = profiles.flatMap((toolProfile) => switches.map(([label, config, oauth]) => ({ label: `${toolProfile} with ${label}`, config: { ...config, toolProfile }, oauth })));
 
 describe("tool surface", () => {
   it("gives every tool of the catalog a complete contract", async () => {
@@ -62,7 +32,7 @@ describe("tool surface", () => {
     expect(writes).toEqual(["homebox_login", "homebox_logout", "homebox_refresh_session", "homebox_register_token", "homebox_revoke_all_tokens", "homebox_revoke_token"]);
   });
 
-  it.each(variants)("names only tools that are offered: $label", async ({ config, oauth }) => {
+  it.each(surfaceVariants)("names only tools that are offered: $label", async ({ config, oauth }) => {
     const { tools, instructions } = await surface(config, oauth);
     const offered = new Set(tools.map((tool) => tool.name));
     expect(offered.size).toBeGreaterThan(0);
@@ -134,31 +104,6 @@ describe("tool surface", () => {
   });
 });
 
-/** Lists the tools and instructions without HTTP, because the variants multiply. */
-async function surface(config: Partial<AppConfig>, oauth = false): Promise<Surface> {
-  const state = createRuntime({ ...baseConfig, ...config });
-  const connection = oauth ? { current: state.sessions.get(state.sessions.set({ token: "hb_oauth" }).sessionKey) } : undefined;
-  const server = createMcpServer(state, connection);
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  const client = new Client({ name: "homebox-tool-surface-test", version: "0.1.0" });
-  await client.connect(clientTransport);
-  const { tools } = await client.listTools();
-  const instructions = client.getInstructions() ?? "";
-  await client.close();
-  return { tools: tools as ListedTool[], instructions };
-}
-
 function describes(schema: JsonSchema): boolean {
   return Boolean(schema.description?.trim());
 }
-
-const baseConfig: AppConfig = {
-  homeboxBaseUrl: "http://127.0.0.1:9999",
-  host: "127.0.0.1",
-  port: 0,
-  mcpPath: "/mcp",
-  timeoutMs: 5_000,
-  maxUploadBytes: 1024 * 1024,
-  maxDownloadBytes: 1024 * 1024,
-};

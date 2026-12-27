@@ -82,6 +82,7 @@ Coverage:
 - Merged tools (`tests/integration/merged-tools.test.ts`): the parameters choose the right Homebox endpoint, and invalid combinations fail before any request.
 - Confirmation gate: destructive tools reject calls without `confirm=true` before any Homebox request, and `homebox_api_request` gates each of POST, PUT, PATCH and DELETE.
 - Tool surface: every tool is listed once with a description for itself and for each parameter, a strict input schema and annotations. Descriptions and server instructions name only tools that the connection offers. The tables in `docs/API-COVERAGE.md` match the tool catalog, and no document names a tool that does not exist.
+- Tool definition lint (`tests/integration/tdqs.test.ts`): see [Tool Definition Quality Score](#tool-definition-quality-score).
 - Tool profiles (`tests/integration/tool-profiles.test.ts`): the exact tools per profile, the effect of read-only mode, `HOMEBOX_MCP_ALLOW_DESTRUCTIVE`, `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS` and OAuth, the include and exclude lists, and startup errors for unknown and replaced names.
 - `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false` and read-only mode (`tests/integration/no-destructive.test.ts`, `read-only.test.ts`) also block requests in the Homebox client, including unusual spellings of a path.
 - `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false` (`tests/integration/external-urls.test.ts`) covers photo URLs, notifiers, ZIP import and external links. A link is not followed on download, save or comparison, while a redirect for a stored file is.
@@ -94,6 +95,23 @@ Coverage:
 - Local photo root containment, size bounds, and JPEG/PNG/WebP/HEIC magic-byte validation for file/base64 sources; HEIC/HEIF input is normalized to JPEG in a worker, with pixel-limit, missing-dimensions and timeout cases, photo `filePath` uploads stream, and streamed download saves remove partial files on failure.
 - SSRF rejection for private redirects, IPv4-mapped/NAT64/6to4/reserved IPv6 ranges, and canonical generic API paths.
 - OAuth body limits, client/token quotas, grant-unique SSE principals, persisted legacy-principal migration, and startup/listen failures.
+
+## Tool Definition Quality Score
+
+[TDQS](https://tdqs.dev) rates how well tool definitions help an agent to choose and call a tool. The package `mcp-tdqs` provides two checks.
+
+**Lint** is part of `npm test`, needs no model and no network, and covers every profile with every safety switch and with OAuth. It fails for a missing description, a description that equals the name or title, missing annotations, parameters without a description, and a tool that needs much more input than another one. The lint compares only the shape of the input, so it also reports tools whose tasks do not overlap. Such tools are listed in `COSTLY_ON_PURPOSE` in the test. Before you add a name there, check that no simpler tool does the same task. Tools without an output schema are only a note and do not fail the test.
+
+**Score** is optional and never runs in CI. It sends the tool definitions, but no Homebox data, to a model that you choose, with one request per tool and one for the whole set. The provider may charge for them. Any OpenAI-compatible endpoint works:
+
+```powershell
+$env:TDQS_BASE_URL = "https://provider.example/v1"
+$env:TDQS_API_KEY = "<key>"
+$env:TDQS_MODEL = "<model>"
+npm run score:tdqs
+```
+
+The command rates the `standard` profile, or the one in `HOMEBOX_MCP_TOOL_PROFILE`, and fails below tier B. Compare results only when they come from the same model.
 
 ## Real E2E
 
