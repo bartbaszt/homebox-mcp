@@ -19,86 +19,62 @@ afterEach(async () => {
 });
 
 describe("MCP tool contracts", () => {
-  it("publishes strict v0.27 create/patch schemas and destructive annotations", async () => {
+  it("publishes strict input schemas and the hints that clients use for approvals", async () => {
     const { client } = await connectClient();
     const listed = await client.request({ method: "tools/list", params: {} }, ListToolsResultSchema);
     const tools = listed.tools as unknown as ListedTool[];
 
-    const create = tool(tools, "homebox_create_item");
-    const createBody = nestedObjectSchema(create.inputSchema, "body");
-    expect(create.inputSchema.additionalProperties).toBe(false);
-    expect(createBody.additionalProperties).toBe(false);
-    expect(Object.keys(createBody.properties ?? {}).sort()).toEqual([
-      "archived",
-      "assetId",
-      "description",
-      "entityTypeId",
-      "insured",
-      "locationId",
-      "manufacturer",
-      "modelNumber",
-      "name",
-      "parentId",
-      "quantity",
-      "syncChildEntityLocations",
-      "syncChildItemsLocations",
-      "tagIds",
-    ]);
-    expect(createBody.required).toContain("name");
-    expect(createBody.properties?.quantity?.minimum).toBe(0);
-    expect(createBody.properties).not.toHaveProperty("purchasePrice");
-    expect(create.description).toContain("homebox_create_item_full");
+    for (const entry of tools) expect(entry.inputSchema.additionalProperties, entry.name).toBe(false);
 
-    for (const name of ["homebox_patch_item", "homebox_patch_entity"]) {
-      const patchTool = tool(tools, name);
-      const patch = nestedObjectSchema(patchTool.inputSchema, "patch");
-      expect(patchTool.inputSchema.additionalProperties).toBe(false);
-      expect(patch.additionalProperties).toBe(false);
-      expect(Object.keys(patch.properties ?? {}).sort()).toEqual(["entityTypeId", "locationId", "parentId", "quantity", "tagIds"]);
-      expect(patch.properties?.quantity?.minimum).toBe(0);
-      expect(patchTool.description).toContain("Requires at least one");
-      expect(patchTool.description).toContain("must never use PATCH");
+    const create = tool(tools, "homebox_create_item").inputSchema;
+    expect(create.required).toEqual(["name"]);
+    expect(create.properties?.quantity?.minimum).toBe(0);
+
+    const update = tool(tools, "homebox_update_item");
+    expect(update.inputSchema.required).toEqual(["itemId", "patch"]);
+    expect(nestedObjectSchema(update.inputSchema, "patch").additionalProperties).toBe(false);
+    expect(update.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+
+    for (const name of ["api_request", "import_inventory_csv", "reset_password", "revoke_all_tokens"]) {
+      expect(tool(tools, `homebox_${name}`).annotations?.destructiveHint, name).toBe(true);
     }
+    expect(tool(tools, "homebox_set_primary_photo").annotations?.destructiveHint).toBe(false);
+    // MCP clients treat a missing hint as destructive, although a download never overwrites a file.
+    expect(tool(tools, "homebox_download_attachment").annotations?.destructiveHint).toBe(false);
 
-    expect(tool(tools, "homebox_api_request").annotations?.destructiveHint).toBe(true);
-    const ensurePhoto = tool(tools, "homebox_ensure_primary_photo");
-    expect(ensurePhoto.annotations?.destructiveHint).toBe(true);
-    expect(ensurePhoto.description).toContain("cleanupDuplicates=true deletes");
-
-    const exportDownload = tool(tools, "homebox_download_group_export_artifact");
-    expect(exportDownload.inputSchema.properties).toHaveProperty("exportId");
-    expect(exportDownload.outputSchema?.properties).toHaveProperty("exportId");
+    const exportDownload = tool(tools, "homebox_download_collection_export");
+    expect(exportDownload.inputSchema.required).toContain("exportId");
     expect(exportDownload.outputSchema?.required).toContain("exportId");
 
     await client.close();
   });
 
-  it("rejects unsupported create/patch fields and empty patches before Homebox", async () => {
+  it.each<[string, string, Record<string, unknown>]>([
+    ["the body parameter of version 0.5", "homebox_create_item", { body: { name: "Drill" } }],
+    ["an unknown item field", "homebox_create_item", { name: "Drill", currency: "EUR" }],
+    ["an unknown field in a patch", "homebox_update_item", { itemId: "entity-1", patch: { fields: [] } }],
+    ["an empty patch", "homebox_update_item", { itemId: "entity-1", patch: {} }],
+    ["an unknown field in a bulk entry", "homebox_upsert_items_bulk", { items: [{ name: "Drill", locationOverrideId: "loc-1" }] }],
+    ["an edit without a change", "homebox_update_tag", { tagId: "tag-1" }],
+  ])("rejects %s before Homebox", async (_case, name, args) => {
     let homeboxRequests = 0;
     const { client } = await connectClient(() => { homeboxRequests += 1; });
 
-    const invalidCalls = [
-      client.callTool({
-        name: "homebox_create_item",
-        arguments: { token: "Bearer test-token", body: { name: "Drill", purchasePrice: 12.34 } },
-      }),
-      client.callTool({
-        name: "homebox_patch_item",
-        arguments: { token: "Bearer test-token", itemId: "entity-1", patch: { notes: "not allowed" } },
-      }),
-      client.callTool({
-        name: "homebox_patch_item",
-        arguments: { token: "Bearer test-token", itemId: "entity-1", patch: {} },
-      }),
-      client.callTool({
-        name: "homebox_patch_entity",
-        arguments: { token: "Bearer test-token", entityId: "entity-1", patch: {} },
-      }),
-    ];
+    const result = await client.callTool({ name, arguments: { token: "Bearer test-token", ...args } });
 
-    for (const result of await Promise.all(invalidCalls)) expect(result.isError).toBe(true);
+    expect(result.isError).toBe(true);
     expect(homeboxRequests).toBe(0);
+    await client.close();
+  });
 
+  it("returns the reason of an error from a tool with an output schema", async () => {
+    const { client } = await connectClient();
+    // The client checks results against the output schemas that it has listed.
+    await client.listTools();
+
+    const result = await client.callTool({ name: "homebox_list_collections", arguments: { token: "Bearer test-token" } });
+
+    expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("Homebox API error (500)") as string }] });
     await client.close();
   });
 
@@ -131,7 +107,7 @@ type ListedTool = {
   description?: string;
   inputSchema: JsonSchema;
   outputSchema?: JsonSchema;
-  annotations?: { destructiveHint?: boolean };
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
 };
 
 function tool(tools: ListedTool[], name: string): ListedTool {
@@ -168,6 +144,7 @@ function testConfig(homeboxBaseUrl: string, apiToken: string): AppConfig {
     port: 0,
     mcpPath: "/mcp",
     apiToken,
+    toolProfile: "full",
     timeoutMs: 5_000,
     maxUploadBytes: 1024 * 1024,
     maxDownloadBytes: 1024 * 1024,

@@ -1,15 +1,21 @@
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 
+import { createRecord, handleRecord, type FakeAnswer } from "./fake-records.js";
 import { json, startMockHomebox, type MockHomeboxRequest, type MockHomeboxServer } from "./mock-homebox.js";
 
 type JsonObject = Record<string, unknown>;
 
-interface EntityType {
+interface EntityType extends JsonObject {
   id: string;
   name: string;
   isLocation: boolean;
   createdAt: string;
+}
+
+interface Tag extends JsonObject {
+  id: string;
+  name: string;
 }
 
 export interface FakeEntity extends JsonObject {
@@ -34,8 +40,12 @@ interface Collection {
   id: string;
   name: string;
   entities: Map<string, FakeEntity>;
-  tags: Array<{ id: string; name: string }>;
+  currency: string;
+  tags: Tag[];
   entityTypes: EntityType[];
+  templates: JsonObject[];
+  notifiers: JsonObject[];
+  maintenance: JsonObject[];
 }
 
 export interface FakeHomebox extends MockHomeboxServer {
@@ -117,8 +127,12 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     const collection: Collection = {
       id,
       name,
+      currency: "USD",
       entities: new Map(),
       tags: [],
+      templates: [],
+      notifiers: [],
+      maintenance: [],
       entityTypes: [
         { id: `item-type-of-${id}`, name: "Item", isLocation: false, createdAt: "2026-01-01T00:00:00Z" },
         { id: `location-type-of-${id}`, name: "Location", isLocation: true, createdAt: "2026-01-01T00:00:01Z" },
@@ -128,6 +142,8 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     return collection;
   };
   const defaultCollection = addCollection("Default");
+  let user: JsonObject = { id: randomUUID(), name: "Test User", email: "user@example.com", isSuperuser: false, defaultGroupId: defaultCollection.id };
+  let settings: JsonObject = { theme: "homebox", language: "en", itemsPerPage: 24 };
 
   const relations = ({ entities, tags }: Collection, body: JsonObject): Pick<FakeEntity, "parent" | "tags"> => {
     const parent = typeof body.parentId === "string" ? entities.get(body.parentId) : undefined;
@@ -175,7 +191,7 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     if (unknown.length > 0) return json(res, 400, { error: `PUT /entities would drop: ${unknown.join(", ")}` });
     if (typeof body.name !== "string" || !body.name) return json(res, 422, { error: "name is required" });
     const fields = (Array.isArray(body.fields) ? body.fields : []) as JsonObject[];
-    if (fields.some((field) => field.type !== "text")) return json(res, 500, { error: "Unknown Error" });
+    if (fields.some((field) => !["text", "number", "boolean", "time"].includes(String(field.type)))) return json(res, 500, { error: "Unknown Error" });
     const scalars = Object.fromEntries(Object.entries(UPDATE_DEFAULTS).map(([name, fallback]) => [name, body[name] ?? fallback]));
     const updated: FakeEntity = {
       ...scalars,
@@ -254,6 +270,31 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     return json(res, 200, { items, page, pageSize, total: matching.length });
   };
 
+  /** Tags, entity types, templates, notifiers and maintenance entries. Undefined when the route is something else. */
+  const handleRecords = (collection: Collection, { method, path, query }: MockHomeboxRequest, body: JsonObject): FakeAnswer | undefined => {
+    const lists: Record<string, JsonObject[]> = {
+      tags: collection.tags,
+      "entity-types": collection.entityTypes,
+      templates: collection.templates,
+      notifiers: collection.notifiers,
+      maintenance: collection.maintenance,
+    };
+    const context = { tags: collection.tags, locations: () => [...collection.entities.values()].filter((entity) => entity.entityType.isLocation) };
+
+    const [, entityId = ""] = /^\/api\/v1\/entities\/([^/]+)\/maintenance$/.exec(path) ?? [];
+    const entity = collection.entities.get(entityId);
+    if (entity && method === "GET") return { status: 200, body: collection.maintenance.filter((entry) => entry.itemID === entityId) };
+    if (entity && method === "POST") return createRecord("maintenance", collection.maintenance, body, context, { itemID: entityId, itemName: entity.name });
+
+    const [, kind = "", id] = /^\/api\/v1\/([a-z-]+)(?:\/([^/]+))?$/.exec(path) ?? [];
+    const records = lists[kind];
+    if (!records) return undefined;
+    if (id) return handleRecord(method, kind, id, records, body, context);
+    if (kind === "maintenance" && !query.get("status")) return { status: 500, body: { error: "Unknown Error" } };
+    if (method === "GET") return { status: 200, body: records };
+    return method === "POST" ? createRecord(kind, records, body, context) : undefined;
+  };
+
   const handle = (req: MockHomeboxRequest, res: ServerResponse): void => {
     const failure = failures.findIndex((candidate) => candidate.method === req.method && candidate.path.test(req.path));
     if (failure >= 0) return json(res, failures.splice(failure, 1)[0]?.status ?? 500, { error: "Injected failure" });
@@ -266,30 +307,45 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
 
     const body = (req.body ?? {}) as JsonObject;
     const route = `${req.method} ${req.path}`;
-    if (route === "GET /api/v1/groups/all") return json(res, 200, [...collections.values()].map(({ id, name }) => ({ id, name })));
-    if (route === "GET /api/v1/groups") return json(res, 200, { id: collection.id, name: collection.name });
+    if (route === "GET /api/v1/groups/all") return json(res, 200, [...collections.values()].map(({ id, name, currency }) => ({ id, name, currency })));
+    if (route === "GET /api/v1/groups") return json(res, 200, { id: collection.id, name: collection.name, currency: collection.currency });
+    if (route === "PUT /api/v1/groups") {
+      if (!body.name || !body.currency) return json(res, 422, { error: "name and currency are required" });
+      Object.assign(collection, { name: body.name, currency: body.currency });
+      return json(res, 200, { id: collection.id, name: collection.name, currency: collection.currency });
+    }
     if (route === "DELETE /api/v1/groups") {
       collections.delete(collection.id);
       return void res.writeHead(204).end();
     }
     if (route === "GET /api/v1/entity-types") return json(res, 200, entityTypes);
     if (route === "GET /api/v1/tags") return json(res, 200, tags);
-    if (route === "POST /api/v1/tags") {
-      const tag = { id: randomUUID(), name: String(body.name) };
-      tags.push(tag);
-      return json(res, 201, tag);
+    if (route === "GET /api/v1/users/self") return json(res, 200, { item: user });
+    if (route === "PUT /api/v1/users/self") {
+      if (!body.name || !body.email) return json(res, 500, { error: "Unknown Error" });
+      user = { ...user, name: body.name, email: body.email };
+      return json(res, 200, { item: user });
     }
+    if (route === "GET /api/v1/users/self/settings") return json(res, 200, { item: settings });
+    if (route === "PUT /api/v1/users/self/settings") {
+      settings = body;
+      return json(res, 200, { item: settings });
+    }
+    const answer = handleRecords(collection, req, body);
+    if (answer) return answer.body === undefined ? void res.writeHead(answer.status).end() : json(res, answer.status, answer.body);
     if (route === "GET /api/v1/entities") return list(collection, req.query, res);
     if (route === "POST /api/v1/entities") return create(collection, body, res);
 
     const [, entityId = "", attachments, attachmentId] = /^\/api\/v1\/entities\/([^/]+)(\/attachments(?:\/([^/]+))?)?$/.exec(req.path) ?? [];
     const entity = entities.get(entityId);
     if (attachments) {
-      const attachment = entity?.attachments.find((candidate) => candidate.id === attachmentId);
+      // Homebox checks only that the attachment is in the collection, not that it belongs to the entity in the path.
+      const owner = [...entities.values()].find((candidate) => candidate.attachments.some(({ id }) => id === attachmentId));
+      const attachment = owner?.attachments.find((candidate) => candidate.id === attachmentId);
       if (entity && !attachmentId && req.method === "POST") return upload(entity, req, res);
-      if (entity && attachment && req.method === "PUT") return replaceAttachment(entity, attachment, body, res);
-      if (entity && attachment && req.method === "DELETE") {
-        entity.attachments = entity.attachments.filter((other) => other !== attachment);
+      if (owner && attachment && req.method === "PUT") return replaceAttachment(owner, attachment, body, res);
+      if (owner && attachment && req.method === "DELETE") {
+        owner.attachments = owner.attachments.filter((other) => other !== attachment);
         return void res.writeHead(204).end();
       }
       if (attachment && req.method === "GET") return void res.writeHead(200, { "Content-Type": "application/octet-stream" }).end(contents.get(attachment.id));
@@ -297,6 +353,10 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     }
     if (entity && req.method === "GET") return json(res, 200, entity);
     if (entity && req.method === "PUT") return replace(collection, entity, body, res);
+    if (entity && req.method === "DELETE") {
+      entities.delete(entity.id);
+      return void res.writeHead(204).end();
+    }
     return json(res, 404, { error: route });
   };
 

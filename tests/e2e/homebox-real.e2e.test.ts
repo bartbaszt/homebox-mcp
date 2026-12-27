@@ -77,7 +77,7 @@ describe.skipIf(!e2eEnabled)("real Homebox E2E over HTTP MCP", () => {
     expect(Array.isArray(fieldNames)).toBe(true);
 
     if (fieldNames.length > 0) {
-      const fieldValues = await call(client, "homebox_list_custom_field_values", { sessionKey, field: String(fieldNames[0]) });
+      const fieldValues = await call(client, "homebox_list_custom_fields", { sessionKey, field: String(fieldNames[0]) });
       expect(Array.isArray(asArray(fieldValues))).toBe(true);
     }
 
@@ -107,25 +107,18 @@ describe.skipIf(!e2eEnabled)("real Homebox E2E over HTTP MCP", () => {
     const notifiers = await call(client, "homebox_list_notifiers", { sessionKey });
     expect(Array.isArray(asArray(notifiers))).toBe(true);
 
-    const templates = await call(client, "homebox_list_entity_templates", { sessionKey });
+    const templates = await call(client, "homebox_list_templates", { sessionKey });
     expect(Array.isArray(asArray(templates))).toBe(true);
 
     await call(client, "homebox_logout", { sessionKey });
   });
 
-  it("confirms v0.27 entity, entity-type and currency endpoints", async () => {
+  it("confirms v0.27 entity-type, currency and statistics endpoints", async () => {
     const login = await call(client, "homebox_login", {
       username: access.login,
       password: access.password,
     });
     const sessionKey = String(login.sessionKey);
-
-    const entities = await call(client, "homebox_list_entities", { sessionKey, pageSize: 5 });
-    expect(entities).toHaveProperty("items");
-    expect(Array.isArray(entities.items)).toBe(true);
-
-    const fieldNames = await call(client, "homebox_list_entity_field_names", { sessionKey });
-    expect(Array.isArray(asArray(fieldNames))).toBe(true);
 
     const currencies = await call(client, "homebox_list_currencies", { sessionKey });
     expect(Array.isArray(asArray(currencies))).toBe(true);
@@ -133,8 +126,13 @@ describe.skipIf(!e2eEnabled)("real Homebox E2E over HTTP MCP", () => {
     const entityTypes = await call(client, "homebox_list_entity_types", { sessionKey });
     expect(Array.isArray(asArray(entityTypes))).toBe(true);
 
-    const groupStats = await call(client, "homebox_list_group_statistics", { sessionKey });
-    expect(groupStats).toBeDefined();
+    const total = await call(client, "homebox_get_statistics", { sessionKey });
+    expect(total).toHaveProperty("totalItems");
+    for (const by of ["location", "tag"]) {
+      expect(Array.isArray(asArray(await call(client, "homebox_get_statistics", { sessionKey, by })))).toBe(true);
+    }
+    const prices = await call(client, "homebox_get_statistics", { sessionKey, by: "purchase_price", start: "2020-01-01", end: "2020-12-31" });
+    expect(String(prices.start)).toContain("2020-01-01");
 
     await call(client, "homebox_logout", { sessionKey });
   });
@@ -166,6 +164,7 @@ function testConfig(homeboxBaseUrl: string): AppConfig {
     port: 0,
     mcpPath: "/mcp",
     apiToken: "e2e-mcp-token",
+    toolProfile: "full",
     timeoutMs: 30_000,
     maxUploadBytes: 10 * 1024 * 1024,
     maxDownloadBytes: 10 * 1024 * 1024,

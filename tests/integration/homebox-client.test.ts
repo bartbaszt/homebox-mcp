@@ -127,7 +127,6 @@ describe("Homebox client", () => {
       }
       if (req.method === "GET" && req.path === "/api/v1/entities/entity-1") return json(res, 200, { id: "entity-1", attachments: [{ id: "att-1" }] });
       if (req.method === "PUT" && req.path === "/api/v1/entities/entity-1") return json(res, 200, req.body);
-      if (req.method === "PATCH" && req.path === "/api/v1/entities/entity-1") return json(res, 200, req.body);
       if (req.method === "DELETE" && req.path === "/api/v1/entities/entity-1") {
         res.statusCode = 204;
         res.end();
@@ -200,12 +199,11 @@ describe("Homebox client", () => {
     await expect(client.getEntity("token", "entity-1")).resolves.toMatchObject({ id: "entity-1" });
     await expect(client.listEntityAttachments("token", "entity-1")).resolves.toEqual([{ id: "att-1" }]);
     await expect(client.putEntity("token", "entity-1", { name: "Drill" })).resolves.toMatchObject({ name: "Drill" });
-    await expect(client.patchEntity("token", "entity-1", { quantity: 0 })).resolves.toMatchObject({ quantity: 0 });
     await expect(client.duplicateEntity("token", "entity-1", { copyAttachments: true })).resolves.toMatchObject({ id: "entity-2" });
     await expect(client.getEntityPath("token", "entity-1")).resolves.toEqual([{ id: "entity-1", name: "Drill", type: "item" }]);
     await expect(client.uploadEntityAttachment({ token: "token", entityId: "entity-1", fileName: "manual.txt", base64: fileBase64, primary: true })).resolves.toMatchObject({ id: "att-1" });
     await expect(client.createExternalEntityAttachment("token", "entity-1", { title: "Manual", external_id: "doc-1" })).resolves.toMatchObject({ id: "att-external" });
-    await expect(client.downloadEntityAttachment("token", "entity-1", "att-1")).resolves.toMatchObject({ entityId: "entity-1", attachmentId: "att-1", base64: fileBase64 });
+    await expect(client.downloadEntityAttachment("token", "entity-1", "att-1")).resolves.toMatchObject({ itemId: "entity-1", attachmentId: "att-1", base64: fileBase64 });
     await expect(client.updateEntityAttachment("token", "entity-1", "att-1", { primary: true })).resolves.toMatchObject({ primary: true });
     await expect(client.deleteEntityAttachment("token", "entity-1", "att-1")).resolves.toEqual(undefined);
     await expect(client.listEntityMaintenance("token", "entity-1", "completed")).resolves.toEqual([{ id: "maint-1" }]);
@@ -275,11 +273,13 @@ describe("Homebox client", () => {
       if (req.method === "DELETE" && req.path === "/api/v1/groups/members/user-1") { res.statusCode = 204; return res.end(); }
       if (req.method === "GET" && req.path === "/api/v1/groups/statistics") return json(res, 200, { totalItems: 5 });
       if (req.method === "GET" && req.path === "/api/v1/groups/statistics/locations") return json(res, 200, [{ id: "loc-1", count: 2 }]);
-      if (req.method === "GET" && req.path === "/api/v1/groups/statistics/purchase-price") return json(res, 200, { total: 100 });
-      if (req.method === "GET" && req.path === "/api/v1/groups/statistics/tags") return json(res, 200, [{ id: "tag-1", count: 3 }]);
+      if (req.method === "GET" && req.path === "/api/v1/groups/statistics/purchase-price") {
+        expect([req.query.get("start"), req.query.get("end")]).toEqual(["2026-01-01", "2026-12-31"]);
+        return json(res, 200, { total: 100 });
+      }
+      if (req.method === "GET" && req.path === "/api/v1/groups/statistics/tags") return json(res, 200, null);
       if (req.method === "GET" && req.path === "/api/v1/group/exports") return json(res, 200, [{ id: "exp-1" }]);
       if (req.method === "POST" && req.path === "/api/v1/group/exports") return json(res, 201, { id: "exp-1" });
-      if (req.method === "GET" && req.path === "/api/v1/group/exports/exp-1") return json(res, 200, { id: "exp-1", status: "completed" });
       if (req.method === "DELETE" && req.path === "/api/v1/group/exports/exp-1") { res.statusCode = 204; return res.end(); }
       if (req.method === "GET" && req.path === "/api/v1/group/exports/exp-1/download") {
         res.setHeader("content-type", "application/zip");
@@ -298,12 +298,15 @@ describe("Homebox client", () => {
       if (req.method === "POST" && req.path === "/api/v1/actions/create-missing-thumbnails") return json(res, 200, { ok: true });
       if (req.method === "POST" && req.path === "/api/v1/actions/ensure-asset-ids") return json(res, 200, { ok: true });
       if (req.method === "POST" && req.path === "/api/v1/actions/ensure-import-refs") return json(res, 200, { ok: true });
-      if (req.method === "POST" && req.path === "/api/v1/actions/set-primary-photos") return json(res, 200, { ok: true });
-      if (req.method === "POST" && req.path === "/api/v1/actions/wipe-inventory") return json(res, 200, { ok: true });
+
+      if (req.method === "POST" && req.path === "/api/v1/actions/wipe-inventory") {
+        expect(req.body).toEqual({ wipeTags: true });
+        return json(res, 200, { ok: true });
+      }
       if (req.method === "POST" && req.path === "/api/v1/actions/zero-item-time-fields") return json(res, 200, { ok: true });
       if (req.method === "GET" && req.path === "/api/v1/assets/asset-1") return json(res, 200, { id: "entity-1", assetId: "asset-1" });
       if (req.method === "GET" && req.path === "/api/v1/products/search-from-barcode") {
-        expect(req.query.get("barcode")).toBe("5901234123457");
+        expect(req.query.get("productEAN")).toBe("5901234123457");
         return json(res, 200, { name: "Widget" });
       }
       if (req.method === "GET" && req.path === "/api/v1/qrcode") {
@@ -337,12 +340,15 @@ describe("Homebox client", () => {
         res.statusCode = 204;
         return res.end();
       }
-      if (req.method === "GET" && req.path === "/api/v1/users/self") return json(res, 200, { id: "user-1", name: "Alice" });
-      if (req.method === "PUT" && req.path === "/api/v1/users/self") return json(res, 200, req.body);
+      if (req.method === "GET" && req.path === "/api/v1/users/self") return json(res, 200, { item: { id: "user-1", name: "Alice", email: "alice@example.com" } });
+      if (req.method === "PUT" && req.path === "/api/v1/users/self") return json(res, 200, { item: req.body });
       if (req.method === "DELETE" && req.path === "/api/v1/users/self") { res.statusCode = 204; return res.end(); }
-      if (req.method === "GET" && req.path === "/api/v1/users/self/settings") return json(res, 200, { theme: "dark" });
-      if (req.method === "PUT" && req.path === "/api/v1/users/self/settings") return json(res, 200, req.body);
-      if (req.method === "PUT" && req.path === "/api/v1/users/self/change-password") return json(res, 200, { ok: true });
+      if (req.method === "GET" && req.path === "/api/v1/users/self/settings") return json(res, 200, { item: { theme: "dark", language: "pl" } });
+      if (req.method === "PUT" && req.path === "/api/v1/users/self/settings") return json(res, 200, { item: req.body });
+      if (req.method === "PUT" && req.path === "/api/v1/users/self/change-password") {
+        expect(req.body).toEqual({ current: "a", new: "b" });
+        return json(res, 200, { ok: true });
+      }
       if (req.method === "GET" && req.path === "/api/v1/users/self/api-keys") return json(res, 200, [{ id: "key-1" }]);
       if (req.method === "POST" && req.path === "/api/v1/users/self/api-keys") return json(res, 201, { id: "key-1", key: "hb_secret" });
       if (req.method === "DELETE" && req.path === "/api/v1/users/self/api-keys/key-1") { res.statusCode = 204; return res.end(); }
@@ -362,13 +368,12 @@ describe("Homebox client", () => {
     await expect(client.deleteGroupInvitation("token", "inv-1")).resolves.toEqual(undefined);
     await expect(client.listGroupMembers("token")).resolves.toEqual([{ id: "user-1" }]);
     await expect(client.removeGroupMember("token", "user-1")).resolves.toEqual(undefined);
-    await expect(client.listGroupStatistics("token")).resolves.toMatchObject({ totalItems: 5 });
-    await expect(client.listLocationStatistics("token")).resolves.toEqual([{ id: "loc-1", count: 2 }]);
-    await expect(client.listPurchasePriceStatistics("token")).resolves.toMatchObject({ total: 100 });
-    await expect(client.listTagStatistics("token")).resolves.toEqual([{ id: "tag-1", count: 3 }]);
+    await expect(client.totalStatistics("token")).resolves.toMatchObject({ totalItems: 5 });
+    await expect(client.locationStatistics("token")).resolves.toEqual([{ id: "loc-1", count: 2 }]);
+    await expect(client.purchasePriceStatistics("token", "2026-01-01", "2026-12-31")).resolves.toMatchObject({ total: 100 });
+    await expect(client.tagStatistics("token")).resolves.toEqual([]);
     await expect(client.listGroupExports("token")).resolves.toEqual([{ id: "exp-1" }]);
     await expect(client.startGroupExport("token")).resolves.toMatchObject({ id: "exp-1" });
-    await expect(client.getGroupExport("token", "exp-1")).resolves.toMatchObject({ status: "completed" });
     await expect(client.deleteGroupExport("token", "exp-1")).resolves.toEqual(undefined);
     await expect(client.downloadGroupExportArtifact("token", "exp-1")).resolves.toMatchObject({ exportId: "exp-1", contentLength: 9 });
     await expect(client.importGroupZip({ token: "token", fileName: "export.zip", base64: zipBase64, contentType: "application/zip" })).resolves.toEqual(undefined);
@@ -376,8 +381,8 @@ describe("Homebox client", () => {
     await expect(client.createMissingThumbnails("token")).resolves.toMatchObject({ ok: true });
     await expect(client.ensureAssetIds("token")).resolves.toMatchObject({ ok: true });
     await expect(client.ensureImportRefs("token")).resolves.toMatchObject({ ok: true });
-    await expect(client.setPrimaryPhotos("token")).resolves.toMatchObject({ ok: true });
-    await expect(client.wipeInventory("token")).resolves.toMatchObject({ ok: true });
+
+    await expect(client.wipeInventory("token", { wipeTags: true })).resolves.toMatchObject({ ok: true });
     await expect(client.zeroItemTimeFields("token")).resolves.toMatchObject({ ok: true });
     await expect(client.getAssetByAssetId("token", "asset-1")).resolves.toMatchObject({ assetId: "asset-1" });
     await expect(client.searchFromBarcode("token", "5901234123457")).resolves.toMatchObject({ name: "Widget" });
@@ -392,12 +397,12 @@ describe("Homebox client", () => {
     await expect(client.registerUser({ token: "group-token", name: "Bob", email: "bob@example.com", password: "secret" })).resolves.toEqual(undefined);
     await expect(client.forgotPassword({ email: "bob@example.com" })).resolves.toEqual(undefined);
     await expect(client.resetPassword({ token: "reset-token-1234567890", password: "new-secret" })).resolves.toEqual(undefined);
-    await expect(client.getUserSelf("token")).resolves.toMatchObject({ name: "Alice" });
-    await expect(client.updateUserSelf("token", { name: "Alice 2" })).resolves.toMatchObject({ name: "Alice 2" });
+    await expect(client.getUserSelf("token")).resolves.toMatchObject({ item: { name: "Alice" } });
+    await expect(client.updateUserSelf("token", { name: "Alice 2" })).resolves.toMatchObject({ item: { name: "Alice 2", email: "alice@example.com" } });
     await expect(client.deleteUserSelf("token")).resolves.toEqual(undefined);
-    await expect(client.getUserSettings("token")).resolves.toMatchObject({ theme: "dark" });
-    await expect(client.updateUserSettings("token", { theme: "light" })).resolves.toMatchObject({ theme: "light" });
-    await expect(client.changePassword("token", { currentPassword: "a", newPassword: "b" })).resolves.toMatchObject({ ok: true });
+    await expect(client.getUserSettings("token")).resolves.toMatchObject({ item: { theme: "dark" } });
+    await expect(client.updateUserSettings("token", { theme: "light" })).resolves.toMatchObject({ item: { theme: "light", language: "pl" } });
+    await expect(client.changePassword("token", "a", "b")).resolves.toMatchObject({ ok: true });
     await expect(client.listApiKeys("token")).resolves.toEqual([{ id: "key-1" }]);
     await expect(client.createApiKey("token", { name: "ci" })).resolves.toMatchObject({ id: "key-1" });
     await expect(client.deleteApiKey("token", "key-1")).resolves.toEqual(undefined);
@@ -456,18 +461,13 @@ describe("Homebox client", () => {
     });
 
     const client = new HomeboxClient(mock.url, 5_000, 1024, 1024);
-    await expect(client.setPrimaryAttachment("token", "entity-1", "att-1")).resolves.toEqual({ title: "photo.png", type: "photo", primary: true });
+    await expect(client.updateEntityAttachment("token", "entity-1", "att-1", { primary: true })).resolves.toEqual({ title: "photo.png", type: "photo", primary: true });
     await expect(client.updateEntityAttachment("token", "entity-1", "att-2", { type: "receipt" })).resolves.toEqual({ title: "manual.pdf", type: "receipt", primary: false });
-    await expect(client.updateEntityAttachment("token", "entity-1", "unknown", { type: "receipt" })).resolves.toEqual({ type: "receipt" });
+    await expect(client.updateEntityAttachment("token", "entity-1", "unknown", { type: "receipt" })).rejects.toMatchObject({ kind: "not_found" });
     expect(mock.requests.filter((request) => request.method === "PUT").map((request) => request.path)).toEqual([
       "/api/v1/entities/entity-1/attachments/att-1",
       "/api/v1/entities/entity-1/attachments/att-2",
-      "/api/v1/entities/entity-1/attachments/unknown",
     ]);
-
-    const before = mock.requests.length;
-    await client.updateEntityAttachment("token", "entity-1", "att-2", { title: "guide.pdf", type: "manual", primary: false });
-    expect(mock.requests).toHaveLength(before + 1);
   });
 
   it("rejects generic requests outside /api/v1", async () => {
@@ -491,7 +491,7 @@ describe("Homebox client", () => {
     });
     const client = new HomeboxClient(mock.url, 5_000, 1024, 1024);
 
-    await expect(client.downloadAttachment("token", "entity-1", "att-external")).rejects.toThrow(/private|loopback/);
+    await expect(client.downloadEntityAttachment("token", "entity-1", "att-external")).rejects.toThrow(/private|loopback/);
     expect(() => publicHttpUrl("http://[::ffff:7f00:1]/photo.jpg")).toThrow(/private|loopback/);
     expect(() => publicHttpUrl("http://[64:ff9b::7f00:1]/photo.jpg")).toThrow(/private|loopback/);
     expect(() => publicHttpUrl("http://[2002:7f00:1::]/photo.jpg")).toThrow(/private|loopback/);
@@ -560,7 +560,7 @@ describe("Homebox client", () => {
     expect(locations.total).toBe(501);
     expect(locations.items).toHaveLength(501);
     expect(locations.items.at(-1)).toMatchObject({ id: "loc-500" });
-    await expect(client.updateLocation("token", "loc-1", { name: "New" })).resolves.toMatchObject({ name: "New", parentId: "parent-1" });
+    await expect(client.updateItem("token", "loc-1", { name: "New" })).resolves.toMatchObject({ name: "New", parentId: "parent-1" });
   });
 
   it("pure merge helper preserves fields by name", () => {

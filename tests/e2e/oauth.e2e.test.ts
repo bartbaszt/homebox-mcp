@@ -99,8 +99,8 @@ describe.skipIf(!e2eEnabled)("real Homebox OAuth E2E", () => {
       requestInit: { headers: { Authorization: `Bearer ${accessToken}` } },
     });
     await client.connect(transport);
-    const status = await client.callTool({ name: "homebox_status", arguments: {} });
-    expect(status.isError).not.toBe(true);
+    const collections = await client.callTool({ name: "homebox_list_collections", arguments: {} });
+    expect(collections.isError).not.toBe(true);
   });
 });
 

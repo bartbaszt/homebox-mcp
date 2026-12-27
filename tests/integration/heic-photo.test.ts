@@ -64,6 +64,13 @@ describe("HEIC photo normalization", () => {
     await expect(noIspe.readLocalPhotoFile("no-ispe.heic")).rejects.toThrow(/dimensions could not be read/);
   });
 
+  it.each([
+    ["thousands of nested boxes", Buffer.concat([fakeHeic(), nestedBoxes(20_000)])],
+    ["a box whose 64-bit size is cut off", Buffer.concat([fakeHeic(), u32(1), Buffer.from("free")])],
+  ])("rejects a HEIC file with %s as invalid input", async (_case, content) => {
+    await expect(client().validateBase64Photo(content.toString("base64"), "crafted.heic", "image/heic")).rejects.toThrow(/dimensions could not be read/);
+  });
+
   it("times out a conversion in its worker", async () => {
     const fastTimeout = new HomeboxClient("http://127.0.0.1:1", 5_000, 1024 * 1024, 1024 * 1024, FIXTURE_ROOT, false, true, 40_000_000, 1, 1);
 
@@ -92,6 +99,15 @@ function box(type: string, payload: Buffer): Buffer {
   header.writeUInt32BE(8 + payload.length, 0);
   header.write(type, 4, "ascii");
   return Buffer.concat([header, payload]);
+}
+
+function nestedBoxes(depth: number): Buffer {
+  const boxes = Buffer.alloc(depth * 8);
+  for (let level = 0; level < depth; level += 1) {
+    boxes.writeUInt32BE((depth - level) * 8, level * 8);
+    boxes.write("iprp", level * 8 + 4, "ascii");
+  }
+  return boxes;
 }
 
 function u32(value: number): Buffer {

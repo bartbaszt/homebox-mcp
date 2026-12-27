@@ -47,14 +47,6 @@ export interface LocalPhotoFile {
   base64: string;
 }
 
-export interface DownloadedAttachment {
-  itemId: string;
-  attachmentId: string;
-  contentType?: string;
-  contentLength: number;
-  base64: string;
-}
-
 export interface DownloadedFile {
   contentType?: string;
   contentLength: number;
@@ -74,18 +66,6 @@ export interface SavedDownload {
   fileName: string;
   contentType?: string;
   contentLength: number;
-}
-
-export interface UploadAttachmentInput {
-  token: string;
-  itemId: string;
-  fileName?: string;
-  base64?: string;
-  filePath?: string;
-  contentType?: string;
-  primary?: boolean;
-  /** Attachment IDs of the item before the upload. Read from Homebox when omitted. */
-  knownAttachmentIds?: string[];
 }
 
 export interface PublicUrlFile {
@@ -116,7 +96,33 @@ export interface UploadCsvInput {
   contentType?: string;
 }
 
+/** Query of GET /entities. Without isLocation Homebox returns items only. */
+export interface EntityFilters {
+  q?: string;
+  /** Homebox splits the result into pages only when pageSize is given. */
+  page?: number;
+  pageSize?: number;
+  tags?: string[];
+  matchAllTags?: boolean;
+  negateTags?: boolean;
+  parentIds?: string[];
+  entityTypeIds?: string[];
+  isLocation?: boolean;
+  includeArchived?: boolean;
+  onlyWithPhoto?: boolean;
+  onlyWithoutPhoto?: boolean;
+  fields?: string[];
+  orderBy?: string;
+  orderDirection?: string;
+}
+
+export type LocationFilters = Pick<EntityFilters, "q" | "parentIds" | "tags" | "includeArchived" | "page" | "pageSize">;
+
+/** Custom field values by field name. Null removes the field. */
+export type CustomFieldValues = Record<string, string | number | boolean | null>;
+
 const API_PREFIX = "/api/v1/";
+const NO_ID = "00000000-0000-0000-0000-000000000000";
 const SNAPSHOT_DIRECTORY_PREFIX = "homebox-mcp-snapshot-";
 const BLOCKED_IPV6 = createBlockedIpv6List();
 const GLOBAL_IPV6 = createGlobalIpv6List();
@@ -146,6 +152,7 @@ export class HomeboxClient {
     heicConcurrency = 1,
     heicTimeoutMs = 30_000,
     private readonly allowExternalUrls = true,
+    private readonly allowDestructive = true,
   ) {
     this.heic = new HeicConverter(heicConcurrency, heicTimeoutMs);
   }
@@ -190,16 +197,20 @@ export class HomeboxClient {
     return this.downloadFile(`/api/v1/labelmaker/${kind}/${encodeURIComponent(id)}`, token, print ? { print: true } : undefined);
   }
 
+  /** Marks the default collection of the user, which Homebox uses when a call names no collection. */
   async listCollections(token: string): Promise<unknown> {
-    return this.request("GET", "/api/v1/groups/all", { token });
+    const [collections, user] = await Promise.all([this.request("GET", "/api/v1/groups/all", { token }), this.getUserSelf(token)]);
+    const defaultId = objectRecord(objectRecord(user)?.item)?.defaultGroupId;
+    return (Array.isArray(collections) ? collections : []).map((collection) => ({ ...objectRecord(collection), isDefault: objectRecord(collection)?.id === defaultId }));
   }
 
   async getGroup(token: string): Promise<unknown> {
     return this.request("GET", "/api/v1/groups", { token });
   }
 
-  async updateGroup(token: string, body: JsonObject): Promise<unknown> {
-    return this.request("PUT", "/api/v1/groups", { token, body });
+  async updateGroup(token: string, changes: JsonObject): Promise<unknown> {
+    const current = objectRecord(await this.getGroup(token)) ?? {};
+    return this.request("PUT", "/api/v1/groups", { token, body: withCurrent(current, ["name", "currency"], changes) });
   }
 
   async createGroup(token: string, body: JsonObject): Promise<unknown> {
@@ -218,8 +229,8 @@ export class HomeboxClient {
     return this.request("POST", "/api/v1/groups/invitations", { token, body });
   }
 
-  async acceptGroupInvitation(token: string, invitationId: string, body?: JsonObject): Promise<unknown> {
-    return this.request("POST", `/api/v1/groups/invitations/${encodeURIComponent(invitationId)}`, { token, body: body ?? {} });
+  async acceptGroupInvitation(token: string, invitationToken: string): Promise<unknown> {
+    return this.request("POST", `/api/v1/groups/invitations/${encodeURIComponent(invitationToken)}`, { token, body: {} });
   }
 
   async deleteGroupInvitation(token: string, invitationId: string): Promise<unknown> {
@@ -234,32 +245,31 @@ export class HomeboxClient {
     return this.request("DELETE", `/api/v1/groups/members/${encodeURIComponent(userId)}`, { token });
   }
 
-  async listGroupStatistics(token: string): Promise<unknown> {
+  async totalStatistics(token: string): Promise<unknown> {
     return this.request("GET", "/api/v1/groups/statistics", { token });
   }
 
-  async listLocationStatistics(token: string): Promise<unknown> {
-    return this.request("GET", "/api/v1/groups/statistics/locations", { token });
+  /** Homebox answers null instead of an empty list. */
+  async locationStatistics(token: string): Promise<unknown> {
+    return (await this.request("GET", "/api/v1/groups/statistics/locations", { token })) ?? [];
   }
 
-  async listPurchasePriceStatistics(token: string): Promise<unknown> {
-    return this.request("GET", "/api/v1/groups/statistics/purchase-price", { token });
+  /** Dates are YYYY-MM-DD. Without them Homebox reports the last month only. */
+  async purchasePriceStatistics(token: string, start?: string, end?: string): Promise<unknown> {
+    return this.request("GET", "/api/v1/groups/statistics/purchase-price", { token, query: { start, end } });
   }
 
-  async listTagStatistics(token: string): Promise<unknown> {
-    return this.request("GET", "/api/v1/groups/statistics/tags", { token });
+  /** Homebox answers null instead of an empty list. */
+  async tagStatistics(token: string): Promise<unknown> {
+    return (await this.request("GET", "/api/v1/groups/statistics/tags", { token })) ?? [];
   }
 
   async listGroupExports(token: string): Promise<unknown> {
     return this.request("GET", "/api/v1/group/exports", { token });
   }
 
-  async startGroupExport(token: string, body?: JsonObject): Promise<unknown> {
-    return this.request("POST", "/api/v1/group/exports", { token, body: body ?? {} });
-  }
-
-  async getGroupExport(token: string, exportId: string): Promise<unknown> {
-    return this.request("GET", `/api/v1/group/exports/${encodeURIComponent(exportId)}`, { token });
+  async startGroupExport(token: string): Promise<unknown> {
+    return this.request("POST", "/api/v1/group/exports", { token, body: {} });
   }
 
   async deleteGroupExport(token: string, exportId: string): Promise<unknown> {
@@ -294,12 +304,8 @@ export class HomeboxClient {
     return this.request("POST", "/api/v1/actions/ensure-import-refs", { token });
   }
 
-  async setPrimaryPhotos(token: string): Promise<unknown> {
-    return this.request("POST", "/api/v1/actions/set-primary-photos", { token });
-  }
-
-  async wipeInventory(token: string, body?: JsonObject): Promise<unknown> {
-    return this.request("POST", "/api/v1/actions/wipe-inventory", { token, body: body ?? {} });
+  async wipeInventory(token: string, options: { wipeTags?: boolean; wipeLocations?: boolean; wipeMaintenance?: boolean }): Promise<unknown> {
+    return this.request("POST", "/api/v1/actions/wipe-inventory", { token, body: options });
   }
 
   async zeroItemTimeFields(token: string): Promise<unknown> {
@@ -311,7 +317,7 @@ export class HomeboxClient {
   }
 
   async searchFromBarcode(token: string, barcode: string): Promise<unknown> {
-    return this.request("GET", "/api/v1/products/search-from-barcode", { token, query: { barcode } });
+    return this.request("GET", "/api/v1/products/search-from-barcode", { token, query: { productEAN: barcode } });
   }
 
   async createQrCode(token: string, data: string): Promise<DownloadedFile> {
@@ -322,8 +328,8 @@ export class HomeboxClient {
     return this.request("GET", "/api/v1/users/self/api-keys", { token });
   }
 
-  async createApiKey(token: string, body?: JsonObject): Promise<unknown> {
-    return this.request("POST", "/api/v1/users/self/api-keys", { token, body: body ?? {} });
+  async createApiKey(token: string, body: JsonObject): Promise<unknown> {
+    return this.request("POST", "/api/v1/users/self/api-keys", { token, body });
   }
 
   async deleteApiKey(token: string, apiKeyId: string): Promise<unknown> {
@@ -341,54 +347,33 @@ export class HomeboxClient {
     return id;
   }
 
-  async updateUserSelf(token: string, body: JsonObject): Promise<unknown> {
-    return this.request("PUT", "/api/v1/users/self", { token, body });
+  async updateUserSelf(token: string, changes: JsonObject): Promise<unknown> {
+    return this.request("PUT", "/api/v1/users/self", { token, body: withCurrent(itemOf(await this.getUserSelf(token)), ["name", "email"], changes) });
   }
 
-  async deleteUserSelf(token: string, body?: JsonObject): Promise<unknown> {
-    return this.request("DELETE", "/api/v1/users/self", { token, body: body ?? {} });
+  async deleteUserSelf(token: string): Promise<unknown> {
+    return this.request("DELETE", "/api/v1/users/self", { token });
   }
 
   async getUserSettings(token: string): Promise<unknown> {
     return this.request("GET", "/api/v1/users/self/settings", { token });
   }
 
-  async updateUserSettings(token: string, body: JsonObject): Promise<unknown> {
-    return this.request("PUT", "/api/v1/users/self/settings", { token, body });
+  async updateUserSettings(token: string, changes: JsonObject): Promise<unknown> {
+    const current = itemOf(await this.getUserSettings(token));
+    return this.request("PUT", "/api/v1/users/self/settings", { token, body: { ...current, ...changes } });
   }
 
-  async changePassword(token: string, body: JsonObject): Promise<unknown> {
-    return this.request("PUT", "/api/v1/users/self/change-password", { token, body });
+  async changePassword(token: string, currentPassword: string, newPassword: string): Promise<unknown> {
+    return this.request("PUT", "/api/v1/users/self/change-password", { token, body: { current: currentPassword, new: newPassword } });
   }
 
   async listCurrencies(token?: string): Promise<unknown> {
     return this.request("GET", "/api/v1/currencies", token ? { token } : {});
   }
 
-  async listEntities(token: string, input: { q?: string; page?: number; pageSize?: number; tags?: string[]; parentIds?: string[]; isLocation?: boolean; filterChildren?: boolean; negateTags?: boolean; matchAllTags?: boolean; entityTypeIds?: string[]; orderBy?: string; orderDirection?: string; includeArchived?: boolean; fields?: string[]; query?: Record<string, QueryValue> }): Promise<unknown> {
-    const query: Record<string, QueryValue> = { ...input.query };
-    if (input.q !== undefined) query.q = input.q;
-    if (input.page !== undefined) query.page = input.page;
-    if (input.pageSize !== undefined) query.pageSize = input.pageSize;
-    if (input.tags) query.tags = input.tags;
-    if (input.parentIds) query.parentIds = input.parentIds;
-    if (input.isLocation !== undefined) query.isLocation = input.isLocation;
-    if (input.filterChildren !== undefined) query.filterChildren = input.filterChildren;
-    if (input.negateTags !== undefined) query.negateTags = input.negateTags;
-    if (input.matchAllTags !== undefined) query.matchAllTags = input.matchAllTags;
-    if (input.entityTypeIds) query.entityTypeIds = input.entityTypeIds;
-    if (input.orderBy !== undefined) query.orderBy = input.orderBy;
-    if (input.orderDirection !== undefined) query.orderDirection = input.orderDirection;
-    if (input.includeArchived !== undefined) query.includeArchived = input.includeArchived;
-    if (input.fields) query.fields = input.fields;
-    return this.request("GET", "/api/v1/entities", { token, query });
-  }
-
-  async listItems(token: string, input: { page?: number; pageSize?: number; query?: Record<string, QueryValue> }): Promise<unknown> {
-    const query: Record<string, QueryValue> = { ...input.query };
-    if (input.page !== undefined) query.page = input.page;
-    if (input.pageSize !== undefined) query.pageSize = input.pageSize;
-    return this.request("GET", "/api/v1/entities", { token, query });
+  async listEntities(token: string, filters: EntityFilters): Promise<unknown> {
+    return this.request("GET", "/api/v1/entities", { token, query: { ...filters } });
   }
 
   async createEntity(token: string, body: JsonObject): Promise<unknown> {
@@ -426,24 +411,12 @@ export class HomeboxClient {
     return this.request<JsonObject>("GET", `/api/v1/entities/${encodeURIComponent(entityId)}`, { token });
   }
 
-  async getItem(token: string, itemId: string): Promise<JsonObject> {
-    return this.getEntity(token, itemId);
-  }
-
   async putEntity(token: string, entityId: string, body: JsonObject): Promise<unknown> {
     return this.request("PUT", `/api/v1/entities/${encodeURIComponent(entityId)}`, { token, body: normalizeEntityPayload(body) });
   }
 
-  async patchEntity(token: string, entityId: string, body: JsonObject): Promise<unknown> {
-    return this.request("PATCH", `/api/v1/entities/${encodeURIComponent(entityId)}`, { token, body: normalizeEntityPatch(body) });
-  }
-
   async deleteEntity(token: string, entityId: string): Promise<unknown> {
     return this.request("DELETE", `/api/v1/entities/${encodeURIComponent(entityId)}`, { token });
-  }
-
-  async deleteItem(token: string, itemId: string): Promise<unknown> {
-    return this.deleteEntity(token, itemId);
   }
 
   async duplicateEntity(token: string, entityId: string, body: JsonObject): Promise<unknown> {
@@ -479,23 +452,40 @@ export class HomeboxClient {
     return this.request("POST", `/api/v1/entities/${encodeURIComponent(entityId)}/attachments/external`, { token, body });
   }
 
-  async downloadEntityAttachment(token: string, entityId: string, attachmentId: string): Promise<DownloadedFile & { entityId: string; attachmentId: string }> {
-    const file = await this.downloadFile(`/api/v1/entities/${encodeURIComponent(entityId)}/attachments/${encodeURIComponent(attachmentId)}`, token);
-    return { entityId, attachmentId, ...file };
+  async downloadEntityAttachment(token: string, itemId: string, attachmentId: string): Promise<DownloadedFile & { itemId: string; attachmentId: string }> {
+    const file = await this.downloadFile(
+      `/api/v1/entities/${encodeURIComponent(itemId)}/attachments/${encodeURIComponent(attachmentId)}`,
+      token,
+      undefined,
+      () => this.assertRedirectAllowed(token, itemId, attachmentId),
+    );
+    return { itemId, attachmentId, ...file };
+  }
+
+  /** Homebox chooses the address behind a stored file, but the address of an external link was chosen by a caller. */
+  private async assertRedirectAllowed(token: string, entityId: string, attachmentId: string): Promise<void> {
+    if (this.allowExternalUrls) return;
+    const { mimeType } = await this.ownAttachment(token, entityId, attachmentId);
+    if (typeof mimeType === "string" && !mimeType.startsWith("link/")) return;
+    throw new HomeboxMcpError("validation", "HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false blocks this download, because the attachment is a link to an external address.");
   }
 
   /** Homebox replaces title, type and primary together, so fields missing in the body keep their current value. */
   async updateEntityAttachment(token: string, entityId: string, attachmentId: string, body: JsonObject): Promise<unknown> {
-    let payload = body;
-    if (["title", "type", "primary"].some((field) => body[field] === undefined)) {
-      const current = attachmentsOf(await this.getEntity(token, entityId)).find(({ id }) => id === attachmentId);
-      if (current) payload = { title: current.title, type: current.type, primary: current.primary, ...body };
-    }
-    return this.request("PUT", `/api/v1/entities/${encodeURIComponent(entityId)}/attachments/${encodeURIComponent(attachmentId)}`, { token, body: payload });
+    const current = await this.ownAttachment(token, entityId, attachmentId);
+    return this.request("PUT", `/api/v1/entities/${encodeURIComponent(entityId)}/attachments/${encodeURIComponent(attachmentId)}`, { token, body: withCurrent(current, ["title", "type", "primary"], body) });
   }
 
   async deleteEntityAttachment(token: string, entityId: string, attachmentId: string): Promise<unknown> {
+    await this.ownAttachment(token, entityId, attachmentId);
     return this.request("DELETE", `/api/v1/entities/${encodeURIComponent(entityId)}/attachments/${encodeURIComponent(attachmentId)}`, { token });
+  }
+
+  /** Homebox checks only the collection of an attachment, so a wrong entity ID would change a file of another entity. */
+  private async ownAttachment(token: string, entityId: string, attachmentId: string): Promise<JsonObject> {
+    const attachment = attachmentsOf(await this.getEntity(token, entityId)).find(({ id }) => id === attachmentId);
+    if (!attachment) throw new HomeboxMcpError("not_found", `Item ${entityId} has no attachment ${attachmentId}. Nothing was changed.`);
+    return attachment;
   }
 
   async listEntityMaintenance(token: string, entityId: string, status?: "scheduled" | "completed" | "both"): Promise<unknown> {
@@ -503,7 +493,7 @@ export class HomeboxClient {
   }
 
   async createEntityMaintenance(token: string, entityId: string, body: JsonObject): Promise<unknown> {
-    return this.request("POST", `/api/v1/entities/${encodeURIComponent(entityId)}/maintenance`, { token, body });
+    return this.request("POST", `/api/v1/entities/${encodeURIComponent(entityId)}/maintenance`, { token, body: maintenancePayload(body) });
   }
 
   async listEntityTypes(token: string): Promise<unknown> {
@@ -514,7 +504,9 @@ export class HomeboxClient {
     return this.request("POST", "/api/v1/entity-types", { token, body });
   }
 
-  async updateEntityType(token: string, entityTypeId: string, body: JsonObject): Promise<unknown> {
+  async updateEntityType(token: string, entityTypeId: string, changes: JsonObject): Promise<unknown> {
+    const current = findRecord(await this.listEntityTypes(token), entityTypeId, "Entity type");
+    const body = withCurrent(current, ["name", "isLocation", "icon", "defaultTemplateId"], changes);
     return this.request("PUT", `/api/v1/entity-types/${encodeURIComponent(entityTypeId)}`, { token, body });
   }
 
@@ -526,16 +518,23 @@ export class HomeboxClient {
     return this.request("GET", "/api/v1/templates", { token });
   }
 
-  async createEntityTemplate(token: string, body: JsonObject): Promise<unknown> {
-    return this.request("POST", "/api/v1/templates", { token, body });
+  async createEntityTemplate(token: string, body: JsonObject & { customFields?: CustomFieldValues }): Promise<unknown> {
+    return this.request("POST", "/api/v1/templates", { token, body: templatePayload(body) });
   }
 
   async getEntityTemplate(token: string, templateId: string): Promise<unknown> {
     return this.request("GET", `/api/v1/templates/${encodeURIComponent(templateId)}`, { token });
   }
 
-  async updateEntityTemplate(token: string, templateId: string, body: JsonObject): Promise<unknown> {
-    return this.request("PUT", `/api/v1/templates/${encodeURIComponent(templateId)}`, { token, body });
+  async updateEntityTemplate(token: string, templateId: string, changes: JsonObject & { customFields?: CustomFieldValues }): Promise<unknown> {
+    const current = objectRecord(await this.getEntityTemplate(token, templateId)) ?? {};
+    // Homebox returns the default location and tags as objects, but reads their IDs.
+    const defaults = {
+      ...current,
+      defaultLocationId: objectRecord(current.defaultLocation)?.id ?? null,
+      defaultTagIds: (Array.isArray(current.defaultTags) ? current.defaultTags : []).map((tag) => objectRecord(tag)?.id),
+    };
+    return this.request("PUT", `/api/v1/templates/${encodeURIComponent(templateId)}`, { token, body: withCurrent(defaults, TEMPLATE_FIELDS, templatePayload(changes, current.fields)) });
   }
 
   async deleteEntityTemplate(token: string, templateId: string): Promise<unknown> {
@@ -550,7 +549,9 @@ export class HomeboxClient {
     return this.request("GET", "/api/v1/maintenance", { token, query: { status: status ?? "both" } });
   }
 
-  async updateMaintenanceEntry(token: string, maintenanceId: string, body: JsonObject): Promise<unknown> {
+  async updateMaintenanceEntry(token: string, maintenanceId: string, changes: JsonObject): Promise<unknown> {
+    const current = findRecord(await this.listMaintenance(token), maintenanceId, "Maintenance entry");
+    const body = maintenancePayload(withCurrent(current, ["name", "description", "scheduledDate", "completedDate", "cost"], changes));
     return this.request("PUT", `/api/v1/maintenance/${encodeURIComponent(maintenanceId)}`, { token, body });
   }
 
@@ -570,18 +571,22 @@ export class HomeboxClient {
     return this.request("POST", "/api/v1/notifiers/test", { token, query: { url } });
   }
 
-  async updateNotifier(token: string, notifierId: string, body: JsonObject): Promise<unknown> {
-    return this.request("PUT", `/api/v1/notifiers/${encodeURIComponent(notifierId)}`, { token, body });
+  /** Homebox keeps the URL when it is missing. */
+  async updateNotifier(token: string, notifierId: string, changes: JsonObject): Promise<unknown> {
+    const current = findRecord(await this.listNotifiers(token), notifierId, "Notifier");
+    return this.request("PUT", `/api/v1/notifiers/${encodeURIComponent(notifierId)}`, { token, body: withCurrent(current, ["name", "isActive"], changes) });
   }
 
   async deleteNotifier(token: string, notifierId: string): Promise<unknown> {
     return this.request("DELETE", `/api/v1/notifiers/${encodeURIComponent(notifierId)}`, { token });
   }
 
-  async listLocations(token: string): Promise<unknown> {
+  /** Reads every page unless pageSize asks for a single one. */
+  async listLocations(token: string, filters: LocationFilters = {}): Promise<unknown> {
+    if (filters.pageSize !== undefined) return this.listEntities(token, { isLocation: true, ...filters });
     const pageSize = 500;
     let page = 1;
-    const first = await this.request("GET", "/api/v1/entities", { token, query: { isLocation: true, page, pageSize } });
+    const first = await this.listEntities(token, { isLocation: true, ...filters, page, pageSize });
     if (Array.isArray(first)) return first;
     const firstRecord = objectRecord(first);
     if (!firstRecord || !Array.isArray(firstRecord.items)) return first;
@@ -591,7 +596,7 @@ export class HomeboxClient {
     let lastPageSize = firstRecord.items.length;
     while ((total !== undefined ? items.length < total : lastPageSize === pageSize) && page < 10_000) {
       page += 1;
-      const next = objectRecord(await this.request("GET", "/api/v1/entities", { token, query: { isLocation: true, page, pageSize } }));
+      const next = objectRecord(await this.listEntities(token, { isLocation: true, ...filters, page, pageSize }));
       const nextItems = Array.isArray(next?.items) ? next.items : [];
       items.push(...nextItems);
       lastPageSize = nextItems.length;
@@ -616,18 +621,9 @@ export class HomeboxClient {
       .sort((a, b) => String(a?.createdAt ?? "").localeCompare(String(b?.createdAt ?? "")));
     const id = locationTypes[0]?.id;
     if (typeof id !== "string") {
-      throw new HomeboxMcpError("homebox", "This Homebox collection has no location entity type. Create one with homebox_create_entity_type (isLocation=true), then retry.");
+      throw new HomeboxMcpError("homebox", "This Homebox collection has no location entity type. Create a location type in Homebox, then retry.");
     }
     return id;
-  }
-
-  async updateLocation(token: string, locationId: string, body: JsonObject): Promise<unknown> {
-    const current = await this.getEntity(token, locationId);
-    return this.putEntity(token, locationId, mergeEntityForPut(current, body));
-  }
-
-  async deleteLocation(token: string, locationId: string): Promise<unknown> {
-    return this.request("DELETE", `/api/v1/entities/${encodeURIComponent(locationId)}`, { token });
   }
 
   async listTags(token: string): Promise<unknown> {
@@ -642,7 +638,11 @@ export class HomeboxClient {
     return this.request("GET", `/api/v1/tags/${encodeURIComponent(tagId)}`, { token });
   }
 
-  async updateTag(token: string, tagId: string, body: JsonObject): Promise<unknown> {
+  async updateTag(token: string, tagId: string, changes: JsonObject): Promise<unknown> {
+    const current = objectRecord(await this.getTag(token, tagId)) ?? {};
+    // A tag without a parent has the zero ID, which is not a tag that can be written back.
+    if (current.parentId === NO_ID) delete current.parentId;
+    const body = withCurrent(current, ["name", "description", "color", "icon", "parentId"], changes);
     return this.request("PUT", `/api/v1/tags/${encodeURIComponent(tagId)}`, { token, body });
   }
 
@@ -650,62 +650,11 @@ export class HomeboxClient {
     return this.request("DELETE", `/api/v1/tags/${encodeURIComponent(tagId)}`, { token });
   }
 
-  async listCustomFields(token: string): Promise<unknown> {
-    return this.listEntityFieldNames(token);
-  }
-
-  async listCustomFieldValues(token: string, field: string): Promise<unknown> {
-    return this.listEntityFieldValues(token, field);
-  }
-
-  async updateItem(token: string, itemId: string, patch: JsonObject): Promise<unknown> {
-    const current = await this.getEntity(token, itemId);
-    const body = mergeEntityForPut(current, patch);
+  async updateItem(token: string, itemId: string, changes: JsonObject & { customFields?: CustomFieldValues }): Promise<unknown> {
+    const { customFields, ...patch } = changes;
+    const body = mergeEntityForPut(await this.getEntity(token, itemId), patch);
+    if (customFields) body.fields = applyCustomFields(Array.isArray(body.fields) ? body.fields : [], customFields);
     return this.putEntity(token, itemId, body);
-  }
-
-  async putItem(token: string, itemId: string, body: JsonObject): Promise<unknown> {
-    return this.putEntity(token, itemId, body);
-  }
-
-  async patchItem(token: string, itemId: string, body: JsonObject): Promise<unknown> {
-    return this.patchEntity(token, itemId, body);
-  }
-
-  async listAttachments(token: string, itemId: string): Promise<unknown> {
-    return this.listEntityAttachments(token, itemId);
-  }
-
-  async downloadAttachment(token: string, itemId: string, attachmentId: string): Promise<DownloadedAttachment> {
-    const file = await this.downloadEntityAttachment(token, itemId, attachmentId);
-    return {
-      itemId,
-      attachmentId,
-      contentType: file.contentType,
-      contentLength: file.contentLength,
-      base64: file.base64,
-    };
-  }
-
-  async uploadAttachment(input: UploadAttachmentInput): Promise<unknown> {
-    return this.uploadEntityAttachment({
-      token: input.token,
-      entityId: input.itemId,
-      fileName: input.fileName,
-      base64: input.base64,
-      filePath: input.filePath,
-      contentType: input.contentType,
-      primary: input.primary,
-      knownAttachmentIds: input.knownAttachmentIds,
-    });
-  }
-
-  async deleteAttachment(token: string, itemId: string, attachmentId: string): Promise<unknown> {
-    return this.deleteEntityAttachment(token, itemId, attachmentId);
-  }
-
-  async setPrimaryAttachment(token: string, itemId: string, attachmentId: string): Promise<unknown> {
-    return this.updateEntityAttachment(token, itemId, attachmentId, { primary: true, type: "photo" });
   }
 
   async fetchPublicUrlFile(url: string, fileName?: string, contentType?: string): Promise<PublicUrlFile> {
@@ -863,6 +812,7 @@ export class HomeboxClient {
         await response.body?.cancel().catch(() => undefined);
         const location = response.headers.get("location");
         if (!location) throw new HomeboxMcpError("validation", "Download redirect did not include Location header");
+        await this.assertRedirectAllowed(token, entityId, attachmentId);
         const target = new URL(location, response.url || this.url(path));
         const fetched = await fetchPublicUrlLimited(target.toString(), this.timeoutMs, maxBytes, tooLarge);
         return createHash("sha256").update(fetched.buffer).digest("hex");
@@ -974,23 +924,20 @@ export class HomeboxClient {
     }
   }
 
-  async downloadEntityAttachmentToFile(token: string, entityId: string, attachmentId: string, options: SaveDownloadOptions): Promise<SavedDownload & { entityId: string; attachmentId: string }> {
-    const saved = await this.downloadFileToPath(`/api/v1/entities/${encodeURIComponent(entityId)}/attachments/${encodeURIComponent(attachmentId)}`, token, undefined, options);
-    return { entityId, attachmentId, ...saved };
-  }
-
-  async downloadAttachmentToFile(token: string, itemId: string, attachmentId: string, options: SaveDownloadOptions): Promise<SavedDownload & { itemId: string; attachmentId: string }> {
-    const saved = await this.downloadFileToPath(`/api/v1/entities/${encodeURIComponent(itemId)}/attachments/${encodeURIComponent(attachmentId)}`, token, undefined, options);
+  async downloadEntityAttachmentToFile(token: string, itemId: string, attachmentId: string, options: SaveDownloadOptions): Promise<SavedDownload & { itemId: string; attachmentId: string }> {
+    const path = `/api/v1/entities/${encodeURIComponent(itemId)}/attachments/${encodeURIComponent(attachmentId)}`;
+    const saved = await this.downloadFileToPath(path, token, options, () => this.assertRedirectAllowed(token, itemId, attachmentId));
     return { itemId, attachmentId, ...saved };
   }
 
-  private async downloadFileToPath(path: string, token: string, query: Record<string, QueryValue> | undefined, options: SaveDownloadOptions): Promise<SavedDownload> {
-    return this.rawRequest("GET", path, { token, query }, true, async (response) => {
+  private async downloadFileToPath(path: string, token: string, options: SaveDownloadOptions, beforeRedirect: () => Promise<void>): Promise<SavedDownload> {
+    return this.rawRequest("GET", path, { token }, true, async (response) => {
       if (isRedirectStatus(response.status)) {
         await response.body?.cancel().catch(() => undefined);
         const location = response.headers.get("location");
         if (!location) throw new HomeboxMcpError("validation", "Download redirect did not include Location header");
-        const target = new URL(location, response.url || this.url(path, query));
+        await beforeRedirect();
+        const target = new URL(location, response.url || this.url(path));
         return this.fetchPublicUrlToFile(target.toString(), options);
       }
 
@@ -1194,46 +1141,6 @@ export class HomeboxClient {
     throw new HomeboxMcpError("validation", "Could not find a free file name in saveDirectory");
   }
 
-  async saveDownload(file: DownloadedFile, options: SaveDownloadOptions): Promise<SavedDownload> {
-    const bytes = Buffer.from(file.base64, "base64");
-    if (bytes.byteLength > this.maxDownloadBytes) {
-      throw new HomeboxMcpError("validation", `Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES (${this.maxDownloadBytes})`);
-    }
-    const target = await this.prepareSaveTarget(options, file.contentType);
-    const savedPath = await this.writeDownloadFile(target.directory, target.fileName, bytes, target.unique);
-    return this.savedDownloadResult(savedPath, file.contentType, bytes.byteLength);
-  }
-
-  private async writeDownloadFile(directory: string, fileName: string, bytes: Buffer, unique: boolean): Promise<string> {
-    const extension = extname(fileName);
-    const stem = extension ? fileName.slice(0, -extension.length) : fileName;
-    const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
-    const attempts = unique ? 100 : 1;
-
-    for (let index = 0; index < attempts; index += 1) {
-      const candidate = join(directory, index === 0 ? fileName : `${stem}-${index}${extension}`);
-      let handle: FileHandle;
-      try {
-        handle = await open(candidate, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (unique && code === "EEXIST") continue;
-        if (code === "EEXIST") throw new HomeboxMcpError("validation", "saveTo already exists; choose another path or use saveDirectory");
-        throw new HomeboxMcpError("validation", "Could not create the download file");
-      }
-      try {
-        await handle.writeFile(bytes);
-      } catch {
-        await handle.close().catch(() => undefined);
-        await unlink(candidate).catch(() => undefined);
-        throw new HomeboxMcpError("validation", "Could not write the download file");
-      }
-      await handle.close();
-      return candidate;
-    }
-    throw new HomeboxMcpError("validation", "Could not find a free file name in saveDirectory");
-  }
-
   async apiRequest(method: string, path: string, options: RequestOptions = {}): Promise<unknown> {
     return this.request(method, this.safeApiPath(path), options);
   }
@@ -1252,11 +1159,17 @@ export class HomeboxClient {
     const externalSignal = requestSignal();
     const { signal, clear } = timeoutSignal(this.timeoutMs, externalSignal);
     try {
+      if (this.readOnly && printsLabel(path, options.query)) {
+        throw new HomeboxMcpError("validation", "Read-only mode (HOMEBOX_MCP_READ_ONLY) blocks printing. Get the label without print instead.");
+      }
       if (this.readOnly && !isReadOnlyAllowed(method, path)) {
         throw new HomeboxMcpError("validation", `Read-only mode (HOMEBOX_MCP_READ_ONLY) blocks ${method.toUpperCase()} ${path.split("?")[0]}. Disable read-only mode to make changes.`);
       }
+      if (!this.allowDestructive && deletesData(method, path)) {
+        throw new HomeboxMcpError("validation", `HOMEBOX_MCP_ALLOW_DESTRUCTIVE=false blocks ${method.toUpperCase()} ${path.split("?")[0]}, because it removes or replaces data.`);
+      }
       if (!this.allowExternalUrls && canSetExternalUrl(method, path)) {
-        throw new HomeboxMcpError("validation", `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false blocks ${method.toUpperCase()} ${path.split("?")[0]}, because it can make Homebox send requests to an external URL.`);
+        throw new HomeboxMcpError("validation", `HOMEBOX_MCP_ALLOW_EXTERNAL_URLS=false blocks ${method.toUpperCase()} ${path.split("?")[0]}, because it can store or call an external URL.`);
       }
       if (externalSignal?.aborted) throw new HomeboxMcpError("network", "Homebox API request was cancelled");
       const headers = new Headers(options.headers);
@@ -1296,7 +1209,7 @@ export class HomeboxClient {
   private async throwResponseError(response: Response, collectionId?: string): Promise<never> {
     const text = await response.text().catch(() => "");
     if (response.status === 403 && collectionId) {
-      throw new HomeboxMcpError("auth", `Homebox denied access to collection ${collectionId} (403). Check the ID with homebox_list_collections. Owner-only actions also need the owner role in that collection.`, response.status);
+      throw new HomeboxMcpError("auth", `Homebox denied access to collection ${collectionId} (403). Check the collection ID. Owner-only actions also need the owner role in that collection.`, response.status);
     }
     if (response.status === 401 || response.status === 403) {
       throw new HomeboxMcpError("auth", `Homebox authorization failed (${response.status}). Login again or refresh the session.`, response.status);
@@ -1333,12 +1246,13 @@ export class HomeboxClient {
     return `${resolved.pathname}${resolved.search}`;
   }
 
-  private async downloadFile(path: string, token: string, query?: Record<string, QueryValue>): Promise<DownloadedFile> {
+  private async downloadFile(path: string, token: string, query?: Record<string, QueryValue>, beforeRedirect?: () => Promise<void>): Promise<DownloadedFile> {
     return this.rawRequest("GET", path, { token, query }, true, async (response) => {
       if (isRedirectStatus(response.status)) {
         await response.body?.cancel().catch(() => undefined);
         const location = response.headers.get("location");
         if (!location) throw new HomeboxMcpError("validation", "Download redirect did not include Location header");
+        await beforeRedirect?.();
         const target = new URL(location, response.url || this.url(path, query));
         const fetched = await fetchPublicUrlLimited(target.toString(), this.timeoutMs, this.maxDownloadBytes, "Download exceeds HOMEBOX_MCP_MAX_DOWNLOAD_BYTES");
         return downloadedFile(fetched.buffer, headerValue(fetched.headers["content-type"]));
@@ -1620,18 +1534,22 @@ function mediaType(value: string | undefined): string | undefined {
 const HEIF_BRANDS = new Set(["heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1"]);
 const HEIF_CONTAINERS = new Set(["meta", "iprp", "ipco"]);
 
+/** Containers wait in a list instead of a recursive call, because a crafted file can nest thousands of them. */
 function heifPixelCount(buffer: Buffer): number | undefined {
   let maxPixels = 0;
   let found = false;
 
-  const walk = (start: number, end: number): void => {
-    let offset = start;
+  const pending: Array<[start: number, end: number]> = [[0, buffer.length]];
+  for (let range = pending.pop(); range; range = pending.pop()) {
+    const end = range[1];
+    let offset = range[0];
     while (offset + 8 <= end) {
       const size = buffer.readUInt32BE(offset);
       const type = buffer.toString("ascii", offset + 4, offset + 8);
       const header = size === 1 ? 16 : 8;
+      if (offset + header > end) break;
       const boxSize = size === 1 ? Number(buffer.readBigUInt64BE(offset + 8)) : size === 0 ? end - offset : size;
-      if (boxSize < header || offset + boxSize > end) return;
+      if (boxSize < header || offset + boxSize > end) break;
       const body = offset + header;
       const bodyEnd = offset + boxSize;
 
@@ -1643,13 +1561,11 @@ function heifPixelCount(buffer: Buffer): number | undefined {
           maxPixels = Math.max(maxPixels, width * height);
         }
       } else if (HEIF_CONTAINERS.has(type)) {
-        walk(body + (type === "meta" ? 4 : 0), bodyEnd);
+        pending.push([body + (type === "meta" ? 4 : 0), bodyEnd]);
       }
       offset += boxSize;
     }
-  };
-
-  walk(0, buffer.length);
+  }
   return found ? maxPixels : undefined;
 }
 
@@ -1765,17 +1681,41 @@ function isReadOnlyAllowed(method: string, path: string): boolean {
   return pathname === "/api/v1/users/login" || pathname === "/api/v1/users/logout" || pathname === "/api/v1/users/logout/all";
 }
 
-/** Notifiers hold destination URLs, and a group import restores them without Homebox validating them. */
-function canSetExternalUrl(method: string, path: string): boolean {
-  const verb = method.toUpperCase();
-  if (verb === "GET" || verb === "HEAD" || verb === "OPTIONS" || verb === "DELETE") return false;
-  // Compare what a proxy in front of Homebox might route to, not only the literal spelling.
-  const pathname = path
+/** What a proxy in front of Homebox might route to, not only the literal spelling. */
+function routedPath(path: string): string {
+  return path
     .split("?")[0]
     .replace(/%([0-9a-f]{2})/gi, (_match, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
     .replace(/\/{2,}/g, "/")
     .toLowerCase();
-  return /^\/api\/v1\/(notifiers|group\/import)(\/|;|$)/.test(pathname);
+}
+
+/**
+ * Notifiers hold destination URLs, and a group import restores them without Homebox validating them.
+ * An external attachment is a link that a later download follows.
+ */
+function canSetExternalUrl(method: string, path: string): boolean {
+  const verb = method.toUpperCase();
+  if (verb === "GET" || verb === "HEAD" || verb === "OPTIONS" || verb === "DELETE") return false;
+  return /^\/api\/v1\/(notifiers|group\/import|entities\/[^/]+\/attachments\/external)(\/|;|$)/.test(routedPath(path));
+}
+
+/**
+ * Every DELETE, the two actions that remove data with a POST, and the CSV import, which replaces the whole item of a
+ * known import reference and clears what the file does not contain. An edit that overwrites a value is not covered.
+ */
+function deletesData(method: string, path: string): boolean {
+  const verb = method.toUpperCase();
+  if (verb === "DELETE") return true;
+  if (verb === "GET" || verb === "HEAD" || verb === "OPTIONS") return false;
+  return /^\/api\/v1\/(actions\/(wipe-inventory|zero-item-time-fields)|entities\/import)(\/|;|$)/.test(routedPath(path));
+}
+
+/** Homebox sends a label to its printer on GET, so the method alone does not show that this is not a read. */
+function printsLabel(path: string, query: Record<string, QueryValue> = {}): boolean {
+  if (!/^\/api\/v1\/labelmaker(\/|;|$)/.test(routedPath(path))) return false;
+  const values = [query.print, ...new URLSearchParams(path.split("?")[1] ?? "").getAll("print")];
+  return values.some((value) => value !== undefined && value !== null && String(value) !== "false");
 }
 
 function headerValue(value: string | string[] | number | undefined): string | undefined {
@@ -1867,18 +1807,82 @@ function normalizeField(field: unknown): JsonObject | undefined {
   return out;
 }
 
-function normalizeEntityPatch(body: JsonObject): JsonObject {
-  const out: JsonObject = {};
-  for (const [key, value] of Object.entries(body)) {
-    if (key === "syncChildItemsLocations") {
-      if (out.syncChildEntityLocations === undefined) out.syncChildEntityLocations = value;
-    } else if (key === "purchaseTime" || key === "purchaseDate" || key === "purchaseFrom" || key === "purchasePrice" || key === "manufacturer" || key === "modelNumber" || key === "serialNumber" || key === "notes" || key === "fields") {
-      continue;
-    } else {
-      out[key] = value;
+const TEMPLATE_FIELDS = [
+  "name",
+  "description",
+  "notes",
+  "defaultName",
+  "defaultDescription",
+  "defaultQuantity",
+  "defaultManufacturer",
+  "defaultModelNumber",
+  "defaultWarrantyDetails",
+  "defaultInsured",
+  "defaultLifetimeWarranty",
+  "defaultLocationId",
+  "defaultTagIds",
+  "includeWarrantyFields",
+  "includePurchaseFields",
+  "includeSoldFields",
+  "fields",
+];
+
+/** Homebox replaces the whole record on PUT, so `fields` that are missing in `changes` keep their current value. */
+function withCurrent(current: JsonObject, fields: string[], changes: JsonObject): JsonObject {
+  const body = { ...changes };
+  for (const field of fields) if (body[field] === undefined) body[field] = current[field];
+  return body;
+}
+
+function findRecord(records: unknown, id: string, label: string): JsonObject {
+  const record = (Array.isArray(records) ? records : []).map(objectRecord).find((candidate) => candidate?.id === id);
+  if (!record) throw new HomeboxMcpError("not_found", `${label} ${id} was not found in this collection. Nothing was changed.`);
+  return record;
+}
+
+/** User endpoints wrap their data in `item`. */
+function itemOf(response: unknown): JsonObject {
+  const item = objectRecord(objectRecord(response)?.item);
+  if (!item) throw new HomeboxMcpError("homebox", "Homebox did not return the current user data, so nothing was changed.");
+  return item;
+}
+
+/** Homebox reads the cost as text and answers 500 for a number. An empty date means that there is no date. */
+function maintenancePayload(body: JsonObject): JsonObject {
+  const payload = { ...body };
+  if (typeof payload.cost === "number") payload.cost = String(payload.cost);
+  for (const date of ["scheduledDate", "completedDate"]) if (payload[date] === null) payload[date] = "";
+  return payload;
+}
+
+/** Homebox templates store only the text of a custom field, so a value of any type becomes text. */
+function templatePayload(changes: JsonObject & { customFields?: CustomFieldValues }, currentFields?: unknown): JsonObject {
+  const { customFields, ...body } = changes;
+  if (!customFields) return body;
+  const texts = Object.entries(customFields).map(([name, value]) => [name, value === null ? null : String(value)]);
+  return { ...body, fields: applyCustomFields(Array.isArray(currentFields) ? currentFields : [], Object.fromEntries(texts)) };
+}
+
+/** Sets or removes custom fields by name and keeps all others. */
+function applyCustomFields(existing: unknown[], values: CustomFieldValues): unknown[] {
+  let fields = [...existing];
+  for (const [name, value] of Object.entries(values)) {
+    const index = fields.findIndex((field) => fieldsMatch(field, { name }));
+    if (value === null) fields = fields.filter((field) => !fieldsMatch(field, { name }));
+    else if (index < 0) fields.push({ name, ...customFieldValue(value) });
+    else {
+      const { id, name: currentName, type } = objectRecord(fields[index]) ?? {};
+      fields[index] = { id, name: currentName, ...customFieldValue(value, type) };
     }
   }
-  return out;
+  return fields;
+}
+
+/** A new field is text, because Homebox v0.26 cannot update other types. A number or boolean field keeps its type when the value fits. */
+function customFieldValue(value: string | number | boolean, currentType?: unknown): JsonObject {
+  if (currentType === "number" && Number.isInteger(value)) return { type: "number", numberValue: value };
+  if (currentType === "boolean" && typeof value === "boolean") return { type: "boolean", booleanValue: value };
+  return { type: "text", textValue: String(value) };
 }
 
 function mergeFields(existing: unknown[], incoming: unknown[]): unknown[] {

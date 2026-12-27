@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { HomeboxClient, publicHttpUrl } from "../../src/homebox-client.js";
-import { cleanupDuplicatePhotos, createItemFull, findOrCreateLocation, replacePrimaryPhoto, resolveTags, upsertItemsBulk } from "../../src/workflows.js";
+import { cleanupDuplicatePhotos, createItemFull, findOrCreateLocation, resolveTags, setPrimaryPhoto, upsertItemsBulk } from "../../src/workflows.js";
 import { json, startMockHomebox, type MockHomeboxServer } from "../support/mock-homebox.js";
 
 let mock: MockHomeboxServer | undefined;
@@ -167,7 +167,7 @@ describe("Homebox workflows", () => {
     expect(result.errors[0]).toMatchObject({ stage: "photo", itemId: "item-new" });
   });
 
-  it("replaces primary photo without local file paths", async () => {
+  it("sets a new primary photo and keeps the previous one", async () => {
     const base64 = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString("base64");
     mock = await startMockHomebox((req, res) => {
       if (req.method === "GET" && req.path === "/api/v1/entities/entity-1") {
@@ -179,19 +179,15 @@ describe("Homebox workflows", () => {
         return json(res, 201, { id: "entity-1", attachments: [{ id: "att-old", primary: true }, { id: "att-new", title: "photo.jpg", mimeType: "image/jpeg", primary: true }] });
       }
       if (req.method === "GET" && req.path === "/api/v1/entities/entity-1/attachments/att-new") return void res.end(Buffer.from(base64, "base64"));
-      if (req.method === "DELETE" && req.path === "/api/v1/entities/entity-1/attachments/att-old") {
-        res.statusCode = 204;
-        res.end();
-        return;
-      }
       json(res, 404, { error: `${req.method} ${req.path}` });
     });
 
     const client = new HomeboxClient(mock.url, 5_000, 1024, 1024);
-    const result = await replacePrimaryPhoto(client, "token", { itemId: "entity-1", fileName: "photo.jpg", base64, contentType: "image/jpeg", deletePreviousPrimary: true });
+    const result = await setPrimaryPhoto(client, "token", { itemId: "entity-1", fileName: "photo.jpg", base64, contentType: "image/jpeg" });
 
     expect(result.previousPrimaryAttachmentIds).toEqual(["att-old"]);
-    expect(result.deletedPreviousPrimaryIds).toEqual(["att-old"]);
+    expect(result).toMatchObject({ reused: false, primaryAttachmentId: "att-new" });
+    expect(mock.requests.filter((request) => request.method === "DELETE")).toEqual([]);
     expect(result.source).toBe("base64");
     expect(result.attachment).toMatchObject({ id: "att-new" });
   });

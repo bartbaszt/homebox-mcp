@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { AppConfig } from "../../src/config.js";
 import { startServer, type StartedServer } from "../../src/server.js";
@@ -39,7 +39,7 @@ describe("photo workflow streaming", () => {
       json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });
     });
 
-    const result = await client.callTool({ name: "homebox_upload_primary_photo_from_file", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png" } });
+    const result = await client.callTool({ name: "homebox_set_primary_photo", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png" } });
 
     expect(result.isError).not.toBe(true);
     const upload = mock?.requests.find((request) => request.method === "POST" && request.path === "/api/v1/entities/item-1/attachments");
@@ -60,7 +60,7 @@ describe("photo workflow streaming", () => {
       json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });
     });
 
-    const result = await client.callTool({ name: "homebox_ensure_primary_photo", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png" } });
+    const result = await client.callTool({ name: "homebox_set_primary_photo", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png" } });
 
     expect(result.isError).not.toBe(true);
     const upload = mock?.requests.find((request) => request.method === "POST" && request.path === "/api/v1/entities/item-1/attachments");
@@ -110,33 +110,13 @@ describe("photo workflow streaming", () => {
       },
     );
 
-    const result = await client.callTool({ name: "homebox_upload_primary_photo_from_file", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png" } });
+    const result = await client.callTool({ name: "homebox_set_primary_photo", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png" } });
 
     expect(result.isError).not.toBe(true);
     const upload = mock?.requests.find((request) => request.method === "POST" && request.path === "/api/v1/entities/item-1/attachments");
     expect(upload?.bodyText).toContain("PNGDATA");
     expect(upload?.bodyText).not.toContain("CHANGED");
     expect(await readdir(localRoot)).toEqual(["photo.png"]);
-
-    await client.close();
-  });
-
-  it("does not hash a filePath photo when dedupe is off", async () => {
-    await writeFile(join(localRoot, "photo.png"), PNG);
-    const { client } = await connectClient((req, res) => {
-      if (req.method === "GET" && req.path === "/api/v1/entities/item-1") return json(res, 200, { id: "item-1", attachments: [] });
-      if (req.method === "POST" && req.path === "/api/v1/entities/item-1/attachments") {
-        return json(res, 201, { id: "att-1", title: "photo.png", type: "photo", mimeType: "image/png", primary: true });
-      }
-      json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });
-    });
-    const hashSpy = vi.spyOn(started!.state.homebox, "hashLocalFile");
-
-    const result = await client.callTool({ name: "homebox_ensure_primary_photo", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png", dedupeMode: "none" } });
-
-    expect(result.isError).not.toBe(true);
-    expect(hashSpy).not.toHaveBeenCalled();
-    hashSpy.mockRestore();
 
     await client.close();
   });
@@ -159,7 +139,7 @@ describe("photo workflow streaming", () => {
       json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });
     });
 
-    const result = await client.callTool({ name: "homebox_ensure_primary_photo", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png", dedupeMode: "hash" } });
+    const result = await client.callTool({ name: "homebox_set_primary_photo", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png" } });
 
     expect(result.isError).not.toBe(true);
     expect(JSON.stringify(result.structuredContent)).toContain("att-old");
@@ -188,7 +168,7 @@ describe("photo workflow streaming", () => {
       json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });
     });
 
-    const result = await client.callTool({ name: "homebox_ensure_primary_photo", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png" } });
+    const result = await client.callTool({ name: "homebox_set_primary_photo", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png" } });
 
     expect(result.isError).not.toBe(true);
     expect(JSON.stringify(result.structuredContent)).toContain("content differs");
@@ -218,7 +198,7 @@ describe("photo workflow streaming", () => {
       json(res, 500, { error: `Unexpected Homebox request: ${req.method} ${req.path}` });
     });
 
-    const result = await client.callTool({ name: "homebox_ensure_primary_photo", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png" } });
+    const result = await client.callTool({ name: "homebox_set_primary_photo", arguments: { token: "Bearer test-token", itemId: "item-1", filePath: "photo.png" } });
 
     expect(result.isError).not.toBe(true);
     expect(JSON.stringify(result.structuredContent)).toContain("att-old");
