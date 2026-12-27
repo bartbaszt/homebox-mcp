@@ -66,6 +66,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # npm processes a new version for several minutes after "npm publish" succeeds, longer
+      # than mcp-publisher retries. Wait before the login, so its token does not expire.
+      - name: Wait until npm serves the package
+        timeout-minutes: 20
+        run: |
+          name="$(node -p "require('./package.json').name.replace('/', '%2f')")"
+          version="$(node -p "require('./package.json').version")"
+          url="https://registry.npmjs.org/${name}/${version}"
+          until curl --fail --silent --show-error --max-time 30 --output /dev/null "$url"; do
+            echo "$url is not available yet, next check in 15 s"
+            sleep 15
+          done
+
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
