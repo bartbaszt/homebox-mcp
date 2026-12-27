@@ -230,6 +230,11 @@ describe.skipIf(!e2eDisposableEnabled)("item workflows on a disposable Homebox",
     expect(await call("homebox_set_primary_photo", { itemId, attachmentId: firstId })).toMatchObject({ reused: true, previousPrimaryAttachmentIds: [secondId] });
     expect(await primaries()).toEqual({ [firstId]: true, [secondId]: false });
 
+    const other = await call("homebox_create_item", { name: "Radio stand" });
+    await expect(call("homebox_update_attachment", { itemId: other.itemId, attachmentId: secondId, type: "receipt" })).rejects.toThrow(/has no attachment/);
+    await expect(call("homebox_delete_attachment", { itemId: other.itemId, attachmentId: secondId, confirm: true })).rejects.toThrow(/has no attachment/);
+    expect(await primaries()).toEqual({ [firstId]: true, [secondId]: false });
+
     await call("homebox_delete_attachment", { itemId, attachmentId: secondId, confirm: true });
     expect(await primaries()).toEqual({ [firstId]: true });
   });

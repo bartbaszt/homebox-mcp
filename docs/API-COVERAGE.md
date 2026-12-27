@@ -96,7 +96,7 @@ The `attachments` profile contains all four.
 |---|---|---|---|
 | `homebox_upload_attachment` | `standard` | | `POST /entities/{id}/attachments`, multipart `file` from base64 or a streamed `filePath` |
 | `homebox_download_attachment` | `standard` | R | `GET /entities/{id}/attachments/{attachmentId}`; `saveTo` or `saveDirectory` writes to disk instead of returning base64 |
-| `homebox_delete_attachment` | `standard` | D | `DELETE /entities/{id}/attachments/{attachmentId}` |
+| `homebox_delete_attachment` | `standard` | D | GET to check the item, then `DELETE /entities/{id}/attachments/{attachmentId}` |
 | `homebox_set_primary_photo` | `standard` | | upload if needed, then `PUT /entities/{id}/attachments/{attachmentId}` with `primary: true` |
 | `homebox_create_external_attachment` | `extended` | | `POST /entities/{id}/attachments/external`, an HTTP(S) link without a stored file |
 | `homebox_update_attachment` | `extended` | | GET, merge and `PUT /entities/{id}/attachments/{attachmentId}` |

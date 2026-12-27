@@ -463,16 +463,11 @@ describe("Homebox client", () => {
     const client = new HomeboxClient(mock.url, 5_000, 1024, 1024);
     await expect(client.updateEntityAttachment("token", "entity-1", "att-1", { primary: true })).resolves.toEqual({ title: "photo.png", type: "photo", primary: true });
     await expect(client.updateEntityAttachment("token", "entity-1", "att-2", { type: "receipt" })).resolves.toEqual({ title: "manual.pdf", type: "receipt", primary: false });
-    await expect(client.updateEntityAttachment("token", "entity-1", "unknown", { type: "receipt" })).resolves.toEqual({ type: "receipt" });
+    await expect(client.updateEntityAttachment("token", "entity-1", "unknown", { type: "receipt" })).rejects.toMatchObject({ kind: "not_found" });
     expect(mock.requests.filter((request) => request.method === "PUT").map((request) => request.path)).toEqual([
       "/api/v1/entities/entity-1/attachments/att-1",
       "/api/v1/entities/entity-1/attachments/att-2",
-      "/api/v1/entities/entity-1/attachments/unknown",
     ]);
-
-    const before = mock.requests.length;
-    await client.updateEntityAttachment("token", "entity-1", "att-2", { title: "guide.pdf", type: "manual", primary: false });
-    expect(mock.requests).toHaveLength(before + 1);
   });
 
   it("rejects generic requests outside /api/v1", async () => {

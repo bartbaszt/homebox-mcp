@@ -62,6 +62,9 @@ If you use administration tools (collections, members, account, notifiers, templ
 - An edit of a tag, entity type, template, notifier, maintenance entry, collection, user or user
   settings keeps the fields that it does not name. Homebox replaces the whole record, so renaming a tag
   also removed its description, color, icon and parent, and renaming a notifier turned it off.
+- `homebox_update_attachment` and `homebox_delete_attachment` stop with an error when the attachment is
+  not in the given item. Homebox does not check this, so a wrong `itemId` changed or deleted a file of
+  another item.
 - `homebox_search_from_barcode` works. It sent a parameter name that Homebox does not know, so every
   call failed.
 - `homebox_change_password` sends the field names that Homebox expects.

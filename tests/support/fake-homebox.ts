@@ -339,11 +339,13 @@ export async function startFakeHomebox(): Promise<FakeHomebox> {
     const [, entityId = "", attachments, attachmentId] = /^\/api\/v1\/entities\/([^/]+)(\/attachments(?:\/([^/]+))?)?$/.exec(req.path) ?? [];
     const entity = entities.get(entityId);
     if (attachments) {
-      const attachment = entity?.attachments.find((candidate) => candidate.id === attachmentId);
+      // Homebox checks only that the attachment is in the collection, not that it belongs to the entity in the path.
+      const owner = [...entities.values()].find((candidate) => candidate.attachments.some(({ id }) => id === attachmentId));
+      const attachment = owner?.attachments.find((candidate) => candidate.id === attachmentId);
       if (entity && !attachmentId && req.method === "POST") return upload(entity, req, res);
-      if (entity && attachment && req.method === "PUT") return replaceAttachment(entity, attachment, body, res);
-      if (entity && attachment && req.method === "DELETE") {
-        entity.attachments = entity.attachments.filter((other) => other !== attachment);
+      if (owner && attachment && req.method === "PUT") return replaceAttachment(owner, attachment, body, res);
+      if (owner && attachment && req.method === "DELETE") {
+        owner.attachments = owner.attachments.filter((other) => other !== attachment);
         return void res.writeHead(204).end();
       }
       if (attachment && req.method === "GET") return void res.writeHead(200, { "Content-Type": "application/octet-stream" }).end(contents.get(attachment.id));

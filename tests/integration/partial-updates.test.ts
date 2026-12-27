@@ -114,3 +114,39 @@ describe("updates that change one field", () => {
     expect(homebox.requests.filter(({ method }) => method === "PUT")).toEqual([]);
   });
 });
+
+// Homebox does not check the entity in the path, so a wrong item ID would reach the file of another item.
+describe("an attachment that belongs to another item", () => {
+  const wrongItem = async (): Promise<{ itemId: string; attachmentId: string }> => {
+    homebox.addItem({ name: "Drill" });
+    homebox.addItem({ name: "Saw" });
+    const [owner, other] = homebox.items();
+    const entityId = owner?.id ?? "";
+    await client.uploadEntityAttachment({ token: TOKEN, entityId, fileName: "drill.png", base64: "AAAA", type: "photo", primary: true });
+    return { itemId: other?.id ?? "", attachmentId: homebox.items()[0]?.attachments[0]?.id ?? "" };
+  };
+
+  it.each<[string, (itemId: string, attachmentId: string) => Promise<unknown>]>([
+    ["updated", (itemId, attachmentId) => client.updateEntityAttachment(TOKEN, itemId, attachmentId, { type: "receipt" })],
+    ["updated with all its values", (itemId, attachmentId) => client.updateEntityAttachment(TOKEN, itemId, attachmentId, { title: "x", type: "receipt", primary: false })],
+    ["deleted", (itemId, attachmentId) => client.deleteEntityAttachment(TOKEN, itemId, attachmentId)],
+  ])("is not %s", async (_name, change) => {
+    const { itemId, attachmentId } = await wrongItem();
+
+    await expect(change(itemId, attachmentId)).rejects.toMatchObject({ kind: "not_found", message: `Item ${itemId} has no attachment ${attachmentId}. Nothing was changed.` });
+
+    expect(homebox.items()[0]?.attachments).toEqual([{ id: attachmentId, title: "drill.png", type: "photo", primary: true }]);
+    expect(homebox.requests.filter(({ method }) => method === "PUT" || method === "DELETE")).toEqual([]);
+  });
+
+  it("is still updated and deleted through its own item", async () => {
+    const { attachmentId } = await wrongItem();
+    const itemId = homebox.items()[0]?.id ?? "";
+
+    await client.updateEntityAttachment(TOKEN, itemId, attachmentId, { title: "front.png" });
+    expect(homebox.items()[0]?.attachments).toEqual([{ id: attachmentId, title: "front.png", type: "photo", primary: true }]);
+
+    await client.deleteEntityAttachment(TOKEN, itemId, attachmentId);
+    expect(homebox.items()[0]?.attachments).toEqual([]);
+  });
+});
