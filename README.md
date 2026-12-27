@@ -146,7 +146,9 @@ Authorization: Bearer <HOMEBOX_MCP_API_TOKEN>
 
 ### ChatGPT Setup
 
-In ChatGPT → Settings → Connectors (or MCP Apps):
+Step-by-step connector walkthrough with screenshots: [`docs/CHATGPT.md`](docs/CHATGPT.md).
+
+In ChatGPT on the web, open **Plugins** → **Add** → **Add custom MCP server**:
 
 | Field | Value |
 |---|---|
@@ -235,8 +237,8 @@ The token counts are estimates (4 characters per token). Adjust a profile with t
 
 ```dotenv
 HOMEBOX_MCP_TOOL_PROFILE=extended
-HOMEBOX_MCP_TOOLS_INCLUDE=group:templates,get_user_self
-HOMEBOX_MCP_TOOLS_EXCLUDE=delete_item
+HOMEBOX_MCP_TOOLS_INCLUDE=group:templates,homebox_get_user_self
+HOMEBOX_MCP_TOOLS_EXCLUDE=homebox_delete_item
 ```
 
 `HOMEBOX_MCP_TOOLS_EXCLUDE` wins over `HOMEBOX_MCP_TOOLS_INCLUDE`, and the safety switches win over both. An unknown name stops the server at startup.

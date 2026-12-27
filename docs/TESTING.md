@@ -151,7 +151,7 @@ Run against a Homebox v0.27.x test instance:
 
 ```powershell
 $env:HOMEBOX_E2E = "1"
-$env:HOMEBOX_TEST_ACCESS_FILE = "C:\__program\HomeboxAiHelper\.test-access"
+$env:HOMEBOX_TEST_ACCESS_FILE = "C:\path\to\HomeboxAiHelper\.test-access"
 npm run test:e2e
 ```
 

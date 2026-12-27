@@ -11,6 +11,7 @@ Homebox MCP is a TypeScript/Node.js server published on npm and listed in the of
 - [API Coverage](docs/API-COVERAGE.md): named MCP tools mapped to Homebox endpoints.
 - [User Guide](docs/USER-GUIDE.md): field mapping, safe updates, purchase imports and photos.
 - [stdio](docs/STDIO.md): local transport and MCP client configuration.
+- [ChatGPT Connection](docs/CHATGPT.md): step-by-step custom MCP connector setup with screenshots.
 - [Deployment](docs/DEPLOYMENT.md): Docker Compose, OAuth, ChatGPT and HTTPS.
 - [Testing](docs/TESTING.md): mocked integration tests and real E2E.
 

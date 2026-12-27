@@ -5,7 +5,8 @@ Homebox MCP speaks MCP over stdin/stdout when started with `--stdio` or
 IDE agents and CLI clients that launch MCP servers as child processes.
 
 Use the HTTP transport for remote access, OAuth, and multiple Homebox users. stdio has no HTTP
-listener, TLS, CORS or OAuth endpoints, so those settings have no effect in stdio mode. An invalid value still stops the start.
+listener, TLS, CORS or OAuth endpoints, so those settings have no effect in stdio mode, except
+`HOMEBOX_MCP_OAUTH_ENABLED=true`, which stops startup. An invalid value still stops the start.
 
 ## Run
 
@@ -76,7 +77,7 @@ Most stdio harnesses accept a command, arguments and environment:
 ```
 
 Adjust the environment for the client. From a local checkout, use `"command": "node"` and
-`"args": ["C:\\__program\\HomeboxMCP\\dist\\index.js", "--stdio"]` instead. On POSIX systems
+`"args": ["C:\\path\\to\\homebox-mcp\\dist\\index.js", "--stdio"]` instead. On POSIX systems
 use a normal absolute path such as `/opt/homebox-mcp/dist/index.js`.
 
 ## Environment
@@ -106,7 +107,7 @@ use a normal absolute path such as `/opt/homebox-mcp/dist/index.js`.
 | `HOMEBOX_MCP_MAX_DOWNLOAD_BYTES` | Download size limit. |
 
 HTTP-only settings such as `HOMEBOX_MCP_HOST`, `HOMEBOX_MCP_PORT`, `HOMEBOX_MCP_API_TOKEN`,
-`HOMEBOX_MCP_ALLOWED_ORIGINS`, TLS paths and OAuth options have no effect in stdio mode, but they must be valid.
+`HOMEBOX_MCP_ALLOWED_ORIGINS`, TLS paths and OAuth options have no effect in stdio mode, but they must be valid. For `HOMEBOX_MCP_OAUTH_ENABLED`, see [Authentication](#authentication).
 
 ## Security Notes
 
