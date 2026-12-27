@@ -4,7 +4,7 @@ This guide is for MCP clients and agents using Homebox MCP. Homebox MCP is an un
 
 ## Connect And Authenticate
 
-For ChatGPT-compatible OAuth connectors, connect to the public `/mcp` URL and complete the Homebox login form once. Later tool calls can omit `sessionKey`.
+For ChatGPT-compatible OAuth connectors, connect to the public `/mcp` URL, review the OAuth consent screen and complete the Homebox login form once. Later tool calls can omit `sessionKey`. Step-by-step ChatGPT setup: [`docs/CHATGPT.md`](CHATGPT.md).
 
 Server operators should set `HOMEBOX_MCP_DATA_DIR` to persist OAuth client registrations and tokens. Without it, restarting Homebox MCP invalidates existing ChatGPT connector tokens and requires reconnecting.
 
@@ -259,8 +259,8 @@ Two lists adjust the profile. They take tool names, with or without `homebox_`, 
 
 ```dotenv
 HOMEBOX_MCP_TOOL_PROFILE=extended
-HOMEBOX_MCP_TOOLS_INCLUDE=group:templates,get_user_self
-HOMEBOX_MCP_TOOLS_EXCLUDE=delete_item,delete_location
+HOMEBOX_MCP_TOOLS_INCLUDE=group:templates,homebox_get_user_self
+HOMEBOX_MCP_TOOLS_EXCLUDE=homebox_delete_item,homebox_delete_location
 ```
 
 - `HOMEBOX_MCP_TOOLS_EXCLUDE` wins over `HOMEBOX_MCP_TOOLS_INCLUDE`.

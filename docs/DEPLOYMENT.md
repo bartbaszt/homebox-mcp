@@ -24,7 +24,7 @@ name: homebox-mcp
 
 services:
   homebox-mcp:
-    # Pin an exact release (e.g. 0.1.0) for reproducible deploys. See "CI Image Registry" below.
+    # Pin an exact release (e.g. 0.6.0) for reproducible deploys. See "CI Image Registry" below.
     image: ghcr.io/bartbaszt/homebox-mcp:latest
     restart: unless-stopped
     init: true
@@ -64,7 +64,6 @@ HOMEBOX_BASE_URL=https://homebox.example.com
 HOMEBOX_MCP_HOST=0.0.0.0
 HOMEBOX_MCP_PORT=3000
 HOMEBOX_MCP_PATH=/mcp
-HOMEBOX_MCP_PUBLISH_PORT=3101
 
 # Required for externally exposed deployments unless OAuth is enabled.
 # Placeholder values such as change-me are rejected at startup.
@@ -186,7 +185,9 @@ Cloudflare terminates TLS automatically. No cert files needed.
 
 ## ChatGPT Configuration
 
-In ChatGPT → Settings → Connectors (or MCP Apps):
+Step-by-step connector walkthrough with screenshots, suggested field values and the connector icon: [`docs/CHATGPT.md`](CHATGPT.md).
+
+In ChatGPT on the web, open **Plugins** → **Add** → **Add custom MCP server**:
 
 | Field | Value |
 |---|---|
@@ -194,7 +195,7 @@ In ChatGPT → Settings → Connectors (or MCP Apps):
 | **URL** | `https://mcp.example.com/mcp` |
 | **Auth** | OAuth (auto-discovered via `/.well-known/oauth-protected-resource`) |
 
-On first connection, ChatGPT opens a Homebox login form. The password is used once and discarded. ChatGPT stores the OAuth token pair in connector settings. Subsequent tool calls work without `sessionKey`.
+On first connection, ChatGPT opens a consent screen that names the requesting client and the host that will receive the authorization code. The same page has the login form where you enter Homebox credentials once. The password is discarded; ChatGPT stores the OAuth token pair in connector settings. Subsequent tool calls work without `sessionKey`.
 
 ### Static Token Auth (Without OAuth)
 
