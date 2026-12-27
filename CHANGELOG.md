@@ -8,6 +8,8 @@ contain breaking changes to configuration or tool contracts.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-27
+
 This release regroups the tools. **It breaks clients that call tools by their old names and servers
 that rely on the full tool list.** The [migration tables](#migration-from-05x) below list every change.
 
@@ -19,7 +21,7 @@ If you use administration tools (collections, members, account, notifiers, templ
 - **Breaking:** the server offers 25 tools by default instead of 124. The new default profile
   `standard` covers everyday work with items, locations, tags, files and maintenance. `extended` (42
   tools) adds advanced inventory work, and `full` (91 tools) adds administration. The tool definitions
-  that a client loads shrink from about 44,000 tokens to about 13,000.
+  that a client loads shrink from about 44,000 tokens to about 14,000.
 - **Breaking:** tools that did the same under an `item` and an `entity` name are now one tool, and
   tools that differed only in a detail became one tool with a parameter.
 - **Breaking:** tools use one vocabulary: item, location and collection. "Group" and "entity" are gone
@@ -573,7 +575,10 @@ releases, `edge` follows `master`.
 - SSRF-safe public URL fetching with per-redirect address validation and hard byte limits.
 - Open SSE streams follow refresh-token rotation and close when the OAuth grant is revoked.
 
-[Unreleased]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.5...HEAD
+[Unreleased]: https://github.com/bartbaszt/homebox-mcp/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.7...v0.6.0
+[0.5.7]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.6...v0.5.7
+[0.5.6]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/bartbaszt/homebox-mcp/compare/v0.5.2...v0.5.3
