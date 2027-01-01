@@ -788,13 +788,17 @@ describe("HTTP MCP server", () => {
     const endpoint = /data: ([^\r\n]+)/.exec(new TextDecoder().decode(event.value))?.[1];
     if (!endpoint) throw new Error("SSE endpoint event was not received");
 
-    await new Promise((resolve) => setTimeout(resolve, 1_100));
-    const expiredPost = await fetch(`${origin}${endpoint}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${tokens.accessToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
-    });
-    expect(expiredPost.status).toBe(401);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 1_000 });
+    try {
+      const expiredPost = await fetch(`${origin}${endpoint}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${tokens.accessToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+      });
+      expect(expiredPost.status).toBe(401);
+    } finally {
+      vi.useRealTimers();
+    }
     await reader!.cancel();
   });
 
@@ -873,13 +877,20 @@ describe("HTTP MCP server", () => {
   });
 
   it("rejects concurrent rotations of the same refresh token", async () => {
+    // Holds the Homebox refresh until the other rotation has its answer, so that the two always overlap.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let refreshCalls = 0;
     mock = await startMockHomebox(async (req, res) => {
       if (req.method === "POST" && req.path === "/api/v1/users/login") {
         json(res, 200, { token: "Bearer oauth-homebox-token", expiresAt: "2030-01-01T00:00:00Z" });
         return;
       }
       if (req.method === "GET" && req.path === "/api/v1/users/refresh") {
-        await new Promise((resolve) => setTimeout(resolve, 75));
+        refreshCalls += 1;
+        // A second refresh would mean that the lock failed; release it so that the assertions report it.
+        if (refreshCalls > 1) release();
+        await gate;
         json(res, 200, { token: "Bearer refreshed-token", expiresAt: "2031-01-01T00:00:00Z" });
         return;
       }
@@ -890,13 +901,18 @@ describe("HTTP MCP server", () => {
     const resource = started.url;
     const grant = await createOAuthGrant(origin, resource, "concurrent refresh test");
 
-    const responses = await Promise.all([
+    const requests = [
       refreshGrant(origin, resource, grant.clientId, grant.refreshToken),
       refreshGrant(origin, resource, grant.clientId, grant.refreshToken),
-    ]);
+    ];
+    const rejected = await Promise.race(requests);
+    expect(rejected.status).toBe(400);
+    await expect(rejected.json()).resolves.toMatchObject({ error: "invalid_grant", error_description: expect.stringContaining("rotation is already in progress") });
+    release();
+
+    const responses = await Promise.all(requests);
     expect(responses.map((response) => response.status).sort((a, b) => a - b)).toEqual([200, 400]);
-    const rejected = responses.find((response) => response.status === 400);
-    await expect(rejected?.json()).resolves.toMatchObject({ error: "invalid_grant", error_description: expect.stringContaining("rotation is already in progress") });
+    expect(refreshCalls).toBe(1);
   });
 
   it("restores the refresh token when issuing the rotated pair fails", () => {
@@ -1103,12 +1119,11 @@ async function postSseMessage(origin: string, endpoint: string, accessToken: str
 }
 
 async function waitForEntityRequests(server: MockHomeboxServer, count: number): Promise<MockHomeboxRequest[]> {
-  for (let attempt = 0; attempt < 60; attempt += 1) {
+  return vi.waitFor(() => {
     const entityRequests = server.requests.filter((request) => request.path === "/api/v1/entities");
-    if (entityRequests.length >= count) return entityRequests;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error(`Mock Homebox did not receive ${count} entity requests`);
+    expect(entityRequests.length).toBeGreaterThanOrEqual(count);
+    return entityRequests;
+  }, { timeout: 5_000, interval: 10 });
 }
 
 function escapedHtml(value: string): string {
