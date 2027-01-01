@@ -43,6 +43,7 @@ npm test
 
 Coverage:
 
+- Test servers never get a port that `fetch` refuses with `bad port`: the global setup `tests/support/reserve-blocked-ports.ts` takes those ports for the whole run.
 - URL normalization, and requests to a Homebox that a reverse proxy serves under a path.
 - Base64 uploads (attachments, CSV and ZIP import): invalid data is rejected before any write, and all common spellings store the same bytes.
 - Bulk calls read the tag and location lists once and reuse the tags and locations they create.
