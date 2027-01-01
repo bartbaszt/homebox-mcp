@@ -45,6 +45,26 @@ npm run coverage:ratchet
 
 The command writes the exact percentages. Do not lower a threshold to make a change pass; add the missing test instead. A new file in `src/` needs its own entry. The HTML report is in `coverage/index.html`, and the `Build and test` job keeps it as the `coverage` artifact.
 
+## Mutation Testing
+
+Coverage shows which lines a test runs, not whether it would notice a wrong result. [Stryker](https://stryker-mutator.io) changes the code in small ways and runs the tests against every change. A change that no test notices is a survivor.
+
+```powershell
+npm run test:mutation
+```
+
+It mutates `config.ts`, `homebox-client.ts`, `oauth-store.ts`, `session-store.ts` and `workflows.ts`, as listed in `stryker.config.json`. A full run takes well over ten minutes. For one file:
+
+```powershell
+npm run test:mutation -- --mutate src/session-store.ts
+```
+
+The first full run scored 67% (`session-store.ts` 99%, `homebox-client.ts` 70%, `workflows.ts` 68%, `config.ts` 63%, `oauth-store.ts` 55%). No score makes the run fail.
+
+Use it after a change to boundary or security logic. Read the survivors in `reports/mutation/mutation.html` and add a test for each one that changes behavior. Later runs reuse the results for unchanged code.
+
+The run is local and optional, not part of `npm run check` or CI. Stryker is not a dependency of the project: `npx` fetches the pinned version, because its dependency tree had audit findings without a fix, which would fail the dependency scan of pull requests.
+
 ## Mocked Integration Tests
 
 Run:
@@ -178,9 +198,9 @@ The default E2E is read-only:
 - Verifies MCP endpoint auth failure without token.
 - Logs into Homebox with credentials from `.test-access`.
 - Refreshes token.
-- Reads status, collections/groups, items (via `/entities`), item detail, locations, tags, custom fields, custom field values for one existing field.
+- Reads status, collections/groups, items (via `/entities`), item detail, locations, tags, custom fields, custom field values for one existing field. The item detail test is skipped when the account has no item.
 - Reads maintenance log (default `status=both`), notifiers list, entity templates list.
-- Verifies v0.27 endpoints: `homebox_list_items`, `homebox_list_custom_fields`, `homebox_list_currencies`, `homebox_list_entity_types` and `homebox_get_statistics` succeed.
+- Verifies the shape of the v0.27 entity types, currencies and statistics. With `HOMEBOX_E2E_URL` and `HOMEBOX_E2E_DESTRUCTIVE=1` the suite first adds an item of its own, and also checks that item in the lists and statistics.
 - Verifies generic `homebox_api_request`.
 - Verifies bad session handling.
 
@@ -191,5 +211,5 @@ $env:HOMEBOX_E2E_DESTRUCTIVE = "1"
 npm run test:e2e
 ```
 
-- Write suite (`HOMEBOX_E2E_DESTRUCTIVE=1`): creates uniquely named items, uploads and saves an attachment, runs a workflow, verifies deletion, and cleans up in `afterAll`. Use a dedicated test account or disposable instance.
-- OAuth suite (`HOMEBOX_E2E=1`): dynamic client registration, consent screen, PKCE token exchange, and a tool call with the issued token.
+- Write suite (`HOMEBOX_E2E_DESTRUCTIVE=1`): creates uniquely named items, checks that an uploaded file is saved back unchanged, that purchase details are stored and that deletion needs `confirm=true`, and cleans up in `afterAll`. Use a dedicated test account or disposable instance.
+- OAuth suite (`HOMEBOX_E2E=1`): a rejected password, dynamic client registration, consent, PKCE token exchange, a tool call with the issued token, token refresh and revocation.

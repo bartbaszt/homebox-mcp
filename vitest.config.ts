@@ -1,9 +1,11 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
     globals: true,
     environment: "node",
+    // Mutation testing copies the tests into .stryker-tmp; a run that stops early leaves them there.
+    exclude: [...configDefaults.exclude, "**/.stryker-tmp/**"],
     globalSetup: ["tests/support/reserve-blocked-ports.ts"],
     testTimeout: 30_000,
     hookTimeout: 30_000,

@@ -1,0 +1,16 @@
+{
+  "packageManager": "npm",
+  "plugins": ["@stryker-mutator/vitest-runner"],
+  "testRunner": "vitest",
+  "mutate": [
+    "src/config.ts",
+    "src/homebox-client.ts",
+    "src/oauth-store.ts",
+    "src/session-store.ts",
+    "src/workflows.ts"
+  ],
+  "incremental": true,
+  "incrementalFile": "reports/mutation/incremental.json",
+  "reporters": ["clear-text", "progress", "html", "json"],
+  "tempDirName": ".stryker-tmp"
+}

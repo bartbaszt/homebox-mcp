@@ -34,6 +34,7 @@
     "test:coverage": "vitest run tests/integration --coverage",
     "coverage:ratchet": "vitest run tests/integration --coverage --coverage.thresholds.autoUpdate",
     "test:e2e": "vitest run tests/e2e --no-file-parallelism",
+    "test:mutation": "npx --yes --package=@stryker-mutator/core@10.3.0 --package=@stryker-mutator/vitest-runner@10.3.0 -- stryker run stryker.config.json",
     "score:tdqs": "tsx tests/support/print-tools.ts | tdqs score --file - --server-name homebox-mcp --fail-under B",
     "typecheck": "tsc -p tsconfig.test.json",
     "lint": "oxlint --deny-warnings",
