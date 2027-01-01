@@ -27,11 +27,43 @@ The command stops at the first failing step:
 | Test types | `npm run typecheck` | Type errors in `src/` and `tests/`, including the E2E files |
 | Lint | `npm run lint` | Unhandled promises, non-exhaustive `switch`, explicit `any` (oxlint, `.oxlintrc.json`) |
 | Unused code | `npm run unused` | Unused files, exports and dependencies (knip, `knip.json`) |
-| Tests | `npm run test` | Behavior covered by the mocked integration tests |
+| Tests and coverage | `npm run test:coverage` | Behavior covered by the mocked integration tests, and coverage below the thresholds |
 
 The checks run on Node.js 24, the oldest supported version. `Build and test` then repeats `npm test` on Node.js 26, the version of the Docker image, and `Homebox E2E` uses only that version. When the `Dockerfile` moves to another major version, change `ci.yml` too.
 
 `Homebox E2E` runs `npm run test:e2e` against a disposable Homebox v0.27.1 container. It covers behavior that a mock cannot prove, such as which request keys Homebox really stores.
+
+## Coverage Gate
+
+`npm run check` measures the coverage of `src/` during the integration tests and fails when it drops below a threshold in `vitest.config.ts`. There is one threshold for the whole code and one per file, so a well tested file cannot hide a drop in another one. `src/index.ts`, `src/stdio.ts` and `src/heic-worker.ts` are not measured: they run only in child processes and a worker.
+
+The thresholds are a ratchet. After a change improves coverage, raise them and commit the result:
+
+```powershell
+npm run coverage:ratchet
+```
+
+The command writes the exact percentages. Do not lower a threshold to make a change pass; add the missing test instead. A new file in `src/` needs its own entry. The HTML report is in `coverage/index.html`, and the `Build and test` job keeps it as the `coverage` artifact.
+
+## Mutation Testing
+
+Coverage shows which lines a test runs, not whether it would notice a wrong result. [Stryker](https://stryker-mutator.io) changes the code in small ways and runs the tests against every change. A change that no test notices is a survivor.
+
+```powershell
+npm run test:mutation
+```
+
+It mutates `config.ts`, `homebox-client.ts`, `oauth-store.ts`, `session-store.ts` and `workflows.ts`, as listed in `stryker.config.json`. A full run takes well over ten minutes. For one file:
+
+```powershell
+npm run test:mutation -- --mutate src/session-store.ts
+```
+
+The first full run scored 67% (`session-store.ts` 99%, `homebox-client.ts` 70%, `workflows.ts` 68%, `config.ts` 63%, `oauth-store.ts` 55%). No score makes the run fail.
+
+Use it after a change to boundary or security logic. Read the survivors in `reports/mutation/mutation.html` and add a test for each one that changes behavior. Later runs reuse the results for unchanged code.
+
+The run is local and optional, not part of `npm run check` or CI. Stryker is not a dependency of the project: `npx` fetches the pinned version, because its dependency tree had audit findings without a fix, which would fail the dependency scan of pull requests.
 
 ## Mocked Integration Tests
 
@@ -43,6 +75,7 @@ npm test
 
 Coverage:
 
+- Test servers never get a port that `fetch` refuses with `bad port`: the global setup `tests/support/reserve-blocked-ports.ts` takes those ports for the whole run.
 - URL normalization, and requests to a Homebox that a reverse proxy serves under a path.
 - Base64 uploads (attachments, CSV and ZIP import): invalid data is rejected before any write, and all common spellings store the same bytes.
 - Bulk calls read the tag and location lists once and reuse the tags and locations they create.
@@ -80,6 +113,9 @@ Coverage:
 - Session store (`tests/integration/session-store.test.ts`): capacity, eviction by Homebox user, the configured default session and token checks on registration.
 - Log lines (`tests/integration/log.test.ts`): JSON on stderr, limited per event, without passwords, tokens or user names.
 - Tool calls through Streamable HTTP client.
+- Account, collection, notifier and other single-request tools (`tests/integration/admin-tools.test.ts`): method, path and body of the Homebox request, session refresh and logout, and the attachment resource.
+- Public URL downloads (`tests/integration/public-url-download.test.ts`): blocked address ranges, DNS answers, redirects, status codes, size and content type limits, and the timeout.
+- Safe messages for filesystem errors.
 - Tool contracts: strict input schemas reject unknown parameters before any Homebox request, annotations match the behavior, and an error of a tool with an output schema keeps its reason.
 - Merged tools (`tests/integration/merged-tools.test.ts`): the parameters choose the right Homebox endpoint, and invalid combinations fail before any request.
 - Confirmation gate: destructive tools reject calls without `confirm=true` before any Homebox request, and `homebox_api_request` gates each of POST, PUT, PATCH and DELETE.
@@ -162,9 +198,9 @@ The default E2E is read-only:
 - Verifies MCP endpoint auth failure without token.
 - Logs into Homebox with credentials from `.test-access`.
 - Refreshes token.
-- Reads status, collections/groups, items (via `/entities`), item detail, locations, tags, custom fields, custom field values for one existing field.
+- Reads status, collections/groups, items (via `/entities`), item detail, locations, tags, custom fields, custom field values for one existing field. The item detail test is skipped when the account has no item.
 - Reads maintenance log (default `status=both`), notifiers list, entity templates list.
-- Verifies v0.27 endpoints: `homebox_list_items`, `homebox_list_custom_fields`, `homebox_list_currencies`, `homebox_list_entity_types` and `homebox_get_statistics` succeed.
+- Verifies the shape of the v0.27 entity types, currencies and statistics. With `HOMEBOX_E2E_URL` and `HOMEBOX_E2E_DESTRUCTIVE=1` the suite first adds an item of its own, and also checks that item in the lists and statistics.
 - Verifies generic `homebox_api_request`.
 - Verifies bad session handling.
 
@@ -175,5 +211,5 @@ $env:HOMEBOX_E2E_DESTRUCTIVE = "1"
 npm run test:e2e
 ```
 
-- Write suite (`HOMEBOX_E2E_DESTRUCTIVE=1`): creates uniquely named items, uploads and saves an attachment, runs a workflow, verifies deletion, and cleans up in `afterAll`. Use a dedicated test account or disposable instance.
-- OAuth suite (`HOMEBOX_E2E=1`): dynamic client registration, consent screen, PKCE token exchange, and a tool call with the issued token.
+- Write suite (`HOMEBOX_E2E_DESTRUCTIVE=1`): creates uniquely named items, checks that an uploaded file is saved back unchanged, that purchase details are stored and that deletion needs `confirm=true`, and cleans up in `afterAll`. Use a dedicated test account or disposable instance.
+- OAuth suite (`HOMEBOX_E2E=1`): a rejected password, dynamic client registration, consent, PKCE token exchange, a tool call with the issued token, token refresh and revocation.

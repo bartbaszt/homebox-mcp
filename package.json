@@ -31,12 +31,15 @@
     "prepack": "npm run build",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "test": "vitest run tests/integration",
+    "test:coverage": "vitest run tests/integration --coverage",
+    "coverage:ratchet": "vitest run tests/integration --coverage --coverage.thresholds.autoUpdate",
     "test:e2e": "vitest run tests/e2e --no-file-parallelism",
+    "test:mutation": "npx --yes --package=@stryker-mutator/core@10.3.0 --package=@stryker-mutator/vitest-runner@10.3.0 -- stryker run stryker.config.json",
     "score:tdqs": "tsx tests/support/print-tools.ts | tdqs score --file - --server-name homebox-mcp --fail-under B",
     "typecheck": "tsc -p tsconfig.test.json",
     "lint": "oxlint --deny-warnings",
     "unused": "knip",
-    "check": "npm run build && npm run typecheck && npm run lint && npm run unused && npm run test"
+    "check": "npm run build && npm run typecheck && npm run lint && npm run unused && npm run test:coverage"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
@@ -48,6 +51,7 @@
     "@types/express": "^5.0.6",
     "@types/heic-convert": "^2.1.1",
     "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
     "knip": "^6.58.0",
     "mcp-tdqs": "^0.2.0",
     "oxlint": "^1.99.0",

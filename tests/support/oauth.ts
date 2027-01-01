@@ -40,9 +40,9 @@ export function submitConsent(origin: string, resource: string, clientId: string
   });
 }
 
-export async function createOAuthGrant(origin: string, resource: string, clientName: string): Promise<OAuthGrant> {
+export async function createOAuthGrant(origin: string, resource: string, clientName: string, consentFields: Record<string, string> = {}): Promise<OAuthGrant> {
   const clientId = await registerOAuthClient(origin, clientName);
-  const authorize = await submitConsent(origin, resource, clientId);
+  const authorize = await submitConsent(origin, resource, clientId, consentFields);
   const callback = new URL(authorize.headers.get("location") ?? "");
 
   const tokenResponse = await fetch(`${origin}/oauth/token`, {

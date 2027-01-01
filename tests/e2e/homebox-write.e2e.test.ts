@@ -20,6 +20,7 @@ describe.skipIf(!e2eWritesEnabled)("real Homebox write E2E with cleanup", () => 
   let localRoot: string;
   let sessionKey: string;
   const createdItemIds: string[] = [];
+  const stamp = `${Date.now()}-${process.pid}`;
 
   beforeAll(async () => {
     access = await testAccess();
@@ -31,8 +32,7 @@ describe.skipIf(!e2eWritesEnabled)("real Homebox write E2E with cleanup", () => 
     });
     await client.connect(transport);
     const login = await call(client, "homebox_login", { username: access.login, password: access.password });
-    if (!isRecord(login)) throw new Error("homebox_login returned no structured content");
-    sessionKey = String(login.sessionKey);
+    sessionKey = (login as { sessionKey: string }).sessionKey;
     expect(sessionKey.length).toBeGreaterThan(10);
   });
 
@@ -52,60 +52,67 @@ describe.skipIf(!e2eWritesEnabled)("real Homebox write E2E with cleanup", () => 
     if (cleanupErrors.length > 0) throw new AggregateError(cleanupErrors, "E2E cleanup failed");
   });
 
-  it("uploads, saves, runs a workflow and deletes only its own items", async () => {
-    const stamp = `${Date.now()}-${process.pid}`;
+  it("uploads a local file and saves the same bytes back", async () => {
+    const itemId = await createOwnItem("attachment");
     const uploadName = `homebox-mcp-e2e-${stamp}.txt`;
     const uploadBody = `uploaded by homebox-mcp e2e ${stamp}`;
     await writeFile(join(localRoot, uploadName), uploadBody);
 
-    const direct = await call(client, "homebox_create_item", { sessionKey, name: `homebox-mcp-e2e-direct-${stamp}`, quantity: 1 });
-    const directId = requireId(direct);
-    createdItemIds.push(directId);
+    await call(client, "homebox_upload_attachment", { sessionKey, itemId, filePath: uploadName, contentType: "text/plain" });
 
-    const uploaded = await call(client, "homebox_upload_attachment", {
-      sessionKey,
-      itemId: directId,
-      filePath: uploadName,
-      contentType: "text/plain",
-    });
-    expect(uploaded).toBeDefined();
-
-    const item = await call(client, "homebox_get_item", { sessionKey, itemId: directId });
-    const attachments = asRecords(isRecord(item) ? item.attachments : undefined);
-    const attachmentId = attachments.map(recordId).find((id): id is string => Boolean(id));
-    expect(attachmentId, "uploaded attachment id").toBeDefined();
+    const item = await call(client, "homebox_get_item", { sessionKey, itemId });
+    const attachments = (item as { attachments: Array<{ id: string; title: string }> }).attachments;
+    expect(attachments).toEqual([expect.objectContaining({ id: expect.any(String), title: uploadName })]);
 
     const savedName = `saved-${stamp}.txt`;
-    const saved = await call(client, "homebox_download_attachment", {
-      sessionKey,
-      itemId: directId,
-      attachmentId,
-      saveTo: savedName,
-    });
+    const saved = await call(client, "homebox_download_attachment", { sessionKey, itemId, attachmentId: attachments[0].id, saveTo: savedName });
     expect(JSON.stringify(saved)).toContain(savedName);
     await expect(readFile(join(localRoot, savedName), "utf8")).resolves.toBe(uploadBody);
+  });
 
-    const workflow = await call(client, "homebox_create_item", {
-      sessionKey,
-      name: `homebox-mcp-e2e-workflow-${stamp}`,
-      quantity: 1,
+  it("stores the purchase details of a new item", async () => {
+    const itemId = await createOwnItem("purchase", {
+      quantity: 2,
       notes: "created by homebox-mcp write E2E",
       purchaseTime: "2026-12-23",
       purchasePrice: 12.5,
+      purchaseFrom: "e2e shop",
+      serialNumber: `SN-${stamp}`,
     });
-    const workflowId = requireId(workflow);
-    createdItemIds.push(workflowId);
 
-    for (const itemId of [directId, workflowId]) {
-      const fetched = await call(client, "homebox_get_item", { sessionKey, itemId });
-      expect(JSON.stringify(fetched)).toContain(itemId);
-    }
+    await expect(call(client, "homebox_get_item", { sessionKey, itemId })).resolves.toMatchObject({
+      quantity: 2,
+      notes: "created by homebox-mcp write E2E",
+      purchaseDate: expect.stringContaining("2026-12-23"),
+      purchasePrice: 12.5,
+      purchaseFrom: "e2e shop",
+      serialNumber: `SN-${stamp}`,
+    });
+  });
 
-    await call(client, "homebox_delete_item", { sessionKey, itemId: directId, confirm: true });
-    createdItemIds.splice(createdItemIds.indexOf(directId), 1);
-    const deleted = await client.callTool({ name: "homebox_get_item", arguments: { sessionKey, itemId: directId } });
+  it("deletes an item only when the call confirms it", async () => {
+    const itemId = await createOwnItem("delete");
+
+    const unconfirmed = await client.callTool({ name: "homebox_delete_item", arguments: { sessionKey, itemId } });
+    expect(unconfirmed.isError).toBe(true);
+    await expect(call(client, "homebox_get_item", { sessionKey, itemId })).resolves.toMatchObject({ id: itemId });
+
+    await call(client, "homebox_delete_item", { sessionKey, itemId, confirm: true });
+    createdItemIds.splice(createdItemIds.indexOf(itemId), 1);
+    const deleted = await client.callTool({ name: "homebox_get_item", arguments: { sessionKey, itemId } });
     expect(deleted.isError).toBe(true);
   });
+
+  /** Creates an item that `afterAll` deletes again. */
+  async function createOwnItem(purpose: string, details: JsonRecord = {}): Promise<string> {
+    const created = (await call(client, "homebox_create_item", { sessionKey, name: `homebox-mcp-e2e-${purpose}-${stamp}`, ...details })) as {
+      itemId: string;
+      errors?: unknown[];
+    };
+    createdItemIds.push(created.itemId);
+    expect(created.errors).toBeUndefined();
+    return created.itemId;
+  }
 });
 
 async function call(client: Client, name: string, args: Record<string, unknown>): Promise<unknown> {
@@ -116,34 +123,6 @@ async function call(client: Client, name: string, args: Record<string, unknown>)
 
 function textContent(result: CallToolResult): string {
   return (result.content ?? []).map((entry) => (entry.type === "text" ? entry.text : entry.type)).join("\n");
-}
-
-function asRecords(value: unknown): JsonRecord[] {
-  if (Array.isArray(value)) return value.filter(isRecord);
-  if (!isRecord(value)) return [];
-  for (const key of ["data", "items", "results"]) {
-    const nested = value[key];
-    if (Array.isArray(nested)) return nested.filter(isRecord);
-  }
-  return [value];
-}
-
-function recordId(record: JsonRecord): string | undefined {
-  for (const key of ["id", "itemId", "attachmentId"]) {
-    const value = record[key];
-    if (typeof value === "string" && value) return value;
-  }
-  return undefined;
-}
-
-function requireId(value: unknown): string {
-  const id = asRecords(value).map(recordId).find((candidate): candidate is string => Boolean(candidate));
-  if (!id) throw new Error(`Response did not include an id: ${JSON.stringify(value)}`);
-  return id;
-}
-
-function isRecord(value: unknown): value is JsonRecord {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function testConfig(homeboxBaseUrl: string, localFileRoot: string): AppConfig {

@@ -1,133 +1,96 @@
-import { createHash, randomUUID } from "node:crypto";
-import { createServer } from "node:net";
-import type { AddressInfo } from "node:net";
+import { randomUUID } from "node:crypto";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { afterAll, describe, expect, it } from "vitest";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import type { AppConfig } from "../../src/config.js";
 import { startServer, type StartedServer } from "../../src/server.js";
-import { e2eEnabled, testAccess } from "../support/e2e-access.js";
+import { e2eEnabled, testAccess, type TestAccess } from "../support/e2e-access.js";
+import { createOAuthGrant, oauthTestConfig, refreshGrant, registerOAuthClient, submitConsent, type OAuthGrant } from "../support/oauth.js";
 
 describe.skipIf(!e2eEnabled)("real Homebox OAuth E2E", () => {
-  let started: StartedServer | undefined;
-  let client: Client | undefined;
+  let started: StartedServer;
+  let access: TestAccess;
+  let origin: string;
+
+  beforeAll(async () => {
+    access = await testAccess();
+    started = await startServer({ ...oauthTestConfig(access.url), timeoutMs: 30_000 });
+    origin = new URL(started.url).origin;
+  });
 
   afterAll(async () => {
-    await client?.close();
     await started?.close();
   });
 
-  it("authorizes through the consent screen and calls a tool with the issued token", async () => {
-    const access = await testAccess();
-    const port = await freePort();
-    const resource = `http://127.0.0.1:${port}/mcp`;
-    started = await startServer(oauthTestConfig(access.url, port, resource));
-    const origin = new URL(started.url).origin;
-    const redirectUri = "http://127.0.0.1:53682/callback";
+  it("does not authorize a password that Homebox rejects", async () => {
+    const clientId = await registerOAuthClient(origin, "homebox-mcp-e2e");
 
-    const registration = await fetch(`${origin}/oauth/register`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        client_name: "homebox-mcp-e2e",
-        redirect_uris: [redirectUri],
-        grant_types: ["authorization_code", "refresh_token"],
-        response_types: ["code"],
-        token_endpoint_auth_method: "none",
-      }),
-    });
-    expect(registration.status).toBe(201);
-    const clientId = String(((await registration.json()) as { client_id?: string }).client_id);
-    expect(clientId).not.toBe("undefined");
+    const decision = await submitConsent(origin, started.url, clientId, { username: access.login, password: randomUUID() });
 
-    const verifier = `${randomUUID().replace(/-/g, "")}${randomUUID().replace(/-/g, "")}`;
-    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    expect(decision.status).toBe(401);
+    expect(decision.headers.get("location")).toBeNull();
+    expect(await decision.text()).toContain("Homebox login failed");
+  });
+
+  it("sends the browser back with a code and the state", async () => {
+    const clientId = await registerOAuthClient(origin, "homebox-mcp-e2e");
     const state = randomUUID();
-    const authorizeParams = {
-      client_id: clientId,
-      redirect_uri: redirectUri,
-      response_type: "code",
-      code_challenge: challenge,
-      code_challenge_method: "S256",
-      resource: started.url,
-      scope: "homebox",
-      state,
-    };
 
-    const consent = await fetch(`${origin}/oauth/authorize?${new URLSearchParams(authorizeParams)}`);
-    expect(consent.status).toBe(200);
-    expect(await consent.text()).toContain("Authorize");
+    const decision = await submitConsent(origin, started.url, clientId, { ...credentials(), state });
 
-    const decision = await fetch(`${origin}/oauth/authorize`, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      redirect: "manual",
-      body: new URLSearchParams({
-        ...authorizeParams,
-        username: access.login,
-        password: access.password,
-        stayLoggedIn: "true",
-        action: "allow",
-      }),
-    });
     expect(decision.status).toBe(302);
     const redirect = new URL(decision.headers.get("location") ?? "");
     expect(redirect.searchParams.get("state")).toBe(state);
-    const code = redirect.searchParams.get("code");
-    expect(code).toBeTruthy();
+    expect(redirect.searchParams.get("code")).toEqual(expect.any(String));
+  });
 
-    const tokenResponse = await fetch(`${origin}/oauth/token`, {
+  it("issues a token that reads from Homebox", async () => {
+    const grant = await grantAccess();
+
+    const collections = await listCollections(grant.accessToken);
+
+    expect(collections.isError).not.toBe(true);
+    expect(collections.structuredContent).toMatchObject({ data: [expect.objectContaining({ id: expect.any(String) })] });
+  });
+
+  it("renews the connection with the Homebox session and revokes it", async () => {
+    const grant = await grantAccess();
+
+    const refresh = await refreshGrant(origin, started.url, grant.clientId, grant.refreshToken);
+    expect(refresh.status).toBe(200);
+    const renewed = (await refresh.json()) as { access_token: string; refresh_token: string };
+    expect((await listCollections(renewed.access_token)).isError).not.toBe(true);
+    expect((await refreshGrant(origin, started.url, grant.clientId, grant.refreshToken)).status).toBe(400);
+
+    const revoked = await fetch(`${origin}/oauth/revoke`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "authorization_code",
-        code: code as string,
-        redirect_uri: redirectUri,
-        client_id: clientId,
-        code_verifier: verifier,
-        resource: started.url,
-      }),
+      body: new URLSearchParams({ token: renewed.refresh_token, client_id: grant.clientId }),
     });
-    expect(tokenResponse.status).toBe(200);
-    const accessToken = String(((await tokenResponse.json()) as { access_token?: string }).access_token);
-    expect(accessToken).not.toBe("undefined");
+    expect(revoked.status).toBe(200);
+    await expect(listCollections(renewed.access_token)).rejects.toThrow(/Invalid or expired OAuth access token/);
+  });
 
-    client = new Client({ name: "homebox-mcp-oauth-e2e", version: "0.1.0" });
+  function credentials(): Record<string, string> {
+    return { username: access.login, password: access.password, stayLoggedIn: "true" };
+  }
+
+  function grantAccess(): Promise<OAuthGrant> {
+    return createOAuthGrant(origin, started.url, "homebox-mcp-e2e", credentials());
+  }
+
+  async function listCollections(accessToken: string): Promise<CallToolResult> {
+    const client = new Client({ name: "homebox-mcp-oauth-e2e", version: "0.1.0" });
     const transport = new StreamableHTTPClientTransport(new URL(started.url), {
       requestInit: { headers: { Authorization: `Bearer ${accessToken}` } },
     });
-    await client.connect(transport);
-    const collections = await client.callTool({ name: "homebox_list_collections", arguments: {} });
-    expect(collections.isError).not.toBe(true);
-  });
+    try {
+      await client.connect(transport);
+      return (await client.callTool({ name: "homebox_list_collections", arguments: {} })) as CallToolResult;
+    } finally {
+      await client.close();
+    }
+  }
 });
-
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const port = (server.address() as AddressInfo).port;
-  await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
-  return port;
-}
-
-function oauthTestConfig(homeboxBaseUrl: string, port: number, publicUrl: string): AppConfig {
-  return {
-    homeboxBaseUrl,
-    host: "127.0.0.1",
-    port,
-    mcpPath: "/mcp",
-    timeoutMs: 30_000,
-    maxUploadBytes: 10 * 1024 * 1024,
-    maxDownloadBytes: 10 * 1024 * 1024,
-    oauth: {
-      enabled: true,
-      publicUrl,
-      authCodeTtlSeconds: 300,
-      accessTokenTtlSeconds: 3_600,
-      refreshTokenTtlSeconds: 86_400,
-      allowInsecureHttp: true,
-    },
-  };
-}
