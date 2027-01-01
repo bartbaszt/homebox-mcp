@@ -10,7 +10,8 @@ export const BLOCKED_PORTS = [1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 50
 export default async function reserveBlockedPorts(): Promise<() => Promise<void>> {
   const servers = await Promise.all(BLOCKED_PORTS.map(reserve));
   return async () => {
-    await Promise.all(servers.map((server) => server && new Promise((resolve) => server.close(resolve))));
+    const taken = servers.filter((server) => server !== undefined);
+    await Promise.all(taken.map((server) => new Promise((resolve) => server.close(resolve))));
   };
 }
 
