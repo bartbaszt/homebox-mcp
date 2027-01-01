@@ -81,6 +81,9 @@ Coverage:
 - Session store (`tests/integration/session-store.test.ts`): capacity, eviction by Homebox user, the configured default session and token checks on registration.
 - Log lines (`tests/integration/log.test.ts`): JSON on stderr, limited per event, without passwords, tokens or user names.
 - Tool calls through Streamable HTTP client.
+- Account, collection, notifier and other single-request tools (`tests/integration/admin-tools.test.ts`): method, path and body of the Homebox request, session refresh and logout, and the attachment resource.
+- Public URL downloads (`tests/integration/public-url-download.test.ts`): blocked address ranges, DNS answers, redirects, status codes, size and content type limits, and the timeout.
+- Safe messages for filesystem errors.
 - Tool contracts: strict input schemas reject unknown parameters before any Homebox request, annotations match the behavior, and an error of a tool with an output schema keeps its reason.
 - Merged tools (`tests/integration/merged-tools.test.ts`): the parameters choose the right Homebox endpoint, and invalid combinations fail before any request.
 - Confirmation gate: destructive tools reject calls without `confirm=true` before any Homebox request, and `homebox_api_request` gates each of POST, PUT, PATCH and DELETE.
