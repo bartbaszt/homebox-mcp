@@ -27,11 +27,23 @@ The command stops at the first failing step:
 | Test types | `npm run typecheck` | Type errors in `src/` and `tests/`, including the E2E files |
 | Lint | `npm run lint` | Unhandled promises, non-exhaustive `switch`, explicit `any` (oxlint, `.oxlintrc.json`) |
 | Unused code | `npm run unused` | Unused files, exports and dependencies (knip, `knip.json`) |
-| Tests | `npm run test` | Behavior covered by the mocked integration tests |
+| Tests and coverage | `npm run test:coverage` | Behavior covered by the mocked integration tests, and coverage below the thresholds |
 
 The checks run on Node.js 24, the oldest supported version. `Build and test` then repeats `npm test` on Node.js 26, the version of the Docker image, and `Homebox E2E` uses only that version. When the `Dockerfile` moves to another major version, change `ci.yml` too.
 
 `Homebox E2E` runs `npm run test:e2e` against a disposable Homebox v0.27.1 container. It covers behavior that a mock cannot prove, such as which request keys Homebox really stores.
+
+## Coverage Gate
+
+`npm run check` measures the coverage of `src/` during the integration tests and fails when it drops below a threshold in `vitest.config.ts`. There is one threshold for the whole code and one per file, so a well tested file cannot hide a drop in another one. `src/index.ts`, `src/stdio.ts` and `src/heic-worker.ts` are not measured: they run only in child processes and a worker.
+
+The thresholds are a ratchet. After a change improves coverage, raise them and commit the result:
+
+```powershell
+npm run coverage:ratchet
+```
+
+The command writes the exact percentages. Do not lower a threshold to make a change pass; add the missing test instead. A new file in `src/` needs its own entry. The HTML report is in `coverage/index.html`, and the `Build and test` job keeps it as the `coverage` artifact.
 
 ## Mocked Integration Tests
 
